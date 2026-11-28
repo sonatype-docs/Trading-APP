@@ -974,39 +974,196 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updatePaperPositionSlTp(newSl: Double? = null, newTp: Double? = null) {
         _uiState.update { st ->
-            val pos = st.replayState.openPosition ?: return@update st
-            st.copy(
-                replayState = st.replayState.copy(
-                    openPosition = pos.copy(
-                        stopLoss = newSl ?: pos.stopLoss,
-                        takeProfit = newTp ?: pos.takeProfit
-                    )
-                )
-            )
+            st.copy(replayState = ReplayPaperEngine.updatePositionSlTp(st.replayState, newSl, newTp))
+        }
+    }
+
+    fun dragReplayPendingOrder(
+        orderId: String,
+        newEntry: Double? = null,
+        newSl: Double? = null,
+        newTp: Double? = null
+    ) {
+        _uiState.update { st ->
+            st.copy(replayState = ReplayPaperEngine.updatePendingOrder(st.replayState, orderId, newEntry, newSl, newTp))
         }
     }
 
     fun closePaperPositionNow() {
         val st = _uiState.value
+        val curBar = st.displayCandles.getOrNull(st.replayState.cursorIndex) ?: return
+        val next = ReplayPaperEngine.closePositionMarket(st.replayState, curBar)
+        val last = next.closedTrades.lastOrNull()
+        _uiState.update {
+            it.copy(
+                replayState = next,
+                snackbarMessage = if (last != null) "Closed ${last.side} @ ${"%.2f".format(last.exitPrice)} (${"%.2f".format(last.pnlUsd)} USD)" else it.snackbarMessage
+            )
+        }
+    }
+
+    fun closeReplayHalf() {
+        val st = _uiState.value
+        val curBar = st.displayCandles.getOrNull(st.replayState.cursorIndex) ?: return
+        val next = ReplayPaperEngine.closePartial(st.replayState, curBar, 0.5)
+        val last = next.closedTrades.lastOrNull()
+        _uiState.update {
+            it.copy(
+                replayState = next,
+                snackbarMessage = if (last != null) "Closed 50% @ ${"%.2f".format(last.exitPrice)} (${"%.2f".format(last.pnlUsd)} USD)" else it.snackbarMessage
+            )
+        }
+    }
+
+    fun moveReplaySlToBe() {
+        _uiState.update { st ->
+            val next = ReplayPaperEngine.moveSlToBreakeven(st.replayState)
+            st.copy(replayState = next, snackbarMessage = "Stop Loss moved to Breakeven")
+        }
+    }
+
+    fun reverseReplayPosition() {
+        val st = _uiState.value
+        val curBar = st.displayCandles.getOrNull(st.replayState.cursorIndex) ?: return
+        val next = ReplayPaperEngine.reversePosition(st.replayState, curBar)
+        _uiState.update {
+            it.copy(replayState = next, snackbarMessage = "Reversed position to ${next.openPosition?.side ?: ""}")
+        }
+    }
+
+    fun cancelReplayOrder(orderId: String) {
+        _uiState.update { st ->
+            st.copy(replayState = st.replayState.copy(pendingOrders = st.replayState.pendingOrders.filterNot { it.id == orderId }))
+        }
+    }
+
+    fun cancelAllReplayOrders() {
+        _uiState.update { st ->
+            st.copy(replayState = st.replayState.copy(pendingOrders = emptyList()))
+        }
+    }
+
+    fun stepReplayBack() {
+        replayPlayJob?.cancel()
+        _uiState.update { st ->
+            st.copy(replayState = ReplayPaperEngine.stepBack(st.replayState))
+        }
+    }
+
+    fun jumpReplayToNextSession(targetIstMinute: Int = 750) {
+        val st = _uiState.value
+        val candles = st.displayCandles
+        var rs = st.replayState
+        if (!rs.active || rs.cursorIndex >= candles.lastIndex) return
+        replayPlayJob?.cancel()
+        rs = rs.copy(isPlaying = false)
+        val istOffsetMs = 19_800_000L
+        val dayMs = 86_400_000L
+        var idx = rs.cursorIndex
+        while (idx < candles.lastIndex) {
+            idx++
+            val bar = candles[idx]
+            rs = ReplayPaperEngine.stepForward(rs, bar, idx)
+            val minOfDay = Math.floorMod(bar.openTimeMs + istOffsetMs, dayMs).toInt() / 60_000
+            if (minOfDay == targetIstMinute || (idx > rs.cursorIndex && minOfDay in targetIstMinute..(targetIstMinute + 59) && candles.getOrNull(idx - 1)?.let { Math.floorMod(it.openTimeMs + istOffsetMs, dayMs).toInt() / 60_000 < targetIstMinute } == true)) {
+                break
+            }
+        }
+        _uiState.update {
+            it.copy(
+                replayState = rs,
+                snackbarMessage = "Jumped to bar #$idx"
+            )
+        }
+    }
+
+    fun setReplayRisk(usd: Double) {
+        _uiState.update { it.copy(replayState = it.replayState.copy(defaultRiskUsd = usd.coerceAtLeast(1.0))) }
+    }
+
+    fun setReplayRr(rr: Double) {
+        _uiState.update { it.copy(replayState = it.replayState.copy(defaultRr = rr.coerceIn(0.5, 10.0))) }
+    }
+
+    fun placeReplayP05BcSession() {
+        val st = _uiState.value
         val rs = st.replayState
-        val pos = rs.openPosition ?: return
-        val curBar = st.displayCandles.getOrNull(rs.cursorIndex) ?: return
-        val pnl = pos.unrealizedPnl(curBar.close)
-        val closed = com.btcusdt.lab.engine.PaperClosedTrade(
-            id = pos.id,
-            side = pos.side,
-            entryPrice = pos.entryPrice,
-            exitPrice = curBar.close,
-            qtyBtc = pos.qtyBtc,
-            pnlUsd = pnl,
-            reason = "MANUAL",
-            entryTimeMs = pos.entryTimeMs,
-            exitTimeMs = curBar.openTimeMs
+        if (!rs.active) return
+        val candles = st.displayCandles
+        val curBar = candles.getOrNull(rs.cursorIndex) ?: return
+        val istOffsetMs = 19_800_000L
+        val dayMs = 86_400_000L
+
+        // Find the most recent 10:30-12:30 IST gap (630..749 minOfDay) before or at cursorIndex
+        val searchStart = (rs.cursorIndex - 2000).coerceAtLeast(0)
+        var gapHigh = Double.NEGATIVE_INFINITY
+        var gapLow = Double.POSITIVE_INFINITY
+        var lastGapDay = Long.MIN_VALUE
+        for (i in rs.cursorIndex downTo searchStart) {
+            val bar = candles[i]
+            val istMs = bar.openTimeMs + istOffsetMs
+            val dKey = Math.floorDiv(istMs, dayMs)
+            val minOfDay = Math.floorMod(istMs, dayMs).toInt() / 60_000
+            if (minOfDay in 630..749) {
+                if (lastGapDay == Long.MIN_VALUE) lastGapDay = dKey
+                if (dKey == lastGapDay) {
+                    gapHigh = maxOf(gapHigh, bar.high)
+                    gapLow = minOf(gapLow, bar.low)
+                } else break
+            } else if (lastGapDay != Long.MIN_VALUE && dKey < lastGapDay) {
+                break
+            }
+        }
+        if (!gapHigh.isFinite() || !gapLow.isFinite() || gapHigh <= gapLow) {
+            _uiState.update { it.copy(snackbarMessage = "No 10:30–12:30 IST gap found near replay cursor") }
+            return
+        }
+
+        val rng = gapHigh - gapLow
+        // P05 Zone B (Buy -2.2 / -2.5 / -0.5) & Zone C (Sell 2.1 / 2.6 / -0.5)
+        val bEntry = gapLow + (-2.2) * rng
+        val bSl = gapLow + (-2.5) * rng
+        val bTp = gapLow + (-0.5) * rng
+        val cEntry = gapLow + 2.1 * rng
+        val cSl = gapLow + 2.6 * rng
+        val cTp = gapLow + (-0.5) * rng
+
+        val oca = "P05_${lastGapDay}"
+        val expiryMs = (lastGapDay + 1L) * dayMs - istOffsetMs + 270L * 60_000L // next 04:30 IST
+        val risk = rs.defaultRiskUsd
+
+        val ordB = ReplayPaperEngine.createBracketOrder(
+            side = "BUY",
+            type = if (curBar.close <= bEntry) PaperOrderType.STOP else PaperOrderType.LIMIT,
+            entryPrice = bEntry,
+            stopLoss = bSl,
+            takeProfit = bTp,
+            riskUsd = risk,
+            barIndex = rs.cursorIndex,
+            timeMs = curBar.openTimeMs,
+            ocaGroup = oca,
+            expiryTimeMs = expiryMs,
+            label = "B"
+        )
+        val ordC = ReplayPaperEngine.createBracketOrder(
+            side = "SELL",
+            type = if (curBar.close >= cEntry) PaperOrderType.STOP else PaperOrderType.LIMIT,
+            entryPrice = cEntry,
+            stopLoss = cSl,
+            takeProfit = cTp,
+            riskUsd = risk,
+            barIndex = rs.cursorIndex,
+            timeMs = curBar.openTimeMs,
+            ocaGroup = oca,
+            expiryTimeMs = expiryMs,
+            label = "C"
         )
         _uiState.update {
             it.copy(
-                replayState = rs.copy(openPosition = null, closedTrades = rs.closedTrades + closed),
-                snackbarMessage = "Closed ${pos.side} @ ${"%.2f".format(curBar.close)} (${"%.2f".format(pnl)} USD)"
+                replayState = rs.copy(
+                    pendingOrders = rs.pendingOrders.filterNot { o -> o.ocaGroup == oca } + listOf(ordB, ordC)
+                ),
+                snackbarMessage = "Staged P05 B (${"%.2f".format(bEntry)}) & C (${"%.2f".format(cEntry)})"
             )
         }
     }

@@ -23,11 +23,23 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material3.TextButton
+import com.btcusdt.lab.engine.PaperClosedTrade
+import kotlin.math.abs
+import kotlin.math.max
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -388,21 +400,97 @@ private fun OscillatorPane(
     }
 }
 
+@Composable
+fun ReplayTopHudBar(
+    replay: ReplayState,
+    currentPrice: Double,
+    onMoveBe: () -> Unit,
+    onCloseHalf: () -> Unit,
+    onClosePosition: () -> Unit,
+    onReversePosition: () -> Unit
+) {
+    val lab = LocalLabColors.current
+    val net = replay.netPnl(currentPrice)
+    val eq = replay.totalEquity(currentPrice)
+    val pos = replay.openPosition
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = lab.panelElevated.copy(alpha = 0.94f),
+        border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "NET ${if (net >= 0) "+" else ""}${fmtUsd(net)}",
+                    fontFamily = MonoFont,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (net >= 0) lab.bullish else lab.bearish
+                )
+                Text(
+                    "Eq ${fmtUsd(eq)} · W/L ${replay.winCount}/${replay.lossCount} (${"%.1f".format(replay.winRatePct)}%)",
+                    fontFamily = MonoFont,
+                    fontSize = 10.sp,
+                    color = lab.textSecondary
+                )
+            }
+            if (pos != null) {
+                val unrl = pos.unrealizedPnl(currentPrice, replay.feeRate)
+                val unrlR = pos.unrealizedR(currentPrice)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "${pos.side} ${"%.4f".format(pos.qtyBtc)} · ${if (unrlR >= 0) "+" else ""}${"%.2f".format(unrlR)}R (${if (unrl >= 0) "+" else ""}${fmtUsd(unrl)})",
+                        fontFamily = MonoFont,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (unrl >= 0) lab.bullish else lab.bearish,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        SelectablePill("BE", pos.beMoved, accentColor = lab.warningAmber, onClick = onMoveBe)
+                        SelectablePill("50%", false, accentColor = lab.accentCyan, onClick = onCloseHalf)
+                        SelectablePill("Close", false, accentColor = lab.bearish, onClick = onClosePosition)
+                        SelectablePill("Rev", false, accentColor = lab.tokyoPurple, onClick = onReversePosition)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ReplayPaperTradingBar(
     replay: ReplayState,
     currentPrice: Double,
+    tapToPlaceActive: Boolean,
+    onToggleTapToPlace: () -> Unit,
     onTogglePlay: () -> Unit,
+    onStepBack: () -> Unit,
     onStepForward: () -> Unit,
+    onJumpNextSession: (Int) -> Unit,
     onSetSpeed: (Int) -> Unit,
+    onSetRisk: (Double) -> Unit,
+    onSetRr: (Double) -> Unit,
     onExitReplay: () -> Unit,
     onPlaceOrder: (String, PaperOrderType, Double?, Double, Double) -> Unit,
-    onClosePosition: () -> Unit
+    onPlaceP05Bc: () -> Unit,
+    onOpenLedger: () -> Unit
 ) {
     val lab = LocalLabColors.current
-    var riskUsd by remember { mutableDoubleStateOf(replay.defaultRiskUsd) }
-    var rrRatio by remember { mutableDoubleStateOf(replay.defaultRr) }
+    var riskUsd by remember(replay.defaultRiskUsd) { mutableDoubleStateOf(replay.defaultRiskUsd) }
+    var rrRatio by remember(replay.defaultRr) { mutableDoubleStateOf(replay.defaultRr) }
     var orderType by remember { mutableStateOf(PaperOrderType.MARKET) }
 
     Surface(
@@ -414,112 +502,266 @@ fun ReplayPaperTradingBar(
             .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
         Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Row 1: Playback & Navigation
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onStepBack, enabled = replay.historyStack.isNotEmpty(), modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Default.SkipPrevious, contentDescription = "Step Back", tint = if (replay.historyStack.isNotEmpty()) lab.textPrimary else lab.textMuted)
+                }
+                IconButton(onClick = onTogglePlay, modifier = Modifier.size(28.dp)) {
+                    Icon(if (replay.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = "Play/Pause", tint = lab.accentCyan)
+                }
+                IconButton(onClick = onStepForward, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Default.SkipNext, contentDescription = "Step Forward", tint = lab.textPrimary)
+                }
+                listOf(1, 2, 5, 10, 20).forEach { sp ->
+                    SelectablePill("${sp}x", replay.speedMultiplier == sp, onClick = { onSetSpeed(sp) })
+                }
+                SelectablePill("Next 12:30", false, accentColor = lab.londonCyan, onClick = { onJumpNextSession(750) })
+                IconButton(onClick = onExitReplay, modifier = Modifier.size(26.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "Exit Replay", tint = lab.bearish, modifier = Modifier.size(18.dp))
+                }
+            }
+
+            // Row 2: Risk/R:R + Order Entry + P05 B&C + Ledger
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PaperOrderType.entries.forEach { ot ->
+                    SelectablePill(ot.name, orderType == ot && !tapToPlaceActive, onClick = { orderType = ot })
+                }
+                SelectablePill(
+                    "Tap Place",
+                    tapToPlaceActive,
+                    accentColor = lab.warningAmber,
+                    onClick = onToggleTapToPlace
+                )
+                listOf(10.0, 25.0, 50.0, 100.0).forEach { rk ->
+                    SelectablePill("$${rk.toInt()}", abs(riskUsd - rk) < 0.01, accentColor = lab.warningAmber, onClick = {
+                        riskUsd = rk
+                        onSetRisk(rk)
+                    })
+                }
+                listOf(1.0, 1.5, 2.0, 3.0).forEach { rr ->
+                    SelectablePill("${rr}R", abs(rrRatio - rr) < 0.01, accentColor = lab.tokyoPurple, onClick = {
+                        rrRatio = rr
+                        onSetRr(rr)
+                    })
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(
+                    onClick = {
+                        val px = when (orderType) {
+                            PaperOrderType.MARKET -> null
+                            PaperOrderType.LIMIT -> currentPrice * 0.997
+                            PaperOrderType.STOP -> currentPrice * 1.003
+                        }
+                        onPlaceOrder("BUY", orderType, px, riskUsd, rrRatio)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = lab.bullish, contentColor = Color.Black),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.weight(1f).height(32.dp)
+                ) {
+                    Text("${if (orderType == PaperOrderType.MARKET) "Buy Mkt" else "${orderType.name} BUY"}", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+                Button(
+                    onClick = {
+                        val px = when (orderType) {
+                            PaperOrderType.MARKET -> null
+                            PaperOrderType.LIMIT -> currentPrice * 1.003
+                            PaperOrderType.STOP -> currentPrice * 0.997
+                        }
+                        onPlaceOrder("SELL", orderType, px, riskUsd, rrRatio)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = lab.bearish, contentColor = Color.White),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.weight(1f).height(32.dp)
+                ) {
+                    Text("${if (orderType == PaperOrderType.MARKET) "Sell Mkt" else "${orderType.name} SELL"}", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onPlaceP05Bc,
+                    border = BorderStroke(1.dp, lab.londonCyan.copy(alpha = 0.7f)),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Text("P05 B&C", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = lab.londonCyan, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onOpenLedger,
+                    border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.7f)),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Text("Trades (${replay.closedTrades.size})", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = lab.accentCyan, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ReplayLedgerSheet(
+    replay: ReplayState,
+    currentPrice: Double,
+    onDismiss: () -> Unit,
+    onCancelPendingOrder: (String) -> Unit,
+    onSelectTradeTime: (Long) -> Unit
+) {
+    val lab = LocalLabColors.current
+    val trades = replay.closedTrades
+    val net = replay.realizedPnl
+    val grossWin = trades.filter { it.pnlUsd > 0.0 }.sumOf { it.pnlUsd }
+    val grossLoss = abs(trades.filter { it.pnlUsd < 0.0 }.sumOf { it.pnlUsd })
+    val pf = if (grossLoss > 0.0) grossWin / grossLoss else if (grossWin > 0.0) 99.9 else 0.0
+    val avgR = if (trades.isEmpty()) 0.0 else trades.sumOf { it.rMultiple } / trades.size
+    var eq = 0.0
+    var peak = 0.0
+    var maxDd = 0.0
+    val eqCurve = mutableListOf(0.0)
+    for (t in trades) {
+        eq += t.pnlUsd
+        eqCurve.add(eq)
+        if (eq > peak) peak = eq
+        maxDd = max(maxDd, peak - eq)
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = lab.panelBg) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton(onClick = onTogglePlay, modifier = Modifier.size(30.dp)) {
-                        Icon(if (replay.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = "Play/Pause", tint = lab.accentCyan)
+                Text("Replay Paper Ledger (${trades.size} Trades)", style = MaterialTheme.typography.titleMedium, color = lab.accentCyan)
+                Text(
+                    "Net ${if (net >= 0) "+" else ""}${fmtUsd(net)}",
+                    fontFamily = MonoFont,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (net >= 0) lab.bullish else lab.bearish
+                )
+            }
+
+            if (eqCurve.size >= 2) {
+                Canvas(modifier = Modifier.fillMaxWidth().height(54.dp).background(lab.panelElevated, RoundedCornerShape(8.dp))) {
+                    val minV = eqCurve.minOrNull() ?: 0.0
+                    val maxV = eqCurve.maxOrNull() ?: 1.0
+                    val span = (maxV - minV).coerceAtLeast(1.0)
+                    val dx = size.width / (eqCurve.size - 1).coerceAtLeast(1)
+                    for (i in 1 until eqCurve.size) {
+                        val x1 = (i - 1) * dx
+                        val x2 = i * dx
+                        val y1 = size.height - (((eqCurve[i - 1] - minV) / span) * (size.height - 10f)).toFloat() - 5f
+                        val y2 = size.height - (((eqCurve[i] - minV) / span) * (size.height - 10f)).toFloat() - 5f
+                        drawLine(
+                            color = if (eqCurve.last() >= 0) lab.bullish else lab.bearish,
+                            start = androidx.compose.ui.geometry.Offset(x1, y1),
+                            end = androidx.compose.ui.geometry.Offset(x2, y2),
+                            strokeWidth = 2.5f
+                        )
                     }
-                    IconButton(onClick = onStepForward, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Default.SkipNext, contentDescription = "Step Forward", tint = lab.textPrimary)
-                    }
-                    listOf(1, 3, 10).forEach { sp ->
-                        SelectablePill("${sp}x", replay.speedMultiplier == sp, onClick = { onSetSpeed(sp) })
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val eq = replay.totalEquity(currentPrice)
-                    Text(
-                        "Eq ${fmtUsd(eq)} (${replay.closedTrades.size}t)",
-                        fontFamily = MonoFont,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (eq >= 0) lab.bullish else lab.bearish
-                    )
-                    Icon(Icons.Default.Close, contentDescription = "Exit Replay", tint = lab.bearish, modifier = Modifier.size(18.dp).clickable(onClick = onExitReplay))
                 }
             }
 
-            if (replay.openPosition != null) {
-                val pos = replay.openPosition
-                val unrl = pos.unrealizedPnl(currentPrice)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "OPEN ${pos.side} @ ${fmtPrice(pos.entryPrice)} (${"%.4f".format(pos.qtyBtc)} BTC)",
-                            fontFamily = MonoFont,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (pos.side == "BUY") lab.bullish else lab.bearish
-                        )
-                        Text(
-                            "SL ${fmtPrice(pos.stopLoss)} • TP ${fmtPrice(pos.takeProfit)} • R:R 1:${"%.2f".format(pos.currentRr())} • Drag lines on chart",
-                            fontFamily = MonoFont,
-                            fontSize = 9.5.sp,
-                            color = lab.textSecondary
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Button(
-                        onClick = onClosePosition,
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = if (unrl >= 0) lab.bullish else lab.bearish, contentColor = Color.White),
-                        modifier = Modifier.height(30.dp)
-                    ) {
-                        Text("Close ${fmtUsd(unrl)}", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(shape = RoundedCornerShape(8.dp), color = lab.panelElevated, modifier = Modifier.weight(1f)) {
+                    Column(Modifier.padding(8.dp)) {
+                        Text("Win Rate", fontSize = 10.sp, color = lab.textSecondary)
+                        Text("${"%.1f".format(replay.winRatePct)}%", fontFamily = MonoFont, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = lab.textPrimary)
                     }
                 }
+                Surface(shape = RoundedCornerShape(8.dp), color = lab.panelElevated, modifier = Modifier.weight(1f)) {
+                    Column(Modifier.padding(8.dp)) {
+                        Text("Profit Factor", fontSize = 10.sp, color = lab.textSecondary)
+                        Text("${"%.2f".format(pf)}", fontFamily = MonoFont, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = lab.textPrimary)
+                    }
+                }
+                Surface(shape = RoundedCornerShape(8.dp), color = lab.panelElevated, modifier = Modifier.weight(1f)) {
+                    Column(Modifier.padding(8.dp)) {
+                        Text("Avg R / Max DD", fontSize = 10.sp, color = lab.textSecondary)
+                        Text("${"%+.2f".format(avgR)}R / ${fmtUsd(maxDd)}", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = lab.textPrimary)
+                    }
+                }
+            }
+
+            if (replay.pendingOrders.isNotEmpty()) {
+                Text("Pending Orders (${replay.pendingOrders.size})", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.warningAmber)
+                replay.pendingOrders.forEach { ord ->
+                    Surface(shape = RoundedCornerShape(8.dp), color = lab.panelElevated, modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "${ord.label} ${ord.type.name} ${ord.side} @ ${fmtPrice(ord.entryPrice)} · SL ${fmtPrice(ord.stopLoss)} · TP ${fmtPrice(ord.takeProfit)}",
+                                fontFamily = MonoFont,
+                                fontSize = 10.5.sp,
+                                color = lab.textPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { onCancelPendingOrder(ord.id) }) {
+                                Text("Cancel", fontSize = 10.5.sp, color = lab.bearish)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (trades.isEmpty()) {
+                Text("No closed replay trades yet. Place Market, Limit/Stop, or P05 B&C orders and step forward.", style = MaterialTheme.typography.bodySmall, color = lab.textSecondary)
             } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    PaperOrderType.entries.forEach { ot ->
-                        SelectablePill(ot.name, orderType == ot, onClick = { orderType = ot })
-                    }
-                    listOf(50.0, 100.0, 250.0).forEach { rk ->
-                        SelectablePill("$${rk.toInt()}", riskUsd == rk, accentColor = lab.warningAmber, onClick = { riskUsd = rk })
-                    }
-                    listOf(1.5, 2.0, 3.0).forEach { rr ->
-                        SelectablePill("${rr}R", rrRatio == rr, accentColor = lab.tokyoPurple, onClick = { rrRatio = rr })
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = {
-                            val px = when (orderType) {
-                                PaperOrderType.MARKET -> null
-                                PaperOrderType.LIMIT -> currentPrice * 0.997
-                                PaperOrderType.STOP -> currentPrice * 1.003
+                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(trades.reversed()) { t ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = lab.panelElevated,
+                            modifier = Modifier.fillMaxWidth().clickable { onSelectTradeTime(t.entryTimeMs) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "${t.label} ${t.side} · ${t.reason} · ${"%+.2f".format(t.rMultiple)}R",
+                                        fontFamily = MonoFont,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (t.pnlUsd >= 0) lab.bullish else lab.bearish
+                                    )
+                                    Text(
+                                        "${fmtPrice(t.entryPrice)} → ${fmtPrice(t.exitPrice)} · MFE ${fmtUsd(t.mfeUsd)} / MAE ${fmtUsd(t.maeUsd)}",
+                                        fontFamily = MonoFont,
+                                        fontSize = 10.sp,
+                                        color = lab.textSecondary
+                                    )
+                                }
+                                Text(
+                                    "${if (t.pnlUsd >= 0) "+" else ""}${fmtUsd(t.pnlUsd)}",
+                                    fontFamily = MonoFont,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (t.pnlUsd >= 0) lab.bullish else lab.bearish
+                                )
                             }
-                            onPlaceOrder("BUY", orderType, px, riskUsd, rrRatio)
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = lab.bullish, contentColor = Color.Black),
-                        modifier = Modifier.weight(1f).height(34.dp)
-                    ) {
-                        Text("${orderType.name} BUY", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Button(
-                        onClick = {
-                            val px = when (orderType) {
-                                PaperOrderType.MARKET -> null
-                                PaperOrderType.LIMIT -> currentPrice * 1.003
-                                PaperOrderType.STOP -> currentPrice * 0.997
-                            }
-                            onPlaceOrder("SELL", orderType, px, riskUsd, rrRatio)
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = lab.bearish, contentColor = Color.White),
-                        modifier = Modifier.weight(1f).height(34.dp)
-                    ) {
-                        Text("${orderType.name} SELL", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }

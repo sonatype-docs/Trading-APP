@@ -218,10 +218,20 @@ fun MarketChartScreen(
     onExitReplay: () -> Unit = {},
     onToggleReplayPlay: () -> Unit = {},
     onStepReplay: () -> Unit = {},
+    onStepReplayBack: () -> Unit = {},
+    onJumpReplayNextSession: (Int) -> Unit = {},
     onSetReplaySpeed: (Int) -> Unit = {},
+    onSetReplayRisk: (Double) -> Unit = {},
+    onSetReplayRr: (Double) -> Unit = {},
     onPlacePaperOrder: (String, PaperOrderType, Double?, Double, Double) -> Unit = { _, _, _, _, _ -> },
+    onPlaceReplayP05Bc: () -> Unit = {},
     onUpdatePaperSlTp: (Double?, Double?) -> Unit = { _, _ -> },
+    onDragReplayOrder: (String, Double?, Double?, Double?) -> Unit = { _, _, _, _ -> },
+    onCancelReplayOrder: (String) -> Unit = {},
     onClosePaperPosition: () -> Unit = {},
+    onCloseReplayHalf: () -> Unit = {},
+    onMoveReplayBe: () -> Unit = {},
+    onReverseReplayPosition: () -> Unit = {},
     onUpdateDrawing: (VelaDrawing) -> Unit = {},
     onUndoDrawing: () -> Unit = {},
     onToggleSnapToOhlc: () -> Unit = {},
@@ -251,9 +261,12 @@ fun MarketChartScreen(
     val fullCandles = state.displayCandles
     val candles = remember(fullCandles, state.replayState.active, state.replayState.cursorIndex) {
         if (state.replayState.active && fullCandles.isNotEmpty()) {
-            fullCandles.take((state.replayState.cursorIndex + 1).coerceIn(1, fullCandles.size))
+            fullCandles.subList(0, (state.replayState.cursorIndex + 1).coerceIn(1, fullCandles.size))
         } else fullCandles
     }
+    var tapToPlaceOrder by remember { mutableStateOf(false) }
+    var showReplayLedger by remember { mutableStateOf(false) }
+    val tapToPlaceRef = rememberUpdatedState(tapToPlaceOrder)
 
     // Chart viewport state: rightBarFloat can go up to candles.size + 100 (100 bars future space)
     var visibleBars by remember { mutableFloatStateOf(72f) }
@@ -800,6 +813,8 @@ fun MarketChartScreen(
                             var longPressTriggered = false
                             var prevPos = downPos
                             var activeDragPaperLine: String? = null
+                            var activeDragPaperOrderId: String? = null
+                            var activeDragPaperOrderPart: String? = null
                             var activeDragDrawingId: String? = null
                             var activeDragDrawingPart: String? = null
                             var activeDragMt5Kind: String? = null
@@ -815,11 +830,26 @@ fun MarketChartScreen(
                                     fun pyFor(p: Double) = (((cMaxP - p) / (cMaxP - cMinP).coerceAtLeast(1e-6)) * plotH).toFloat()
                                     fun pxFor(tMs: Long) = ((findInterpolatedIndex(curC, tMs, barStepMsRef.value) - leftIdx) / visibleBars) * plotW
 
-                                    // 1. Check Replay SL/TP line drag
+                                    // 1. Check Replay SL/TP & Pending Order Entry/SL/TP line drag
                                     val rPos = replayRef.value.openPosition
                                     if (replayRef.value.active && rPos != null) {
                                         if (abs(downPos.y - pyFor(rPos.takeProfit)) < hitTolPx) activeDragPaperLine = "TP"
                                         else if (abs(downPos.y - pyFor(rPos.stopLoss)) < hitTolPx) activeDragPaperLine = "SL"
+                                    }
+                                    if (replayRef.value.active && activeDragPaperLine == null) {
+                                        for (ord in replayRef.value.pendingOrders) {
+                                            when {
+                                                abs(downPos.y - pyFor(ord.entryPrice)) < hitTolPx -> {
+                                                    activeDragPaperOrderId = ord.id; activeDragPaperOrderPart = "ENTRY"; break
+                                                }
+                                                abs(downPos.y - pyFor(ord.stopLoss)) < hitTolPx -> {
+                                                    activeDragPaperOrderId = ord.id; activeDragPaperOrderPart = "SL"; break
+                                                }
+                                                abs(downPos.y - pyFor(ord.takeProfit)) < hitTolPx -> {
+                                                    activeDragPaperOrderId = ord.id; activeDragPaperOrderPart = "TP"; break
+                                                }
+                                            }
+                                        }
                                     }
                                     // 1b. Check Live MT5 Positions / Pending Orders SL/TP/Entry drag or tap-to-edit
                                     if (activeDragPaperLine == null) {
@@ -920,6 +950,16 @@ fun MarketChartScreen(
                                     }
                                     if (!moved && !multiTouch && !longPressTriggered && tapMt5PosId != null) {
                                         mt5EditPosId = tapMt5PosId
+                                        break
+                                    }
+                                    if (!moved && !multiTouch && !longPressTriggered && replayRef.value.active && tapToPlaceRef.value && !onPriceAxis && downPos.y < plotH && curCandles.isNotEmpty()) {
+                                        val (curMinP, curMaxP) = currentPriceBounds(curCandles)
+                                        val tapPrice = curMaxP - (downPos.y / plotH).coerceIn(0f, 1f) * (curMaxP - curMinP)
+                                        val curPrice = curCandles.last().close
+                                        val side = if (tapPrice <= curPrice) "BUY" else "SELL"
+                                        val ordType = PaperOrderType.LIMIT
+                                        onPlacePaperOrder(side, ordType, tapPrice, replayRef.value.defaultRiskUsd, replayRef.value.defaultRr)
+                                        tapToPlaceOrder = false
                                         break
                                     }
                                     if (!moved && !multiTouch && !longPressTriggered) {
@@ -1032,6 +1072,8 @@ fun MarketChartScreen(
                                         }
                                     }
                                     activeDragPaperLine = null
+                                    activeDragPaperOrderId = null
+                                    activeDragPaperOrderPart = null
                                     activeDragDrawingId = null
                                     activeDragDrawingPart = null
                                     activeAxisDrag = null
@@ -1097,6 +1139,16 @@ fun MarketChartScreen(
                                         val dragP = curMaxP - (curPos.y / plotH).coerceIn(0f, 1f) * (curMaxP - curMinP)
                                         if (activeDragPaperLine == "SL") onUpdatePaperSlTp(dragP, null)
                                         else onUpdatePaperSlTp(null, dragP)
+                                        ch.consume()
+                                    } else if (activeDragPaperOrderId != null && curCandles.isNotEmpty()) {
+                                        moved = true
+                                        val (curMinP, curMaxP) = currentPriceBounds(curCandles)
+                                        val dragP = curMaxP - (curPos.y / plotH).coerceIn(0f, 1f) * (curMaxP - curMinP)
+                                        when (activeDragPaperOrderPart) {
+                                            "ENTRY" -> onDragReplayOrder(activeDragPaperOrderId!!, dragP, null, null)
+                                            "SL" -> onDragReplayOrder(activeDragPaperOrderId!!, null, dragP, null)
+                                            "TP" -> onDragReplayOrder(activeDragPaperOrderId!!, null, null, dragP)
+                                        }
                                         ch.consume()
                                     } else if (activeDragMt5Kind != null && curCandles.isNotEmpty()) {
                                         moved = true
@@ -1608,24 +1660,56 @@ fun MarketChartScreen(
                     }
                 }
 
-                // 6a2. Replay Paper Trading Open Position & Pending Order Horizontal Lines (Draggable SL/TP)
+                // 6a2. Replay Paper Trading Open Position, Pending Orders & Closed Trade Markers
                 if (state.replayState.active) {
                     val rPos = state.replayState.openPosition
                     if (rPos != null) {
+                        val isBuy = rPos.side == "BUY"
                         val yE = yForPrice(rPos.entryPrice).coerceIn(0f, plotH)
                         val yS = yForPrice(rPos.stopLoss).coerceIn(0f, plotH)
                         val yT = yForPrice(rPos.takeProfit).coerceIn(0f, plotH)
+                        // Shaded TP (green) & SL (red) zones
+                        val tpTop = minOf(yE, yT)
+                        val tpH = kotlin.math.abs(yT - yE)
+                        if (tpH > 1f) drawRect(lab.bullish.copy(alpha = 0.10f), Offset(0f, tpTop), androidx.compose.ui.geometry.Size(plotW, tpH))
+                        val slTop = minOf(yE, yS)
+                        val slH = kotlin.math.abs(yS - yE)
+                        if (slH > 1f) drawRect(lab.bearish.copy(alpha = 0.10f), Offset(0f, slTop), androidx.compose.ui.geometry.Size(plotW, slH))
+
+                        val slDiff = if (isBuy) rPos.stopLoss - rPos.entryPrice else rPos.entryPrice - rPos.stopLoss
+                        val slUsd = slDiff * rPos.qtyBtc
+                        val slR = slDiff / kotlin.math.abs(rPos.entryPrice - rPos.initialStopLoss).coerceAtLeast(1e-6)
+                        val tpDiff = if (isBuy) rPos.takeProfit - rPos.entryPrice else rPos.entryPrice - rPos.takeProfit
+                        val tpUsd = tpDiff * rPos.qtyBtc
+                        val tpR = tpDiff / kotlin.math.abs(rPos.entryPrice - rPos.initialStopLoss).coerceAtLeast(1e-6)
+
                         drawLine(lab.accentCyan, Offset(0f, yE), Offset(plotW, yE), strokeWidth = 2.0f)
                         drawLine(lab.bearish, Offset(0f, yS), Offset(plotW, yS), strokeWidth = 2.0f, pathEffect = dashEffect)
                         drawLine(lab.bullish, Offset(0f, yT), Offset(plotW, yT), strokeWidth = 2.0f, pathEffect = dashEffect)
                         drawVelaPill("PAPER ${rPos.side} ${pFmt.format(rPos.entryPrice)}", 12f, yE - 12f, lab.accentCyan, Color.Black, plotW, plotH)
-                        drawVelaPill("SL ${pFmt.format(rPos.stopLoss)} (Drag)", plotW - 140f, yS - 12f, lab.bearish, Color.White, plotW, plotH)
-                        drawVelaPill("TP ${pFmt.format(rPos.takeProfit)} (Drag)", plotW - 140f, yT - 12f, lab.bullish, Color.Black, plotW, plotH)
+                        drawVelaPill("SL ${pFmt.format(rPos.stopLoss)} (${"%+.2f".format(slUsd)} / ${"%+.2f".format(slR)}R)", plotW - 220f, yS - 12f, lab.bearish, Color.White, plotW, plotH)
+                        drawVelaPill("TP ${pFmt.format(rPos.takeProfit)} (${"%+.2f".format(tpUsd)} / ${"%+.2f".format(tpR)}R)", plotW - 220f, yT - 12f, lab.bullish, Color.Black, plotW, plotH)
                     }
                     for (ord in state.replayState.pendingOrders) {
                         val yo = yForPrice(ord.entryPrice).coerceIn(0f, plotH)
-                        drawLine(lab.warningAmber, Offset(0f, yo), Offset(plotW, yo), strokeWidth = 1.4f, pathEffect = dashEffect)
-                        drawVelaPill("${ord.type.name} ${ord.side} ${pFmt.format(ord.entryPrice)}", 14f, yo - 12f, lab.warningAmber, Color.Black, plotW, plotH)
+                        val yOs = yForPrice(ord.stopLoss).coerceIn(0f, plotH)
+                        val yOt = yForPrice(ord.takeProfit).coerceIn(0f, plotH)
+                        drawLine(lab.warningAmber, Offset(0f, yo), Offset(plotW, yo), strokeWidth = 1.6f, pathEffect = dashEffect)
+                        drawLine(lab.bearish.copy(alpha = 0.7f), Offset(0f, yOs), Offset(plotW, yOs), strokeWidth = 1.2f, pathEffect = dashEffect)
+                        drawLine(lab.bullish.copy(alpha = 0.7f), Offset(0f, yOt), Offset(plotW, yOt), strokeWidth = 1.2f, pathEffect = dashEffect)
+                        drawVelaPill("${ord.label} ${ord.type.name} ${ord.side} @ ${pFmt.format(ord.entryPrice)} (${"%.4f".format(ord.qtyBtc)})", 14f, yo - 12f, lab.warningAmber, Color.Black, plotW, plotH)
+                    }
+                    for (ct in state.replayState.closedTrades) {
+                        val x1 = xForTime(ct.entryTimeMs)
+                        val x2 = xForTime(ct.exitTimeMs)
+                        if (x2 < -40f || x1 > plotW + 40f) continue
+                        val y1 = yForPrice(ct.entryPrice).coerceIn(0f, plotH)
+                        val y2 = yForPrice(ct.exitPrice).coerceIn(0f, plotH)
+                        val col = if (ct.pnlUsd >= 0) lab.bullish else lab.bearish
+                        drawLine(col.copy(alpha = 0.75f), Offset(x1, y1), Offset(x2, y2), strokeWidth = 1.8f, pathEffect = dashEffect)
+                        drawCircle(col, radius = 5f, center = Offset(x1, y1))
+                        drawCircle(col, radius = 5f, center = Offset(x2, y2))
+                        drawVelaPill("${"%+.2f".format(ct.rMultiple)}R", x2 + 6f, y2 - 10f, col, if (ct.pnlUsd >= 0) Color.Black else Color.White, plotW, plotH)
                     }
                 }
 
@@ -2909,17 +2993,46 @@ fun MarketChartScreen(
             priceAxisWidthPx = priceAxisWidthPx
         )
 
-        // 2c. Bar-by-Bar Replay & Paper Trading HUD
+        // 2c. Bar-by-Bar Replay & Paper Trading HUD + Dock
         if (state.replayState.active) {
+            val replayPrice = candles.lastOrNull()?.close ?: state.lastSyncedPrice ?: 0.0
+            ReplayTopHudBar(
+                replay = state.replayState,
+                currentPrice = replayPrice,
+                onMoveBe = onMoveReplayBe,
+                onCloseHalf = onCloseReplayHalf,
+                onClosePosition = onClosePaperPosition,
+                onReversePosition = onReverseReplayPosition
+            )
             ReplayPaperTradingBar(
                 replay = state.replayState,
-                currentPrice = candles.lastOrNull()?.close ?: state.lastSyncedPrice ?: 0.0,
+                currentPrice = replayPrice,
+                tapToPlaceActive = tapToPlaceOrder,
+                onToggleTapToPlace = { tapToPlaceOrder = !tapToPlaceOrder },
                 onTogglePlay = onToggleReplayPlay,
+                onStepBack = onStepReplayBack,
                 onStepForward = onStepReplay,
+                onJumpNextSession = onJumpReplayNextSession,
                 onSetSpeed = onSetReplaySpeed,
+                onSetRisk = onSetReplayRisk,
+                onSetRr = onSetReplayRr,
                 onExitReplay = onExitReplay,
                 onPlaceOrder = onPlacePaperOrder,
-                onClosePosition = onClosePaperPosition
+                onPlaceP05Bc = onPlaceReplayP05Bc,
+                onOpenLedger = { showReplayLedger = true }
+            )
+        }
+        if (showReplayLedger && state.replayState.active) {
+            ReplayLedgerSheet(
+                replay = state.replayState,
+                currentPrice = candles.lastOrNull()?.close ?: state.lastSyncedPrice ?: 0.0,
+                onDismiss = { showReplayLedger = false },
+                onCancelPendingOrder = onCancelReplayOrder,
+                onSelectTradeTime = { targetMs ->
+                    val idx = candles.indexOfFirst { it.openTimeMs >= targetMs }.takeIf { it >= 0 } ?: candles.lastIndex
+                    rightBarFloat = (idx + visibleBars * 0.5f).coerceIn(1f, candles.size + 100f)
+                    showReplayLedger = false
+                }
             )
         }
 
