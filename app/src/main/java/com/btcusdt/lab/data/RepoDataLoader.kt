@@ -35,6 +35,7 @@ import com.btcusdt.lab.model.PineAssetFile
 import com.btcusdt.lab.model.PreTradeCase
 import com.btcusdt.lab.model.PreTradeFilterSummary
 import com.btcusdt.lab.model.PreservedAuditRecord
+import com.btcusdt.lab.model.PriceAlert
 import com.btcusdt.lab.model.RawTradeLeg
 import com.btcusdt.lab.model.SavedMatrixPreset
 import com.btcusdt.lab.model.SavedPineScript
@@ -309,6 +310,41 @@ class RepoDataLoader(private val context: Context) {
             )
         }
         prefs.edit().putString("vela_drawings_$symbol", arr.toString()).apply()
+    }
+
+    // --- TradingView-style Price Alerts Persistence ---
+
+    fun loadPriceAlerts(symbol: String): List<PriceAlert> {
+        val raw = prefs.getString("vela_price_alerts_$symbol", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { idx ->
+                val o = arr.getJSONObject(idx)
+                val id = o.optString("id", "").ifBlank { return@mapNotNull null }
+                val price = o.optDouble("price", Double.NaN)
+                if (price.isNaN() || price <= 0.0) return@mapNotNull null
+                PriceAlert(
+                    id = id,
+                    symbol = o.optString("symbol", symbol),
+                    price = price,
+                    createdMs = o.optLong("createdMs", 0L)
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun savePriceAlerts(symbol: String, alerts: List<PriceAlert>) {
+        val arr = JSONArray()
+        for (a in alerts) {
+            arr.put(
+                JSONObject()
+                    .put("id", a.id)
+                    .put("symbol", a.symbol)
+                    .put("price", a.price)
+                    .put("createdMs", a.createdMs)
+            )
+        }
+        prefs.edit().putString("vela_price_alerts_$symbol", arr.toString()).apply()
     }
 
     // --- Tokyo Alerts Persistence ---

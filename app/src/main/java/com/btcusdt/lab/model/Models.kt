@@ -710,6 +710,14 @@ data class VelaDrawing(
 )
 
 @Immutable
+data class PriceAlert(
+    val id: String,
+    val symbol: String,
+    val price: Double,
+    val createdMs: Long = System.currentTimeMillis()
+)
+
+@Immutable
 data class TokyoAlertsConfig(
     val enabled: Boolean = false,
     val fridayFlat: Boolean = true,

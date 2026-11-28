@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -62,6 +63,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
@@ -228,7 +230,10 @@ fun MarketChartScreen(
     onModifyMt5Position: (String, Double?, Double?) -> Unit = { _, _, _ -> },
     onModifyMt5Order: (String, Double, Double?, Double?) -> Unit = { _, _, _, _ -> },
     onCloseMt5Position: (String, Double) -> Unit = { _, _ -> },
-    onCancelMt5Order: (String) -> Unit = {}
+    onCancelMt5Order: (String) -> Unit = {},
+    onAddPriceAlert: (Double) -> Unit = {},
+    onRemovePriceAlert: (String) -> Unit = {},
+    onClearPriceAlerts: () -> Unit = {}
 ) {
     val lab = LocalLabColors.current
     val haptic = LocalHapticFeedback.current
@@ -298,6 +303,10 @@ fun MarketChartScreen(
     // Crosshair, hover, drawings & sheets
     var crosshairBarIndex by remember { mutableStateOf<Int?>(null) }
     var crosshairPrice by remember { mutableStateOf<Double?>(null) }
+    var crosshairPlotXPx by remember { mutableFloatStateOf(0f) }
+    var crosshairPlotYPx by remember { mutableFloatStateOf(-1f) }
+    var pendingAlertPrice by remember { mutableStateOf<Double?>(null) }
+    var showAlertsManager by remember { mutableStateOf(false) }
     var isHoverCrosshair by remember { mutableStateOf(false) }
     var activeAxisDrag by remember { mutableStateOf<String?>(null) }
     var pendingDrawingAnchor by remember { mutableStateOf<Pair<Long, Double>?>(null) }
@@ -2206,12 +2215,45 @@ fun MarketChartScreen(
                     ti += timeStep
                 }
 
+                // 10b. Active Custom Price Alerts (dashed amber line + right-axis pill)
+                if (state.priceAlerts.isNotEmpty()) {
+                    val alertColor = Color(0xFFF59E0B)
+                    for (alert in state.priceAlerts) {
+                        if (alert.symbol != state.activeSymbol.symbol) continue
+                        val ay = yForPrice(alert.price)
+                        if (ay in 0f..plotH) {
+                            drawLine(
+                                color = alertColor,
+                                start = Offset(0f, ay),
+                                end = Offset(plotW, ay),
+                                strokeWidth = 1.6f,
+                                pathEffect = chDash
+                            )
+                            drawRect(
+                                color = alertColor,
+                                topLeft = Offset(plotW, ay - 9.dp.toPx()),
+                                size = Size(priceAxisWidthPx, 18.dp.toPx())
+                            )
+                            invPaint.color = Color.Black.toArgb()
+                            invPaint.textSize = 8.5.sp.toPx()
+                            drawContext.canvas.nativeCanvas.drawText(
+                                "🔔 ${pFmt.format(alert.price)}",
+                                plotW + 2.dp.toPx(),
+                                ay + 3.dp.toPx(),
+                                invPaint
+                            )
+                        }
+                    }
+                }
+
                 // 11. Long-press Crosshair
                 val chIdx = crosshairBarIndex
                 if (chIdx != null && chIdx in candles.indices) {
                     val cx = xForIndex(chIdx.toFloat()).coerceIn(0f, plotW)
                     val cPrice = crosshairPrice ?: candles[chIdx].close
                     val cy = yForPrice(cPrice).coerceIn(0f, plotH)
+                    crosshairPlotXPx = plotW
+                    crosshairPlotYPx = cy
                     drawLine(lab.textSecondary, Offset(cx, 0f), Offset(cx, plotH), strokeWidth = 1.1f, pathEffect = chDash)
                     drawLine(lab.textSecondary, Offset(0f, cy), Offset(plotW, cy), strokeWidth = 1.1f, pathEffect = chDash)
 
@@ -2661,7 +2703,64 @@ fun MarketChartScreen(
 
             // 6. Focused Trade Callout is rendered stacked inside #3 Top-Left Column above so it never overlaps Legend
 
-            // 6b. Mouse Hover / Crosshair Trade Tooltip + Fullscreen Exit Pill + Auto Y Pill (O(log N) binary search)
+            // 6b. Crosshair '+' Add Price Alert Button (right edge of chart, aligned to crosshair Y)
+            val activeChIdx = crosshairBarIndex
+            if (activeChIdx != null && activeChIdx in candles.indices && crosshairPlotXPx > 0f && crosshairPlotYPx >= 0f) {
+                val activeChPrice = crosshairPrice ?: candles[activeChIdx].close
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                val xOff = with(density) { (crosshairPlotXPx - 28.dp.toPx()).roundToInt().coerceAtLeast(0) }
+                val yOff = with(density) { (crosshairPlotYPx - 13.dp.toPx()).roundToInt().coerceAtLeast(0) }
+                Surface(
+                    shape = CircleShape,
+                    color = lab.warningAmber,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .offset { androidx.compose.ui.unit.IntOffset(x = xOff, y = yOff) }
+                        .size(26.dp)
+                        .clickable { pendingAlertPrice = activeChPrice }
+                        .testTag("crosshair_add_alert_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = "Add price alert",
+                            tint = Color.Black,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+
+            // 6c. Active Price Alerts Chip (Top-Right inside plot)
+            if (state.priceAlerts.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = lab.warningAmber.copy(alpha = 0.18f),
+                    border = BorderStroke(1.dp, lab.warningAmber.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(end = 68.dp, top = 6.dp)
+                        .clickable { showAlertsManager = true }
+                        .testTag("active_alerts_chip")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Default.Notifications, contentDescription = "Price alerts", tint = lab.warningAmber, modifier = Modifier.size(12.dp))
+                        Text(
+                            "${state.priceAlerts.size}",
+                            fontFamily = MonoFont,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = lab.warningAmber
+                        )
+                    }
+                }
+            }
+
+            // 6d. Mouse Hover / Crosshair Trade Tooltip + Fullscreen Exit Pill + Auto Y Pill (O(log N) binary search)
             val hoveredTrade = remember(crosshairBarIndex, candles, sortedPositions) {
                 val idx = crosshairBarIndex ?: return@remember null
                 val bar = candles.getOrNull(idx) ?: return@remember null
@@ -3156,6 +3255,129 @@ fun MarketChartScreen(
     }
 
     // Bottom Sheet 2: Layers & Vela Indicator Settings
+    pendingAlertPrice?.let { alertPrice ->
+        AlertDialog(
+            onDismissRequest = { pendingAlertPrice = null },
+            containerColor = lab.panelElevated,
+            title = {
+                Text(
+                    "Add Price Alert",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = lab.warningAmber
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "${state.activeSymbol.displayPair} @ ${fmtPrice(alertPrice)}",
+                        fontFamily = MonoFont,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = lab.textPrimary
+                    )
+                    Text(
+                        "Triggers once when price crosses this level, then removes automatically.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = lab.textSecondary
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onAddPriceAlert(alertPrice)
+                        pendingAlertPrice = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = lab.warningAmber, contentColor = Color.Black),
+                    modifier = Modifier.testTag("confirm_add_price_alert_button")
+                ) {
+                    Text("Add Price Alert", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingAlertPrice = null }) {
+                    Text("Cancel", color = lab.textSecondary)
+                }
+            }
+        )
+    }
+
+    if (showAlertsManager) {
+        val symAlerts = state.priceAlerts.filter { it.symbol == state.activeSymbol.symbol }
+        ModalBottomSheet(onDismissRequest = { showAlertsManager = false }, containerColor = lab.panelBg) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("Active Price Alerts (${symAlerts.size})", style = MaterialTheme.typography.titleMedium, color = lab.warningAmber)
+                        Text("${state.activeSymbol.displayPair} • Auto-removed once crossed", style = MaterialTheme.typography.labelSmall, color = lab.textSecondary)
+                    }
+                    if (symAlerts.isNotEmpty()) {
+                        TextButton(onClick = {
+                            onClearPriceAlerts()
+                            showAlertsManager = false
+                        }) {
+                            Text("Clear All", color = lab.bearish, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                if (symAlerts.isEmpty()) {
+                    Text(
+                        "No active alerts. Long-press the chart to place the crosshair and tap + to add an alert.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = lab.textSecondary
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(symAlerts, key = { it.id }) { alert ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = lab.panelElevated,
+                                border = BorderStroke(1.dp, lab.warningAmber.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Icon(Icons.Default.Notifications, contentDescription = null, tint = lab.warningAmber, modifier = Modifier.size(16.dp))
+                                        Text(
+                                            fmtPrice(alert.price),
+                                            fontFamily = MonoFont,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = lab.textPrimary
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onRemovePriceAlert(alert.id) },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(Icons.Default.Close, contentDescription = "Remove alert", tint = lab.bearish, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (showLayersSheet) {
         ModalBottomSheet(
             onDismissRequest = { showLayersSheet = false },

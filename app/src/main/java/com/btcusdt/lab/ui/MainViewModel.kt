@@ -52,6 +52,7 @@ import com.btcusdt.lab.model.PendingApplyPreset
 import com.btcusdt.lab.model.PineAssetFile
 import com.btcusdt.lab.model.PresetComparisonResult
 import com.btcusdt.lab.model.PreservedAuditRecord
+import com.btcusdt.lab.model.PriceAlert
 import com.btcusdt.lab.model.RawTradeLeg
 import com.btcusdt.lab.model.SavedMatrixPreset
 import com.btcusdt.lab.model.SavedPineScript
@@ -204,6 +205,7 @@ data class LabUiState(
     val showMacroEvents: Boolean = true,
     val customThemePalette: CustomThemePalette = CustomThemePalette(),
     val priceTouchEnabled: Boolean = true,
+    val priceAlerts: List<PriceAlert> = emptyList(),
 
     // Journal
     val journalNotes: List<JournalNote> = emptyList(),
@@ -259,6 +261,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             layers = loader.loadLayers(),
             mt5Config = loader.loadMt5Config(),
             userDrawings = loader.loadUserDrawings(MarketSymbol.BTCUSDT.symbol),
+            priceAlerts = loader.loadPriceAlerts(MarketSymbol.BTCUSDT.symbol),
             tokyoConfig = loader.loadTokyoAlertsConfig(),
             tokyoSnapshot = loader.loadTokyoSnapshot(),
             journalNotes = loader.loadJournalNotes(),
@@ -812,6 +815,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             drawings = st.userDrawings,
             tokyoSnapshot = st.tokyoSnapshot
         )
+        val triggeredAlerts = PriceTouchNotifier.checkCustomPriceAlerts(
+            context = getApplication(),
+            symbol = st.activeSymbol.symbol,
+            currentPrice = tick.close,
+            alerts = st.priceAlerts
+        )
+        val remainingAlerts = if (triggeredAlerts.isNotEmpty()) {
+            val trigIds = triggeredAlerts.map { it.id }.toSet()
+            val next = st.priceAlerts.filterNot { it.id in trigIds }
+            loader.savePriceAlerts(st.activeSymbol.symbol, next)
+            next
+        } else {
+            st.priceAlerts
+        }
 
         val computed = if (st.indicatorSettings != IndicatorSettings()) {
             IndicatorEngine.computeAll(updatedDisplay, st.indicatorSettings)
@@ -825,6 +842,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 hourlyCandles = updatedHourly,
                 computedIndicators = computed,
                 lastSyncedPrice = tick.close,
+                priceAlerts = remainingAlerts,
+                snackbarMessage = if (triggeredAlerts.isNotEmpty()) {
+                    "🔔 ${triggeredAlerts.first().symbol} crossed ${"%.2f".format(triggeredAlerts.first().price)}"
+                } else it.snackbarMessage,
                 syncStatusText = "WS Live ${st.activeTimeframe.label} • ${updatedDisplay.size} bars"
             )
         }
@@ -1021,6 +1042,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun addPriceAlert(price: Double) {
+        if (price <= 0.0) return
+        val sym = _uiState.value.activeSymbol.symbol
+        val alert = PriceAlert(
+            id = "pa_${System.currentTimeMillis()}_${_uiState.value.priceAlerts.size}",
+            symbol = sym,
+            price = price
+        )
+        val next = _uiState.value.priceAlerts + alert
+        loader.savePriceAlerts(sym, next)
+        _uiState.update {
+            it.copy(
+                priceAlerts = next,
+                snackbarMessage = "🔔 Alert set for $sym @ ${"%.2f".format(price)}"
+            )
+        }
+    }
+
+    fun removePriceAlert(id: String) {
+        val sym = _uiState.value.activeSymbol.symbol
+        val next = _uiState.value.priceAlerts.filterNot { it.id == id }
+        loader.savePriceAlerts(sym, next)
+        _uiState.update { it.copy(priceAlerts = next) }
+    }
+
+    fun clearPriceAlerts() {
+        val sym = _uiState.value.activeSymbol.symbol
+        loader.savePriceAlerts(sym, emptyList())
+        _uiState.update {
+            it.copy(
+                priceAlerts = emptyList(),
+                snackbarMessage = "Cleared all price alerts for $sym"
+            )
+        }
+    }
+
     fun focusDrawing(drawing: VelaDrawing) {
         _uiState.update {
             it.copy(
@@ -1034,10 +1091,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectMarketSymbol(symbol: MarketSymbol, openChartAfter: Boolean = false) {
         val savedDrawings = loader.loadUserDrawings(symbol.symbol)
+        val savedAlerts = loader.loadPriceAlerts(symbol.symbol)
         _uiState.update {
             it.copy(
                 activeSymbol = symbol,
                 userDrawings = savedDrawings,
+                priceAlerts = savedAlerts,
                 activeDrawingTool = VelaDrawingTool.CURSOR,
                 focusedPosition = null,
                 destination = if (openChartAfter) WorkspaceDestination.MARKET else it.destination

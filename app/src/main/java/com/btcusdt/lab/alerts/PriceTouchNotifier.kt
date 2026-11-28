@@ -10,9 +10,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import com.btcusdt.lab.MainActivity
+import com.btcusdt.lab.model.PriceAlert
 import com.btcusdt.lab.model.TokyoAlertSnapshot
 import com.btcusdt.lab.model.VelaDrawing
 import com.btcusdt.lab.model.VelaDrawingTool
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 import kotlin.math.min
 
@@ -27,6 +29,39 @@ object PriceTouchNotifier {
     private const val COOLDOWN_MS = 15 * 60_000L
 
     private var prevPrice: Double? = null
+    private val prevPriceBySymbol = ConcurrentHashMap<String, Double>()
+
+    /**
+     * Checks custom one-shot PriceAlerts for [symbol] against [currentPrice].
+     * Fires a high-priority notification for each crossed alert and returns the triggered list
+     * so the caller can remove them immediately.
+     */
+    fun checkCustomPriceAlerts(
+        context: Context,
+        symbol: String,
+        currentPrice: Double,
+        alerts: List<PriceAlert>
+    ): List<PriceAlert> {
+        val prev = prevPriceBySymbol.put(symbol, currentPrice)
+        if (prev == null || alerts.isEmpty()) return emptyList()
+
+        val lo = min(prev, currentPrice)
+        val hi = max(prev, currentPrice)
+        val triggered = alerts.filter { it.symbol == symbol && it.price in lo..hi }
+        if (triggered.isEmpty()) return emptyList()
+
+        if (canPost(context)) {
+            for (alert in triggered) {
+                postNotification(
+                    context = context,
+                    notifId = alert.id.hashCode(),
+                    title = "$symbol Price Alert Triggered",
+                    body = "$symbol crossed ${"%.2f".format(alert.price)} (now ${"%.2f".format(currentPrice)})"
+                )
+            }
+        }
+        return triggered
+    }
 
     fun ensureChannel(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return

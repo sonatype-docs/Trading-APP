@@ -291,7 +291,10 @@ private fun BtcLabRoot(viewModel: MainViewModel) {
                         onModifyMt5Position = viewModel::modifyMt5Position,
                         onModifyMt5Order = viewModel::modifyMt5Order,
                         onCloseMt5Position = viewModel::closeMt5Position,
-                        onCancelMt5Order = viewModel::cancelMt5Order
+                        onCancelMt5Order = viewModel::cancelMt5Order,
+                        onAddPriceAlert = viewModel::addPriceAlert,
+                        onRemovePriceAlert = viewModel::removePriceAlert,
+                        onClearPriceAlerts = viewModel::clearPriceAlerts
                     )
                     WorkspaceDestination.STRATEGY_TESTER -> StrategyTesterScreen(
                         state = state,
