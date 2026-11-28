@@ -839,9 +839,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         _uiState.update {
             it.copy(
-                displayCandles = updatedDisplay,
+                displayCandles = if (it.replayState.active) it.displayCandles else updatedDisplay,
                 hourlyCandles = updatedHourly,
-                computedIndicators = computed,
+                computedIndicators = if (it.replayState.active) it.computedIndicators else computed,
                 lastSyncedPrice = tick.close,
                 priceAlerts = remainingAlerts,
                 snackbarMessage = if (triggeredAlerts.isNotEmpty()) {
@@ -886,20 +886,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private var preReplayDisplayCandles: List<Candle>? = null
+
     fun startReplayAtDateTime(startMs: Long?, targetHourIst: Int, targetMinIst: Int) {
         loader.saveReplayTargetTime(targetHourIst, targetMinIst)
         replayPlayJob?.cancel()
         viewModelScope.launch {
             val st = _uiState.value
+            if (preReplayDisplayCandles == null && st.displayCandles.isNotEmpty()) {
+                preReplayDisplayCandles = st.displayCandles
+            }
             val desiredMs = startMs ?: st.displayCandles.getOrNull((st.displayCandles.size - 32).coerceAtLeast(15))?.openTimeMs
                 ?: System.currentTimeMillis()
             var candles = st.displayCandles
-            if (st.activeSymbol == MarketSymbol.XAUUSD && (candles.isEmpty() || desiredMs < candles.first().openTimeMs || desiredMs > candles.last().openTimeMs)) {
-                _uiState.update { it.copy(snackbarMessage = "Loading XAUUSD 1m candles for selected date...") }
-                val window = loader.loadXauReplayWindow(desiredMs, windowDays = 60)
-                if (window.isNotEmpty()) {
-                    candles = window
-                    dukascopyM1Cache[MarketSymbol.XAUUSD] = window
+            val outsideWindow = candles.isEmpty() || desiredMs < candles.first().openTimeMs || desiredMs > candles.last().openTimeMs
+            if (outsideWindow) {
+                if (st.activeSymbol == MarketSymbol.XAUUSD) {
+                    _uiState.update { it.copy(snackbarMessage = "Loading XAUUSD 1m candles for selected date...") }
+                    val window = loader.loadXauReplayWindow(desiredMs, windowDays = 60)
+                    if (window.isNotEmpty()) {
+                        candles = window
+                        dukascopyM1Cache[MarketSymbol.XAUUSD] = window
+                    }
+                } else {
+                    _uiState.update { it.copy(snackbarMessage = "Loading BTCUSDT candles for selected date...") }
+                    val iv = st.activeTimeframe.binanceInterval ?: "1m"
+                    val window = loader.loadBtcReplayWindow(desiredMs, interval = iv, pages = 10)
+                    if (window.isNotEmpty()) {
+                        candles = window
+                    }
                 }
             }
             if (candles.size < 20) {
@@ -921,6 +936,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     snackbarMessage = "Replay started • Daily candle locked at ${"%02d:%02d".format(targetHourIst, targetMinIst)} IST"
                 )
             }
+        }
+    }
+
+    fun exitReplayMode() {
+        replayPlayJob?.cancel()
+        val restored = preReplayDisplayCandles
+        preReplayDisplayCandles = null
+        _uiState.update {
+            it.copy(
+                displayCandles = restored ?: it.displayCandles,
+                replayState = ReplayState()
+            )
         }
     }
 
@@ -981,10 +1008,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun exitReplayMode() {
-        replayPlayJob?.cancel()
-        _uiState.update { it.copy(replayState = ReplayState()) }
-    }
 
     fun stepReplayForward() {
         val st = _uiState.value

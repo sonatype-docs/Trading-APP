@@ -2724,6 +2724,25 @@ class RepoDataLoader(private val context: Context) {
             .apply()
     }
 
+    suspend fun loadBtcReplayWindow(
+        targetStartMs: Long,
+        interval: String = "1m",
+        pages: Int = 10
+    ): List<Candle> = withContext(Dispatchers.IO) {
+        val barMs = intervalToMinutes(interval) * 60_000L
+        var cursorMs = targetStartMs - 120L * barMs
+        val out = ArrayList<Candle>(pages * 1000)
+        repeat(pages) {
+            val batch = fetchBinanceKlines(interval = interval, limit = 1000, startTimeMs = cursorMs).getOrNull()
+                ?: return@repeat
+            if (batch.isEmpty()) return@repeat
+            out.addAll(batch)
+            cursorMs = batch.last().openTimeMs + barMs
+            if (batch.size < 1000) return@repeat
+        }
+        out.distinctBy { it.openTimeMs }.sortedBy { it.openTimeMs }
+    }
+
     suspend fun loadXauReplayWindow(targetStartMs: Long, windowDays: Int = 60): List<Candle> = withContext(Dispatchers.IO) {
         val archive = loadOrFetchXauUsd5YearArchive(yearsBack = 5)
         if (archive.size == 0) return@withContext emptyList()

@@ -376,7 +376,9 @@ fun MarketChartScreen(
                 initializedSize = candles.size
                 val (minB, maxB) = chartZoomBounds(candles.size)
                 visibleBars = 90f.coerceIn(minB, maxB)
-                rightBarFloat = candles.size.toFloat() + 6f
+                if (!state.replayState.active) {
+                    rightBarFloat = candles.size.toFloat() + 6f
+                }
                 isManualY = false
             } else if (prevFirstCandleMs > 0L && firstMs < prevFirstCandleMs) {
                 // Older candles were prepended on the left: preserve viewport timestamp without jumping back!
@@ -390,6 +392,15 @@ fun MarketChartScreen(
                 prevFirstCandleMs = firstMs
                 initializedSize = candles.size
             }
+        }
+    }
+
+    LaunchedEffect(state.replayState.active, state.replayState.cursorIndex) {
+        if (state.replayState.active && candles.isNotEmpty()) {
+            val targetVis = visibleBars.coerceIn(24f, 120f)
+            val targetRight = (state.replayState.cursorIndex + targetVis * 0.5f)
+                .coerceIn(1f, candles.size + 100f)
+            animateChartViewTo(targetVis, targetRight, resetAutoY = true)
         }
     }
 

@@ -1,6 +1,7 @@
 package com.btcusdt.lab.ui.screens
 
 import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.ui.platform.LocalContext
@@ -853,37 +854,41 @@ fun StartReplaySheet(
 
             Surface(shape = RoundedCornerShape(10.dp), color = lab.panelElevated, border = BorderStroke(1.dp, lab.subtleBorder), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Locked Daily Candle Time: ${"%02d:%02d".format(targetHour, targetMin)} IST",
-                        fontFamily = MonoFont,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = lab.warningAmber
-                    )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(
-                            "12:30 IST" to (12 to 30),
-                            "14:00 IST" to (14 to 0),
-                            "17:00 IST" to (17 to 0),
-                            "19:00 IST" to (19 to 0)
-                        ).forEach { (lbl, hm) ->
-                            SelectablePill(lbl, targetHour == hm.first && targetMin == hm.second, accentColor = lab.warningAmber, onClick = {
-                                targetHour = hm.first; targetMin = hm.second
-                            })
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column {
+                            Text("Locked Daily Candle Time (IST)", fontSize = 11.sp, color = lab.textSecondary)
+                            Text(
+                                "${"%02d:%02d".format(targetHour, targetMin)} IST",
+                                fontFamily = MonoFont,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = lab.warningAmber
+                            )
+                        }
+                        OutlinedButton(onClick = {
+                            TimePickerDialog(
+                                ctx,
+                                { _, h, m -> targetHour = h; targetMin = m },
+                                targetHour,
+                                targetMin,
+                                true
+                            ).show()
+                        }) {
+                            Text("Pick Time", fontSize = 12.sp, color = lab.warningAmber)
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedButton(onClick = { targetHour = (targetHour + 23) % 24 }, modifier = Modifier.weight(1f)) {
                             Text("-1 Hr", fontSize = 11.sp)
                         }
                         OutlinedButton(onClick = { targetHour = (targetHour + 1) % 24 }, modifier = Modifier.weight(1f)) {
                             Text("+1 Hr", fontSize = 11.sp)
                         }
-                        OutlinedButton(onClick = { targetMin = (targetMin + 55) % 60 }, modifier = Modifier.weight(1f)) {
-                            Text("-5 Min", fontSize = 11.sp)
+                        OutlinedButton(onClick = { targetMin = (targetMin + 59) % 60 }, modifier = Modifier.weight(1f)) {
+                            Text("-1 Min", fontSize = 11.sp)
                         }
-                        OutlinedButton(onClick = { targetMin = (targetMin + 5) % 60 }, modifier = Modifier.weight(1f)) {
-                            Text("+5 Min", fontSize = 11.sp)
+                        OutlinedButton(onClick = { targetMin = (targetMin + 1) % 60 }, modifier = Modifier.weight(1f)) {
+                            Text("+1 Min", fontSize = 11.sp)
                         }
                     }
                 }
@@ -905,7 +910,6 @@ fun StartReplaySheet(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EditReplayTargetTimeDialog(
     currentHour: Int,
@@ -914,25 +918,28 @@ fun EditReplayTargetTimeDialog(
     onSave: (Int, Int) -> Unit
 ) {
     val lab = LocalLabColors.current
+    val ctx = LocalContext.current
     var h by remember { mutableStateOf(currentHour) }
     var m by remember { mutableStateOf(currentMin) }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = lab.panelBg,
-        title = { Text("Locked Daily Candle Time (IST)", color = lab.warningAmber, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+        title = { Text("Custom Daily Candle Time (IST)", color = lab.warningAmber, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Next Day jumps directly to ${"%02d:%02d".format(h, m)} IST.", fontFamily = MonoFont, fontSize = 13.sp, color = lab.textPrimary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("12:30" to (12 to 30), "14:00" to (14 to 0), "17:00" to (17 to 0), "19:00" to (19 to 0)).forEach { (lbl, hm) ->
-                        SelectablePill("$lbl IST", h == hm.first && m == hm.second, accentColor = lab.warningAmber, onClick = { h = hm.first; m = hm.second })
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("${"%02d:%02d".format(h, m)} IST", fontFamily = MonoFont, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = lab.textPrimary)
+                    OutlinedButton(onClick = {
+                        TimePickerDialog(ctx, { _, nh, nm -> h = nh; m = nm }, h, m, true).show()
+                    }) {
+                        Text("Pick Time", fontSize = 12.sp, color = lab.warningAmber)
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(onClick = { h = (h + 23) % 24 }, modifier = Modifier.weight(1f)) { Text("-1h", fontSize = 11.sp) }
                     OutlinedButton(onClick = { h = (h + 1) % 24 }, modifier = Modifier.weight(1f)) { Text("+1h", fontSize = 11.sp) }
-                    OutlinedButton(onClick = { m = (m + 55) % 60 }, modifier = Modifier.weight(1f)) { Text("-5m", fontSize = 11.sp) }
-                    OutlinedButton(onClick = { m = (m + 5) % 60 }, modifier = Modifier.weight(1f)) { Text("+5m", fontSize = 11.sp) }
+                    OutlinedButton(onClick = { m = (m + 59) % 60 }, modifier = Modifier.weight(1f)) { Text("-1m", fontSize = 11.sp) }
+                    OutlinedButton(onClick = { m = (m + 1) % 60 }, modifier = Modifier.weight(1f)) { Text("+1m", fontSize = 11.sp) }
                 }
             }
         },
