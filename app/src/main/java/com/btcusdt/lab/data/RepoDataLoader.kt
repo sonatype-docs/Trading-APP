@@ -1215,7 +1215,7 @@ class RepoDataLoader(private val context: Context) {
         archive
     }
 
-    private fun fetchSingleDukascopyDay(
+    private suspend fun fetchSingleDukascopyDay(
         code: String,
         d: LocalDate,
         timeoutMs: Int = 8_000,
@@ -1271,7 +1271,7 @@ class RepoDataLoader(private val context: Context) {
                 }
             }.getOrNull()
             if (res != null) return res
-            if (attempt == 0) Thread.sleep(600L)
+            if (attempt == 0) kotlinx.coroutines.delay(600L)
         }
         return emptyList()
     }

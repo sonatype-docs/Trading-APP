@@ -1159,39 +1159,30 @@ object NoWickMatrixEngine {
         return if (all.size > 2) all.subList(1, all.size - 1) else all
     }
 
-    private fun computeWorstDailyLoss(trades: List<ClosedNoWickTrade>): Double {
-        if (trades.isEmpty()) return 0.0
+    private fun computeDailyLossStats(trades: List<ClosedNoWickTrade>, dailyLossLimit: Double? = null): Pair<Double, Int> {
+        if (trades.isEmpty()) return 0.0 to 0
         val dailyNet = HashMap<Long, Double>()
         val dailyWorst = HashMap<Long, Double>()
         for (t in trades) {
-            val exitDay = Instant.ofEpochMilli(t.exitMs).atZone(IST_ZONE).toLocalDate().toEpochDay()
+            val exitDay = Math.floorDiv(t.exitMs + 19_800_000L, 86_400_000L)
             dailyNet[exitDay] = (dailyNet[exitDay] ?: 0.0) + t.brokerPnl
             dailyWorst[exitDay] = max(dailyWorst[exitDay] ?: 0.0, t.worstAdverseWhileOpen)
         }
         var worst = 0.0
+        var breaches = 0
         for ((d, n) in dailyNet) {
             val loss = max(if (n < 0) -n else 0.0, dailyWorst[d] ?: 0.0)
             if (loss > worst) worst = loss
+            if (dailyLossLimit != null && loss > dailyLossLimit) breaches++
         }
-        return worst
+        return worst to breaches
     }
 
-    private fun countDailyBreaches(trades: List<ClosedNoWickTrade>, dailyLossLimit: Double): Int {
-        if (trades.isEmpty()) return 0
-        val dailyNet = HashMap<Long, Double>()
-        val dailyWorst = HashMap<Long, Double>()
-        for (t in trades) {
-            val exitDay = Instant.ofEpochMilli(t.exitMs).atZone(IST_ZONE).toLocalDate().toEpochDay()
-            dailyNet[exitDay] = (dailyNet[exitDay] ?: 0.0) + t.brokerPnl
-            dailyWorst[exitDay] = max(dailyWorst[exitDay] ?: 0.0, t.worstAdverseWhileOpen)
-        }
-        var count = 0
-        for ((d, n) in dailyNet) {
-            val loss = max(if (n < 0) -n else 0.0, dailyWorst[d] ?: 0.0)
-            if (loss > dailyLossLimit) count++
-        }
-        return count
-    }
+    private fun computeWorstDailyLoss(trades: List<ClosedNoWickTrade>): Double =
+        computeDailyLossStats(trades).first
+
+    private fun countDailyBreaches(trades: List<ClosedNoWickTrade>, dailyLossLimit: Double): Int =
+        computeDailyLossStats(trades, dailyLossLimit).second
 
     fun computePeriodMetrics(
         periodName: String,

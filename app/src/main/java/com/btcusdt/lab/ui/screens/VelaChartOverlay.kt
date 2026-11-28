@@ -599,14 +599,18 @@ private fun TimelineSpanLabel(
             if (timezone == TimezoneMode.IST) ZoneOffset.ofHoursMinutes(5, 30) else ZoneOffset.UTC
         )
     }
-    val spanText = if (candles.isNotEmpty()) {
-        val f = candles[firstVisProvider().coerceIn(0, candles.lastIndex)].openTimeMs
-        val l = candles[lastVisProvider().coerceIn(0, candles.lastIndex)].openTimeMs
-        "${fmt.format(Instant.ofEpochMilli(f))} → ${fmt.format(Instant.ofEpochMilli(l))} ${timezone.label}"
-    } else "No candles"
+    val spanTextState = remember(candles, timezone) {
+        androidx.compose.runtime.derivedStateOf {
+            if (candles.isNotEmpty()) {
+                val f = candles[firstVisProvider().coerceIn(0, candles.lastIndex)].openTimeMs
+                val l = candles[lastVisProvider().coerceIn(0, candles.lastIndex)].openTimeMs
+                "${fmt.format(Instant.ofEpochMilli(f))} → ${fmt.format(Instant.ofEpochMilli(l))} ${timezone.label}"
+            } else "No candles"
+        }
+    }
 
     Text(
-        text = spanText,
+        text = spanTextState.value,
         fontFamily = MonoFont,
         fontSize = 9.5.sp,
         color = lab.textMuted,
@@ -660,10 +664,12 @@ internal fun OrderBoardCard(
     val sellRed = Color(0xFFEF4444)
     val warnAmber = Color(0xFFFBBF24)
 
-    val bcPlans = plans
-        .filter { it.zone == "B" || it.zone == "C" }
-        .distinctBy { it.zone }
-        .sortedBy { it.zone }
+    val bcPlans = remember(plans) {
+        plans
+            .filter { it.zone == "B" || it.zone == "C" }
+            .distinctBy { it.zone }
+            .sortedBy { it.zone }
+    }
 
     Surface(
         modifier = modifier

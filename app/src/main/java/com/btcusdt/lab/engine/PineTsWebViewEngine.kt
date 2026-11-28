@@ -59,6 +59,7 @@ class PineTsWebViewEngine(private val context: Context) {
     private var pageReady = CompletableDeferred<Unit>()
     private var activeRun: CompletableDeferred<PineTsRunResult>? = null
     private var progressCallback: ((Float, String) -> Unit)? = null
+    private var lastCandleCacheKey: String? = null
 
     suspend fun prewarm() {
         runCatching { ensureInitialized() }
@@ -133,35 +134,39 @@ class PineTsWebViewEngine(private val context: Context) {
         progressCallback = onProgress
 
         val bounded = if (candles.size > 45_000) candles.takeLast(45_000) else candles
+        val cacheKey = "${marketSymbol}|${stepMinutes}|${bounded.size}|${bounded.firstOrNull()?.openTimeMs ?: 0L}|${bounded.lastOrNull()?.openTimeMs ?: 0L}"
 
-        // Chunked candle push so full 5Y 1H archive (43,832+ bars) never hits single JS call limits
-        withContext(Dispatchers.Main) {
-            webView?.evaluateJavascript("window.resetPineCandles && window.resetPineCandles();", null)
-        }
-        val chunkSize = 5_000
-        for (startIdx in bounded.indices step chunkSize) {
-            val endIdx = minOf(bounded.size, startIdx + chunkSize)
-            val chunkJson = withContext(Dispatchers.Default) {
-                val arr = JSONArray()
-                for (i in startIdx until endIdx) {
-                    val c = bounded[i]
-                    arr.put(
-                        JSONArray().apply {
-                            put(c.openTimeMs)
-                            put(c.open)
-                            put(c.high)
-                            put(c.low)
-                            put(c.close)
-                            put(c.volume)
-                        }
-                    )
-                }
-                arr.toString()
-            }
-            val quoted = JSONObject.quote(chunkJson)
+        if (cacheKey != lastCandleCacheKey) {
+            // Chunked candle push so full 5Y 1H archive (43,832+ bars) never hits single JS call limits
             withContext(Dispatchers.Main) {
-                webView?.evaluateJavascript("window.pushPineCandles($quoted);", null)
+                webView?.evaluateJavascript("window.resetPineCandles && window.resetPineCandles();", null)
             }
+            val chunkSize = 5_000
+            for (startIdx in bounded.indices step chunkSize) {
+                val endIdx = minOf(bounded.size, startIdx + chunkSize)
+                val chunkJson = withContext(Dispatchers.Default) {
+                    val arr = JSONArray()
+                    for (i in startIdx until endIdx) {
+                        val c = bounded[i]
+                        arr.put(
+                            JSONArray().apply {
+                                put(c.openTimeMs)
+                                put(c.open)
+                                put(c.high)
+                                put(c.low)
+                                put(c.close)
+                                put(c.volume)
+                            }
+                        )
+                    }
+                    arr.toString()
+                }
+                val quoted = JSONObject.quote(chunkJson)
+                withContext(Dispatchers.Main) {
+                    webView?.evaluateJavascript("window.pushPineCandles($quoted);", null)
+                }
+            }
+            lastCandleCacheKey = cacheKey
         }
 
         val metaPayload = withContext(Dispatchers.Default) {
@@ -201,6 +206,20 @@ class PineTsWebViewEngine(private val context: Context) {
         }
         activeRun?.cancel()
         activeRun = null
+    }
+
+    fun dispose() {
+        cancel()
+        mainHandler.post {
+            webView?.apply {
+                stopLoading()
+                removeJavascriptInterface("PineBridge")
+                destroy()
+            }
+            webView = null
+            pageReady = CompletableDeferred()
+            lastCandleCacheKey = null
+        }
     }
 
     private inner class Bridge {

@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
@@ -2982,19 +2983,34 @@ private fun ForwardReportCard(
             }
 
             if (metrics.curve.size >= 2) {
-                Canvas(modifier = Modifier.fillMaxWidth().height(72.dp).background(lab.chartBg, RoundedCornerShape(8.dp))) {
-                    val vals = metrics.curve.map { it.reportedEquity }
-                    val minV = vals.minOrNull() ?: 0.0
-                    val maxV = vals.maxOrNull() ?: 1.0
-                    val span = (maxV - minV).coerceAtLeast(1.0)
-                    val path = Path()
-                    vals.forEachIndexed { idx, v ->
-                        val x = (idx.toFloat() / (vals.size - 1).coerceAtLeast(1)) * size.width
-                        val y = size.height - ((v - minV) / span).toFloat() * (size.height - 10f) - 5f
-                        if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                    }
-                    drawPath(path, color = if (metrics.net >= 0) lab.bullish else lab.bearish, style = Stroke(width = 2.4f))
-                }
+                val strokeColor = if (metrics.net >= 0) lab.bullish else lab.bearish
+                val curve = metrics.curve
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(72.dp)
+                        .background(lab.chartBg, RoundedCornerShape(8.dp))
+                        .drawWithCache {
+                            var minV = Double.POSITIVE_INFINITY
+                            var maxV = Double.NEGATIVE_INFINITY
+                            for (pt in curve) {
+                                val v = pt.reportedEquity
+                                if (v < minV) minV = v
+                                if (v > maxV) maxV = v
+                            }
+                            val span = (maxV - minV).coerceAtLeast(1.0)
+                            val path = Path()
+                            val denom = (curve.size - 1).coerceAtLeast(1).toFloat()
+                            for (idx in curve.indices) {
+                                val x = (idx / denom) * size.width
+                                val y = size.height - ((curve[idx].reportedEquity - minV) / span).toFloat() * (size.height - 10f) - 5f
+                                if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                            }
+                            onDrawBehind {
+                                drawPath(path, color = strokeColor, style = Stroke(width = 2.4f))
+                            }
+                        }
+                )
             }
 
             // Detailed Monthly + Daily Calendar Stats
@@ -3321,27 +3337,45 @@ private fun PresetDetailCard(
 @Composable
 private fun MatrixCurveCanvas(curve: List<EquityPoint>, mode: String, modifier: Modifier = Modifier) {
     val lab = LocalLabColors.current
-    Canvas(modifier = modifier.background(lab.chartBg, RoundedCornerShape(8.dp))) {
-        if (curve.size < 2) return@Canvas
-        val vals = curve.map {
-            when (mode) {
-                "brokerPnl" -> it.brokerEquity
-                "drawdown" -> -it.drawdown
-                else -> it.reportedEquity
+    val col = if (mode == "drawdown") lab.bearish else lab.bullish
+    Spacer(
+        modifier = modifier
+            .background(lab.chartBg, RoundedCornerShape(8.dp))
+            .drawWithCache {
+                if (curve.size < 2) {
+                    onDrawBehind { }
+                } else {
+                    var minV = Double.POSITIVE_INFINITY
+                    var maxV = Double.NEGATIVE_INFINITY
+                    for (pt in curve) {
+                        val v = when (mode) {
+                            "brokerPnl" -> pt.brokerEquity
+                            "drawdown" -> -pt.drawdown
+                            else -> pt.reportedEquity
+                        }
+                        if (v < minV) minV = v
+                        if (v > maxV) maxV = v
+                    }
+                    val span = (maxV - minV).coerceAtLeast(1.0)
+                    val path = Path()
+                    val denom = (curve.size - 1).coerceAtLeast(1).toFloat()
+                    for (idx in curve.indices) {
+                        val pt = curve[idx]
+                        val v = when (mode) {
+                            "brokerPnl" -> pt.brokerEquity
+                            "drawdown" -> -pt.drawdown
+                            else -> pt.reportedEquity
+                        }
+                        val x = (idx / denom) * size.width
+                        val y = size.height - (((v - minV) / span) * (size.height - 16f) + 8f).toFloat()
+                        if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
+                    onDrawBehind {
+                        drawPath(path, color = col, style = Stroke(width = 2.2f))
+                    }
+                }
             }
-        }
-        val minV = vals.minOrNull() ?: 0.0
-        val maxV = vals.maxOrNull() ?: 1.0
-        val span = (maxV - minV).coerceAtLeast(1.0)
-        val path = Path()
-        vals.forEachIndexed { idx, v ->
-            val x = (idx.toFloat() / (vals.size - 1).coerceAtLeast(1)) * size.width
-            val y = size.height - (((v - minV) / span) * (size.height - 16f) + 8f).toFloat()
-            if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
-        }
-        val col = if (mode == "drawdown") lab.bearish else lab.bullish
-        drawPath(path, color = col, style = Stroke(width = 2.2f))
-    }
+    )
 }
 
 @Composable

@@ -1013,7 +1013,7 @@ private fun PerformanceTab(state: LabUiState) {
         item {
             SectionHeader("Yearly Breakdown (UTC)", "Closed positions by exit year")
         }
-        items(stats.yearlyRows) { yr ->
+        items(stats.yearlyRows, key = { it.key }) { yr ->
             PeriodBreakdownCard(yr)
         }
 
@@ -1206,7 +1206,7 @@ private fun ZonesTab(
                 subtitle = "Ranked best to worst by Reported Net P&L. Tap to toggle inclusion."
             )
         }
-        items(stats.zoneBreakdowns) { zb ->
+        items(stats.zoneBreakdowns, key = { it.zone }) { zb ->
             val included = zb.zone in state.includedZones
             val accent = if (zb.side == "BUY") lab.zoneBuyGreen else lab.zoneSellTeal
             Card(
@@ -1423,7 +1423,7 @@ private fun TradesTab(
                 }
                 HorizontalDivider(color = lab.subtleBorder)
                 LazyColumn(modifier = Modifier.weight(1f)) {
-                    items(pageItems.size) { idx ->
+                    items(pageItems.size, key = { "${pageItems[it].id}_${pageItems[it].entryMs}" }) { idx ->
                         val pos = pageItems[idx]
                         val rowNum = safePage * pageSize + idx + 1
                         val notional = pos.entryPrice * pos.originalSize

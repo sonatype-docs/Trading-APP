@@ -70,6 +70,7 @@ import com.btcusdt.lab.model.WorkspaceDestination
 import com.btcusdt.lab.model.ZonePlan
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -291,22 +292,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var packedMinuteCache: com.btcusdt.lab.model.PackedMinuteArchive? = null
     private var minuteArchiveSyncJob: Job? = null
 
+    private fun mergeSortedCandles(archive: List<Candle>, live: List<Candle>): List<Candle> {
+        if (archive.isEmpty()) return live
+        if (live.isEmpty()) return archive
+        val lastArchMs = archive.last().openTimeMs
+        val tailStart = live.indexOfFirst { it.openTimeMs > lastArchMs }
+        if (tailStart < 0) return archive
+        val out = ArrayList<Candle>(archive.size + (live.size - tailStart))
+        out.addAll(archive)
+        for (i in tailStart until live.size) {
+            out.add(live[i])
+        }
+        return out
+    }
+
     private fun buildMatrixBarsByStep(): Map<Int, List<Candle>> = buildMap {
         if (archive3mCache.isEmpty()) archive3mCache = loader.loadCachedSubHourlyArchiveIfPresent("3m")
         if (archive5mCache.isEmpty()) archive5mCache = loader.loadCachedSubHourlyArchiveIfPresent("5m")
         val st = _uiState.value
         val live3 = if (st.activeTimeframe == Timeframe.M3) st.displayCandles else emptyList()
         val live5 = if (st.activeTimeframe == Timeframe.M5) st.displayCandles else emptyList()
-        val merged3 = when {
-            archive3mCache.isEmpty() -> live3
-            live3.isEmpty() -> archive3mCache
-            else -> (archive3mCache + live3).distinctBy { it.openTimeMs }.sortedBy { it.openTimeMs }
-        }
-        val merged5 = when {
-            archive5mCache.isEmpty() -> live5
-            live5.isEmpty() -> archive5mCache
-            else -> (archive5mCache + live5).distinctBy { it.openTimeMs }.sortedBy { it.openTimeMs }
-        }
+        val merged3 = mergeSortedCandles(archive3mCache, live3)
+        val merged5 = mergeSortedCandles(archive5mCache, live5)
         if (merged3.isNotEmpty()) put(3, merged3)
         if (merged5.isNotEmpty()) put(5, merged5)
     }
@@ -398,8 +405,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun bootRepositoryData() {
         viewModelScope.launch {
             runCatching {
-                val hourly = loader.loadHourlyArchive()
-                val selectedPayload = loader.loadSelectedRunPayload()
+                val (hourly, selectedPayload, pineCode) = kotlinx.coroutines.coroutineScope {
+                    val hDef = async(Dispatchers.IO) { loader.loadHourlyArchive() }
+                    val sDef = async(Dispatchers.IO) { loader.loadSelectedRunPayload() }
+                    val pDef = async(Dispatchers.IO) { loader.loadPineScript(StrategyPresetTemplate.SELECTED_PARTIAL) }
+                    Triple(hDef.await(), sDef.await(), pDef.await())
+                }
                 selectedPayloadCache = selectedPayload
 
                 // Keep audited 5-year stats strictly from selectedPayload
@@ -429,16 +440,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (mergedLegs.size == selectedPayload.rawLegs.size) positions to openCnt
                     else TradeAccounting.groupPositions(mergedLegs)
                 }
-
-                val pineCode = loader.loadPineScript(StrategyPresetTemplate.SELECTED_PARTIAL)
                 val pineAssets = loader.listPineAssetFiles()
                 val initialAsset = pineAssets.firstOrNull()
                 val initialAssetCode = initialAsset?.let { loader.loadPineAssetContent(it.assetPath) } ?: pineCode
-                val optCandidates = loader.loadOptimizerCandidates()
-                val provenance = loader.loadDataProvenance()
-                val audits = loader.getPreservedAuditRecords(selectedPayload.scriptSha256)
-                val coverages = loader.loadMarketCoverage()
-                val nwBenchmarks = loader.loadNoWickBenchmarks()
 
                 val tf = _uiState.value.activeTimeframe
                 val display = if (tf.isLiveIntraday) {
@@ -583,13 +587,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isCustomMatrixApplied = visibleStratInit.any { it.isMatrixPreset },
                         pineAssets = pineAssets,
                         selectedPineAsset = initialAsset,
-                        selectedPineAssetCode = initialAssetCode,
-                        optimizerCandidates = optCandidates,
-                        provenance = provenance,
-                        preservedAudits = audits,
-                        marketCoverages = coverages,
-                        noWickBenchmarks = nwBenchmarks
+                        selectedPineAssetCode = initialAssetCode
                     )
+                }
+                // Defer secondary tab datasets (Optimizer, Provenance, Audits, Coverage, Benchmarks) until after initial chart render
+                viewModelScope.launch(Dispatchers.IO) {
+                    val optDef = async { loader.loadOptimizerCandidates() }
+                    val provDef = async { loader.loadDataProvenance() }
+                    val audDef = async { loader.getPreservedAuditRecords(selectedPayload.scriptSha256) }
+                    val covDef = async { loader.loadMarketCoverage() }
+                    val benchDef = async { loader.loadNoWickBenchmarks() }
+                    val opt = optDef.await()
+                    val prov = provDef.await()
+                    val aud = audDef.await()
+                    val cov = covDef.await()
+                    val bench = benchDef.await()
+                    _uiState.update { cur ->
+                        cur.copy(
+                            optimizerCandidates = opt,
+                            provenance = prov,
+                            preservedAudits = aud,
+                            marketCoverages = cov,
+                            noWickBenchmarks = bench
+                        )
+                    }
                 }
                 if (needRefreshVisibleCustom) {
                     refreshActiveStrategiesRealtime(hourly)
@@ -4079,7 +4100,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         wsClient.stop()
         replayPlayJob?.cancel()
-        pineTsEngine.cancel()
+        pineTsEngine.dispose()
         super.onCleared()
     }
 }

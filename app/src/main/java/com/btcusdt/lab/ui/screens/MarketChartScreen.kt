@@ -773,8 +773,15 @@ fun MarketChartScreen(
             fun snapPriceIfNeeded(curCandles: List<Candle>, barFloat: Float, rawPrice: Double): Double {
                 if (!snapOhlcRef.value || curCandles.isEmpty()) return rawPrice
                 val c = curCandles[barFloat.roundToInt().coerceIn(0, curCandles.lastIndex)]
-                val candidates = listOf(c.open, c.high, c.low, c.close)
-                return candidates.minByOrNull { abs(it - rawPrice) } ?: rawPrice
+                var best = c.open
+                var bestDist = abs(c.open - rawPrice)
+                val dh = abs(c.high - rawPrice)
+                if (dh < bestDist) { bestDist = dh; best = c.high }
+                val dl = abs(c.low - rawPrice)
+                if (dl < bestDist) { bestDist = dl; best = c.low }
+                val dc = abs(c.close - rawPrice)
+                if (dc < bestDist) { best = c.close }
+                return best
             }
 
             // Cached Paints & Formatters (zero allocations inside Canvas onDraw)
@@ -3239,7 +3246,7 @@ fun MarketChartScreen(
                 Text("Select a Tokyo–London session date to center the Vela chart on its formation and A–D plans.", style = MaterialTheme.typography.bodySmall, color = lab.textSecondary)
                 Spacer(Modifier.height(10.dp))
                 LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(uniqueSessions) { sessMs ->
+                    items(uniqueSessions, key = { it }) { sessMs ->
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = lab.panelElevated,

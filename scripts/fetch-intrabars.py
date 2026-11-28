@@ -6,7 +6,7 @@ import array, calendar, concurrent.futures, csv, datetime as dt, gzip, hashlib, 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 H = ROOT / 'dist/history'
 OUT = H / 'intrabar'
-OUT.mkdir(exist_ok=True)
+OUT.mkdir(parents=True, exist_ok=True)
 META = json.loads((ROOT / 'dist/coverage.json').read_text())
 START, END = META['start'], META['end']
 UTC = dt.timezone.utc
