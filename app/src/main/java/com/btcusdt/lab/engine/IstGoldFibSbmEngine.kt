@@ -396,7 +396,7 @@ object IstGoldFibSbmEngine {
                             trades2pmToday = 1
                             openTrades.add(
                                 OpenTrade(
-                                    id = "IST2PM-S1-$seq",
+                                    id = "IST2PM-C-$seq",
                                     entryId = "Short 1",
                                     side = Side.SHORT,
                                     entryMs = ts,
@@ -419,7 +419,7 @@ object IstGoldFibSbmEngine {
                             trades2pmToday = 1
                             openTrades.add(
                                 OpenTrade(
-                                    id = "IST2PM-L1-$seq",
+                                    id = "IST2PM-B-$seq",
                                     entryId = "Long 1",
                                     side = Side.LONG,
                                     entryMs = ts,
@@ -444,7 +444,7 @@ object IstGoldFibSbmEngine {
                             secondAllowed2pm = false
                             openTrades.add(
                                 OpenTrade(
-                                    id = "IST2PM-L2-$seq",
+                                    id = "IST2PM-B2-$seq",
                                     entryId = "Long 2",
                                     side = Side.LONG,
                                     entryMs = ts,
@@ -467,7 +467,7 @@ object IstGoldFibSbmEngine {
                             secondAllowed2pm = false
                             openTrades.add(
                                 OpenTrade(
-                                    id = "IST2PM-S2-$seq",
+                                    id = "IST2PM-C2-$seq",
                                     entryId = "Short 2",
                                     side = Side.SHORT,
                                     entryMs = ts,
@@ -549,7 +549,7 @@ object IstGoldFibSbmEngine {
                             trades5pmToday = 1
                             openTrades.add(
                                 OpenTrade(
-                                    id = "SBM5-S-$seq",
+                                    id = "SBM5-C-$seq",
                                     entryId = "SBM 5PM",
                                     side = Side.SHORT,
                                     entryMs = ts,
@@ -571,7 +571,7 @@ object IstGoldFibSbmEngine {
                             trades5pmToday = 1
                             openTrades.add(
                                 OpenTrade(
-                                    id = "SBM5-L-$seq",
+                                    id = "SBM5-B-$seq",
                                     entryId = "SBM 5PM",
                                     side = Side.LONG,
                                     entryMs = ts,
@@ -617,7 +617,7 @@ object IstGoldFibSbmEngine {
                                 trades7pmToday = 1
                                 openTrades.add(
                                     OpenTrade(
-                                        id = "SBM7-S1-$seq",
+                                        id = "SBM7-C1-$seq",
                                         entryId = "SBM 7PM 1",
                                         side = Side.SHORT,
                                         entryMs = ts,
@@ -634,7 +634,7 @@ object IstGoldFibSbmEngine {
                                 trades7pmToday = 1
                                 openTrades.add(
                                     OpenTrade(
-                                        id = "SBM7-S1-$seq",
+                                        id = "SBM7-C1-$seq",
                                         entryId = "SBM 7PM 1",
                                         side = Side.SHORT,
                                         entryMs = ts,
@@ -663,7 +663,7 @@ object IstGoldFibSbmEngine {
                                 trades7pmToday = 1
                                 openTrades.add(
                                     OpenTrade(
-                                        id = "SBM7-L1-$seq",
+                                        id = "SBM7-B1-$seq",
                                         entryId = "SBM 7PM 1",
                                         side = Side.LONG,
                                         entryMs = ts,
@@ -680,7 +680,7 @@ object IstGoldFibSbmEngine {
                                 trades7pmToday = 1
                                 openTrades.add(
                                     OpenTrade(
-                                        id = "SBM7-L1-$seq",
+                                        id = "SBM7-B1-$seq",
                                         entryId = "SBM 7PM 1",
                                         side = Side.LONG,
                                         entryMs = ts,
@@ -706,7 +706,7 @@ object IstGoldFibSbmEngine {
                             sbm7pmSecondAllowed = false
                             openTrades.add(
                                 OpenTrade(
-                                    id = "SBM7-L2-$seq",
+                                    id = "SBM7-B2-$seq",
                                     entryId = "SBM 7PM 2",
                                     side = Side.LONG,
                                     entryMs = ts,
@@ -729,7 +729,7 @@ object IstGoldFibSbmEngine {
                             sbm7pmSecondAllowed = false
                             openTrades.add(
                                 OpenTrade(
-                                    id = "SBM7-S2-$seq",
+                                    id = "SBM7-C2-$seq",
                                     entryId = "SBM 7PM 2",
                                     side = Side.SHORT,
                                     entryMs = ts,

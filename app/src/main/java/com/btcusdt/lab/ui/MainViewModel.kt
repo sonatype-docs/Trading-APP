@@ -1817,7 +1817,122 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             runCatching {
-                if (useVm) {
+                if (st.activeCustomScriptId == null && (tmpl == StrategyPresetTemplate.XAU_1400_FIB || tmpl == StrategyPresetTemplate.IST_GOLD_FIB_SBM)) {
+                    val xauArchive = loader.loadOrFetchXauUsd5YearArchive(yearsBack = 5) { p, msg ->
+                        _uiState.update { it.copy(strategyRunProgress = p * 0.6f, strategyRunMessage = msg) }
+                    }
+                    if (xauArchive.size == 0) {
+                        error("No XAUUSD 1-minute bars returned from Dukascopy")
+                    }
+                    val effectiveCode = PineInputParser.applyPineInputs(st.savedPineCode, st.pineInputValues)
+                    val payload = withContext(Dispatchers.Default) {
+                        if (tmpl == StrategyPresetTemplate.IST_GOLD_FIB_SBM) {
+                            IstGoldFibSbmEngine.simulate(
+                                archive = xauArchive,
+                                pineCode = effectiveCode
+                            ) { p ->
+                                _uiState.update {
+                                    it.copy(
+                                        strategyRunProgress = 0.6f + p * 0.35f,
+                                        strategyRunMessage = "Simulating ${tmpl.title} (${(p * 100).toInt()}%)..."
+                                    )
+                                }
+                            }
+                        } else {
+                            Xau1400FibEngine.simulate(
+                                archive = xauArchive,
+                                riskUsdt = cfg.riskUsdt
+                            ) { p ->
+                                _uiState.update {
+                                    it.copy(
+                                        strategyRunProgress = 0.6f + p * 0.35f,
+                                        strategyRunMessage = "Simulating XAUUSD 14:00 IST Fib (${(p * 100).toInt()}%)..."
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    val (positions, openCnt) = withContext(Dispatchers.Default) {
+                        TradeAccounting.groupPositions(payload.rawLegs)
+                    }
+                    val stats = withContext(Dispatchers.Default) {
+                        TradeAccounting.computeStats(
+                            allPositions = positions,
+                            includedZones = setOf("A", "B", "C", "D"),
+                            openPositions = openCnt,
+                            brokerEngineDrawdown = payload.brokerEngineDrawdown,
+                            archiveStartMs = xauArchive.firstMs,
+                            archiveEndMs = xauArchive.lastMs
+                        )
+                    }
+                    val scriptId = "tpl_${tmpl.id}"
+                    val recentXauCandles = withContext(Dispatchers.Default) {
+                        val mins = max(1, _uiState.value.activeTimeframe.minutes)
+                        val windowBars = when {
+                            mins >= 60 -> 120_000
+                            mins >= 15 -> 43_200
+                            else -> 21_600
+                        }
+                        val startIdx = max(0, xauArchive.size - windowBars)
+                        val m1 = (startIdx until xauArchive.size).map { idx ->
+                            Candle(
+                                openTimeMs = xauArchive.openMs[idx],
+                                open = xauArchive.openCents[idx] / 100.0,
+                                high = xauArchive.highCents[idx] / 100.0,
+                                low = xauArchive.lowCents[idx] / 100.0,
+                                close = xauArchive.closeCents[idx] / 100.0,
+                                volume = 0.0,
+                                minutesCovered = 1,
+                                isPartial = false
+                            )
+                        }
+                        dukascopyM1Cache[MarketSymbol.XAUUSD] = m1
+                        if (mins == 1) m1 else loader.aggregateCandles(m1, mins)
+                    }
+                    _uiState.update { cur ->
+                        val att = ChartScriptAttachment(
+                            id = scriptId,
+                            name = tmpl.title,
+                            subtitle = "${xauArchive.size} XAU 1m bars • ${stats.closedPositions} trades",
+                            kind = "strategy",
+                            pineCode = effectiveCode,
+                            visible = true,
+                            showStats = true,
+                            showBoxes = true,
+                            positions = positions,
+                            openLegs = payload.rawLegs.filter { !it.isClosed },
+                            boxes = payload.boxes,
+                            plans = payload.plans,
+                            stats = stats,
+                            template = tmpl
+                        )
+                        val updatedList = cur.chartScripts
+                            .filterNot { it.id == scriptId }
+                            .map { if (it.kind == "strategy") it.copy(visible = false) else it } + att
+                        cur.copy(
+                            activeSymbol = MarketSymbol.XAUUSD,
+                            displayCandles = if (recentXauCandles.isNotEmpty()) recentXauCandles else cur.displayCandles,
+                            lastSyncedPrice = recentXauCandles.lastOrNull()?.close ?: cur.lastSyncedPrice,
+                            isRunningStrategy = false,
+                            strategyRunProgress = 1f,
+                            strategyRunMessage = "Completed: ${stats.closedPositions} XAUUSD positions (${xauArchive.size} 1m bars)",
+                            activeRunLabel = payload.label,
+                            activeScriptSha256 = payload.scriptSha256,
+                            includedZones = setOf("A", "B", "C", "D"),
+                            boxes = payload.boxes,
+                            plans = payload.plans,
+                            allPositions = positions,
+                            openLegs = att.openLegs,
+                            openPositionsCount = att.openLegs.size,
+                            brokerEngineDrawdown = payload.brokerEngineDrawdown,
+                            pinePlots = emptyList(),
+                            stats = stats,
+                            chartScripts = updatedList,
+                            latestNonce = cur.latestNonce + 1,
+                            snackbarMessage = "${tmpl.title}: ${stats.closedPositions} trades (${xauArchive.size} bars)"
+                        )
+                    }
+                } else if (useVm) {
                     val scriptCode = PineInputParser.applyPineInputs(st.savedPineCode, st.pineInputValues)
                     val candles = st.displayCandles.ifEmpty { st.hourlyCandles }
                     val stepMin = st.activeTimeframe.minutes.coerceAtLeast(1)
@@ -1911,115 +2026,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             stats = combinedStats,
                             chartScripts = updatedList,
                             snackbarMessage = "PineTS VM complete: ${stats.closedPositions} positions (${vmResult.elapsedMs}ms)"
-                        )
-                    }
-                } else if (tmpl == StrategyPresetTemplate.XAU_1400_FIB || tmpl == StrategyPresetTemplate.IST_GOLD_FIB_SBM) {
-                    val xauArchive = loader.loadOrFetchXauUsd5YearArchive(yearsBack = 5) { p, msg ->
-                        _uiState.update { it.copy(strategyRunProgress = p * 0.6f, strategyRunMessage = msg) }
-                    }
-                    if (xauArchive.size == 0) {
-                        error("No XAUUSD 1-minute bars returned from Dukascopy")
-                    }
-                    val payload = withContext(Dispatchers.Default) {
-                        if (tmpl == StrategyPresetTemplate.IST_GOLD_FIB_SBM) {
-                            IstGoldFibSbmEngine.simulate(
-                                archive = xauArchive,
-                                pineCode = st.savedPineCode
-                            ) { p ->
-                                _uiState.update {
-                                    it.copy(
-                                        strategyRunProgress = 0.6f + p * 0.35f,
-                                        strategyRunMessage = "Simulating ${tmpl.title} (${(p * 100).toInt()}%)..."
-                                    )
-                                }
-                            }
-                        } else {
-                            Xau1400FibEngine.simulate(
-                                archive = xauArchive,
-                                riskUsdt = cfg.riskUsdt
-                            ) { p ->
-                                _uiState.update {
-                                    it.copy(
-                                        strategyRunProgress = 0.6f + p * 0.35f,
-                                        strategyRunMessage = "Simulating XAUUSD 14:00 IST Fib (${(p * 100).toInt()}%)..."
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    val (positions, openCnt) = withContext(Dispatchers.Default) {
-                        TradeAccounting.groupPositions(payload.rawLegs)
-                    }
-                    val stats = withContext(Dispatchers.Default) {
-                        TradeAccounting.computeStats(
-                            allPositions = positions,
-                            includedZones = setOf("A", "B", "C", "D"),
-                            openPositions = openCnt,
-                            brokerEngineDrawdown = payload.brokerEngineDrawdown,
-                            archiveStartMs = xauArchive.firstMs,
-                            archiveEndMs = xauArchive.lastMs
-                        )
-                    }
-                    val scriptId = "tpl_${tmpl.id}"
-                    val recentXauCandles = withContext(Dispatchers.Default) {
-                        val startIdx = max(0, xauArchive.size - 7200)
-                        val m1 = (startIdx until xauArchive.size).map { idx ->
-                            Candle(
-                                openTimeMs = xauArchive.openMs[idx],
-                                open = xauArchive.openCents[idx] / 100.0,
-                                high = xauArchive.highCents[idx] / 100.0,
-                                low = xauArchive.lowCents[idx] / 100.0,
-                                close = xauArchive.closeCents[idx] / 100.0,
-                                volume = 0.0,
-                                minutesCovered = 1,
-                                isPartial = false
-                            )
-                        }
-                        dukascopyM1Cache[MarketSymbol.XAUUSD] = m1
-                        val mins = max(1, _uiState.value.activeTimeframe.minutes)
-                        if (mins == 1) m1 else loader.aggregateCandles(m1, mins)
-                    }
-                    _uiState.update { cur ->
-                        val att = ChartScriptAttachment(
-                            id = scriptId,
-                            name = tmpl.title,
-                            subtitle = "${xauArchive.size} XAU 1m bars • ${stats.closedPositions} trades",
-                            kind = "strategy",
-                            pineCode = st.savedPineCode,
-                            visible = true,
-                            showStats = true,
-                            showBoxes = true,
-                            positions = positions,
-                            openLegs = payload.rawLegs.filter { !it.isClosed },
-                            boxes = payload.boxes,
-                            plans = payload.plans,
-                            stats = stats,
-                            template = tmpl
-                        )
-                        val updatedList = cur.chartScripts
-                            .filterNot { it.id == scriptId }
-                            .map { if (it.kind == "strategy") it.copy(visible = false) else it } + att
-                        cur.copy(
-                            activeSymbol = MarketSymbol.XAUUSD,
-                            displayCandles = if (recentXauCandles.isNotEmpty()) recentXauCandles else cur.displayCandles,
-                            lastSyncedPrice = recentXauCandles.lastOrNull()?.close ?: cur.lastSyncedPrice,
-                            isRunningStrategy = false,
-                            strategyRunProgress = 1f,
-                            strategyRunMessage = "Completed: ${stats.closedPositions} XAUUSD positions (${xauArchive.size} 1m bars)",
-                            activeRunLabel = payload.label,
-                            activeScriptSha256 = payload.scriptSha256,
-                            includedZones = setOf("A", "B", "C", "D"),
-                            boxes = payload.boxes,
-                            plans = payload.plans,
-                            allPositions = positions,
-                            openLegs = att.openLegs,
-                            openPositionsCount = att.openLegs.size,
-                            brokerEngineDrawdown = payload.brokerEngineDrawdown,
-                            pinePlots = emptyList(),
-                            stats = stats,
-                            chartScripts = updatedList,
-                            latestNonce = cur.latestNonce + 1,
-                            snackbarMessage = "XAUUSD 14:00 IST Fib: ${stats.closedPositions} trades (${xauArchive.size} bars)"
                         )
                     }
                 } else {
@@ -3504,7 +3510,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             Triple(pList, openCount, stObj)
                         }
                         val recentXauCandles = withContext(Dispatchers.Default) {
-                            val startIdx = max(0, xau.size - 7200)
+                            val mins = max(1, _uiState.value.activeTimeframe.minutes)
+                            val windowBars = when {
+                                mins >= 60 -> 120_000
+                                mins >= 15 -> 43_200
+                                else -> 21_600
+                            }
+                            val startIdx = max(0, xau.size - windowBars)
                             val m1 = (startIdx until xau.size).map { idx ->
                                 Candle(
                                     openTimeMs = xau.openMs[idx],
@@ -3518,7 +3530,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 )
                             }
                             dukascopyM1Cache[MarketSymbol.XAUUSD] = m1
-                            val mins = max(1, _uiState.value.activeTimeframe.minutes)
                             if (mins == 1) m1 else loader.aggregateCandles(m1, mins)
                         }
                         val scriptId = "tpl_${tmpl.id}"
