@@ -20,12 +20,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
@@ -35,12 +37,20 @@ import androidx.compose.material.icons.filled.AdsClick
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Contrast
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.HorizontalRule
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewStream
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -80,6 +90,7 @@ import com.btcusdt.lab.model.AccountedPosition
 import com.btcusdt.lab.model.Candle
 import com.btcusdt.lab.model.MarketSymbol
 import com.btcusdt.lab.model.RawTradeLeg
+import com.btcusdt.lab.model.ThemeMode
 import com.btcusdt.lab.model.Timeframe
 import com.btcusdt.lab.model.TimezoneMode
 import com.btcusdt.lab.model.VelaDrawing
@@ -445,11 +456,21 @@ internal fun VelaDrawingToolbar(
     showDrawings: Boolean,
     hasUserDrawings: Boolean,
     snapToOhlc: Boolean = false,
+    indicatorsEnabled: Boolean = false,
+    replayActive: Boolean = false,
+    customPaletteEnabled: Boolean = false,
+    orderBoardOpen: Boolean = false,
+    themeMode: ThemeMode = ThemeMode.DARK_NAVY,
     onSelectTool: (VelaDrawingTool) -> Unit,
     onToggleShowDrawings: () -> Unit,
     onToggleSnap: () -> Unit = {},
     onUndoDrawing: () -> Unit = {},
     onClearDrawings: () -> Unit,
+    onOpenIndicators: () -> Unit = {},
+    onToggleReplay: () -> Unit = {},
+    onOpenPalette: () -> Unit = {},
+    onToggleOrderBoard: () -> Unit = {},
+    onToggleTheme: () -> Unit = {},
     onCollapse: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -463,7 +484,10 @@ internal fun VelaDrawingToolbar(
         modifier = modifier.testTag("vela_drawing_toolbar")
     ) {
         Column(
-            modifier = Modifier.padding(4.dp),
+            modifier = Modifier
+                .heightIn(max = 460.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(4.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -493,6 +517,32 @@ internal fun VelaDrawingToolbar(
                     onClearDrawings()
                 }
             }
+            HorizontalDivider(color = lab.subtleBorder, modifier = Modifier.width(24.dp).padding(vertical = 2.dp))
+            ToolButton(Icons.Default.Tune, "Indicators & Event Filters", indicatorsEnabled) { onOpenIndicators() }
+            ToolButton(
+                Icons.Default.PlayCircle,
+                "Bar Replay & Paper Trader",
+                replayActive,
+                tintOverride = if (replayActive) lab.warningAmber else null
+            ) { onToggleReplay() }
+            ToolButton(
+                Icons.Default.Palette,
+                "Custom Candle & Theme Palette",
+                customPaletteEnabled,
+                tintOverride = if (customPaletteEnabled) lab.tokyoPurple else null
+            ) { onOpenPalette() }
+            ToolButton(Icons.Default.TableChart, "Toggle B/C Order Board", orderBoardOpen) { onToggleOrderBoard() }
+            val themeIcon = when (themeMode) {
+                ThemeMode.LIGHT -> Icons.Default.LightMode
+                ThemeMode.DARK_NAVY -> Icons.Default.DarkMode
+                ThemeMode.PURE_AMOLED -> Icons.Default.Contrast
+            }
+            val themeTint = when (themeMode) {
+                ThemeMode.LIGHT -> Color(0xFFF59E0B)
+                ThemeMode.DARK_NAVY -> lab.accentCyan
+                ThemeMode.PURE_AMOLED -> Color(0xFF00F0FF)
+            }
+            ToolButton(themeIcon, "Switch Theme", false, tintOverride = themeTint) { onToggleTheme() }
         }
     }
 }
@@ -531,8 +581,10 @@ internal fun VelaTimelineBar(
     firstVisProvider: () -> Int,
     lastVisProvider: () -> Int,
     timezone: TimezoneMode,
+    alertCount: Int = 0,
     onSelectRangeDays: (Int) -> Unit,
-    onOpenSessionPicker: () -> Unit
+    onOpenSessionPicker: () -> Unit,
+    onOpenAlerts: () -> Unit = {}
 ) {
     val lab = LocalLabColors.current
 
@@ -573,6 +625,30 @@ internal fun VelaTimelineBar(
                             tint = lab.textSecondary,
                             modifier = Modifier.size(14.dp)
                         )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .clickable(onClick = onOpenAlerts)
+                            .padding(horizontal = 5.dp, vertical = 4.dp)
+                            .testTag("active_alerts_chip")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Notifications,
+                            contentDescription = "Price alerts",
+                            tint = if (alertCount > 0) lab.warningAmber else lab.textSecondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        if (alertCount > 0) {
+                            Text(
+                                text = alertCount.toString(),
+                                fontFamily = MonoFont,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = lab.warningAmber
+                            )
+                        }
                     }
                 }
                 TimelineSpanLabel(

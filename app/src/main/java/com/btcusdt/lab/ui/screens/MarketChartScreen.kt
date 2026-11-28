@@ -576,131 +576,14 @@ fun MarketChartScreen(
                     }
                 }
 
-                // Spread header controls cleanly across remaining width (Indicators, Replay, Palette, Orders, Theme, Sync, Expand)
+                // Keep only Refresh & Fullscreen in top-right header; other tools live in left drawing popout
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(start = 3.dp, end = 2.dp)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        .padding(start = 3.dp, end = 2.dp),
+                    horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Indicators Sheet Toggle
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (state.indicatorSettings.anyEnabled()) headerAccent.copy(alpha = 0.22f) else lab.panelElevated,
-                        border = BorderStroke(1.dp, if (state.indicatorSettings.anyEnabled()) headerAccent else lab.subtleBorder),
-                        modifier = Modifier
-                            .size(29.dp)
-                            .clickable { showIndicatorsSheet = true }
-                            .testTag("chart_indicators_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.Tune,
-                                contentDescription = "Indicators & Event Filters",
-                                tint = if (state.indicatorSettings.anyEnabled()) headerAccent else lab.textPrimary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                    }
-
-                    // Replay Paper Trading Toggle
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (state.replayState.active) lab.warningAmber.copy(alpha = 0.22f) else lab.panelElevated,
-                        border = BorderStroke(1.dp, if (state.replayState.active) lab.warningAmber else lab.subtleBorder),
-                        modifier = Modifier
-                            .size(29.dp)
-                            .clickable {
-                                if (state.replayState.active) onExitReplay()
-                                else onStartReplay((candles.size - 32).coerceAtLeast(10))
-                            }
-                            .testTag("chart_replay_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.PlayCircle,
-                                contentDescription = "Bar Replay & Paper Trader",
-                                tint = if (state.replayState.active) lab.warningAmber else lab.textPrimary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                    }
-
-                    // Custom Theme Palette Editor
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (state.customThemePalette.enabled) lab.tokyoPurple.copy(alpha = 0.22f) else lab.panelElevated,
-                        border = BorderStroke(1.dp, if (state.customThemePalette.enabled) lab.tokyoPurple else lab.subtleBorder),
-                        modifier = Modifier
-                            .size(29.dp)
-                            .clickable { showPaletteSheet = true }
-                            .testTag("chart_palette_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.Palette,
-                                contentDescription = "Custom Candle & Theme Palette",
-                                tint = if (state.customThemePalette.enabled) lab.tokyoPurple else lab.textPrimary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (showOrderBoard) headerAccent.copy(alpha = 0.22f) else lab.panelElevated,
-                        border = BorderStroke(1.dp, if (showOrderBoard) headerAccent else lab.subtleBorder),
-                        modifier = Modifier
-                            .size(29.dp)
-                            .clickable { showOrderBoard = !showOrderBoard }
-                            .testTag("order_board_toggle")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.TableChart,
-                                contentDescription = "Toggle B/C Order Board",
-                                tint = if (showOrderBoard) headerAccent else lab.textPrimary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                    }
-
-                    // 1 Toggle with 3 icons (Sun, Moon, AMOLED)
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = lab.panelElevated,
-                        border = BorderStroke(1.dp, lab.subtleBorder),
-                        modifier = Modifier
-                            .size(29.dp)
-                            .clickable(onClick = onToggleTheme)
-                            .testTag("navbar_theme_toggle")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            when (state.themeMode) {
-                                ThemeMode.LIGHT -> Icon(
-                                    imageVector = Icons.Default.LightMode,
-                                    contentDescription = "Light Theme (Tap to switch to Dark)",
-                                    tint = Color(0xFFF59E0B),
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                ThemeMode.DARK_NAVY -> Icon(
-                                    imageVector = Icons.Default.DarkMode,
-                                    contentDescription = "Dark Theme (Tap to switch to AMOLED)",
-                                    tint = lab.accentCyan,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                ThemeMode.PURE_AMOLED -> Icon(
-                                    imageVector = Icons.Default.Contrast,
-                                    contentDescription = "Pure AMOLED Theme (Tap to switch to Light)",
-                                    tint = Color(0xFF00F0FF),
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-                        }
-                    }
-
                     Surface(
                         shape = RoundedCornerShape(6.dp),
                         color = lab.panelElevated,
@@ -718,6 +601,8 @@ fun MarketChartScreen(
                             }
                         }
                     }
+
+                    Spacer(Modifier.width(5.dp))
 
                     // Fullscreen Mode (#expand)
                     Surface(
@@ -2656,6 +2541,11 @@ fun MarketChartScreen(
                     showDrawings = state.layers.showUserDrawings,
                     hasUserDrawings = state.userDrawings.isNotEmpty(),
                     snapToOhlc = state.snapToOhlc,
+                    indicatorsEnabled = state.indicatorSettings.anyEnabled(),
+                    replayActive = state.replayState.active,
+                    customPaletteEnabled = state.customThemePalette.enabled,
+                    orderBoardOpen = showOrderBoard,
+                    themeMode = state.themeMode,
                     onSelectTool = { tool ->
                         pendingDrawingAnchor = null
                         onSelectDrawingTool(tool)
@@ -2664,6 +2554,14 @@ fun MarketChartScreen(
                     onToggleSnap = onToggleSnapToOhlc,
                     onUndoDrawing = onUndoDrawing,
                     onClearDrawings = onClearDrawings,
+                    onOpenIndicators = { showIndicatorsSheet = true },
+                    onToggleReplay = {
+                        if (state.replayState.active) onExitReplay()
+                        else onStartReplay((candles.size - 32).coerceAtLeast(10))
+                    },
+                    onOpenPalette = { showPaletteSheet = true },
+                    onToggleOrderBoard = { showOrderBoard = !showOrderBoard },
+                    onToggleTheme = onToggleTheme,
                     onCollapse = onToggleDrawingToolbar
                 )
             }
@@ -2731,36 +2629,7 @@ fun MarketChartScreen(
                 }
             }
 
-            // 6c. Active Price Alerts Chip (Top-Right inside plot)
-            if (state.priceAlerts.isNotEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = lab.warningAmber.copy(alpha = 0.18f),
-                    border = BorderStroke(1.dp, lab.warningAmber.copy(alpha = 0.7f)),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(end = 68.dp, top = 6.dp)
-                        .clickable { showAlertsManager = true }
-                        .testTag("active_alerts_chip")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(Icons.Default.Notifications, contentDescription = "Price alerts", tint = lab.warningAmber, modifier = Modifier.size(12.dp))
-                        Text(
-                            "${state.priceAlerts.size}",
-                            fontFamily = MonoFont,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = lab.warningAmber
-                        )
-                    }
-                }
-            }
-
-            // 6d. Mouse Hover / Crosshair Trade Tooltip + Fullscreen Exit Pill + Auto Y Pill (O(log N) binary search)
+            // 6c. Mouse Hover / Crosshair Trade Tooltip + Fullscreen Exit Pill + Auto Y Pill (O(log N) binary search)
             val hoveredTrade = remember(crosshairBarIndex, candles, sortedPositions) {
                 val idx = crosshairBarIndex ?: return@remember null
                 val bar = candles.getOrNull(idx) ?: return@remember null
@@ -3043,7 +2912,7 @@ fun MarketChartScreen(
             )
         }
 
-        // 3. Vela Bottom Timeline Range Strip (1D | 1W | 1M | 1Y | 5Y | Calendar)
+        // 3. Vela Bottom Timeline Range Strip (1D | 1W | 1M | 1Y | 5Y | Calendar | Alerts)
         VelaTimelineBar(
             candles = candles,
             firstVisProvider = {
@@ -3053,8 +2922,10 @@ fun MarketChartScreen(
                 if (candles.isNotEmpty()) rightBarFloat.roundToInt().coerceIn(0, candles.lastIndex) else 0
             },
             timezone = state.timezoneMode,
+            alertCount = state.priceAlerts.count { it.symbol == state.activeSymbol.symbol },
             onSelectRangeDays = onSelectTimelineRange,
-            onOpenSessionPicker = { showSessionPicker = true }
+            onOpenSessionPicker = { showSessionPicker = true },
+            onOpenAlerts = { showAlertsManager = true }
         )
     }
 
