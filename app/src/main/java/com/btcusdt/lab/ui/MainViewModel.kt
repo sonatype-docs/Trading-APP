@@ -23,6 +23,7 @@ import com.btcusdt.lab.engine.ReplayPaperEngine
 import com.btcusdt.lab.engine.ReplayState
 import com.btcusdt.lab.engine.StrategySimulator
 import com.btcusdt.lab.engine.TokyoPlanEngine
+import com.btcusdt.lab.engine.IstGoldFibSbmEngine
 import com.btcusdt.lab.engine.Xau1400FibEngine
 import com.btcusdt.lab.model.CustomThemePalette
 import com.btcusdt.lab.widget.BtcLabWidgetProvider
@@ -1599,6 +1600,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             bufferPoints = 0.0,
             zones = emptyList()
         )
+        StrategyPresetTemplate.IST_GOLD_FIB_SBM -> FourZoneConfig(
+            name = "IST Gold Fib (2 PM & SBM 5/7 PM)",
+            riskUsdt = 10.0,
+            bufferPoints = 0.0,
+            zones = emptyList()
+        )
     }
 
     fun selectPineTemplate(template: StrategyPresetTemplate) {
@@ -1906,7 +1913,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             snackbarMessage = "PineTS VM complete: ${stats.closedPositions} positions (${vmResult.elapsedMs}ms)"
                         )
                     }
-                } else if (tmpl == StrategyPresetTemplate.XAU_1400_FIB) {
+                } else if (tmpl == StrategyPresetTemplate.XAU_1400_FIB || tmpl == StrategyPresetTemplate.IST_GOLD_FIB_SBM) {
                     val xauArchive = loader.loadOrFetchXauUsd5YearArchive(yearsBack = 5) { p, msg ->
                         _uiState.update { it.copy(strategyRunProgress = p * 0.6f, strategyRunMessage = msg) }
                     }
@@ -1914,15 +1921,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         error("No XAUUSD 1-minute bars returned from Dukascopy")
                     }
                     val payload = withContext(Dispatchers.Default) {
-                        Xau1400FibEngine.simulate(
-                            archive = xauArchive,
-                            riskUsdt = cfg.riskUsdt
-                        ) { p ->
-                            _uiState.update {
-                                it.copy(
-                                    strategyRunProgress = 0.6f + p * 0.35f,
-                                    strategyRunMessage = "Simulating XAUUSD 14:00 IST Fib (${(p * 100).toInt()}%)..."
-                                )
+                        if (tmpl == StrategyPresetTemplate.IST_GOLD_FIB_SBM) {
+                            IstGoldFibSbmEngine.simulate(
+                                archive = xauArchive,
+                                pineCode = st.savedPineCode
+                            ) { p ->
+                                _uiState.update {
+                                    it.copy(
+                                        strategyRunProgress = 0.6f + p * 0.35f,
+                                        strategyRunMessage = "Simulating ${tmpl.title} (${(p * 100).toInt()}%)..."
+                                    )
+                                }
+                            }
+                        } else {
+                            Xau1400FibEngine.simulate(
+                                archive = xauArchive,
+                                riskUsdt = cfg.riskUsdt
+                            ) { p ->
+                                _uiState.update {
+                                    it.copy(
+                                        strategyRunProgress = 0.6f + p * 0.35f,
+                                        strategyRunMessage = "Simulating XAUUSD 14:00 IST Fib (${(p * 100).toInt()}%)..."
+                                    )
+                                }
                             }
                         }
                     }
@@ -2150,6 +2171,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             zones = FourZoneConfig.defaultSelectedZones().take(3)
                         )
                         StrategyPresetTemplate.XAU_1400_FIB -> configForTemplate(StrategyPresetTemplate.XAU_1400_FIB)
+                        StrategyPresetTemplate.IST_GOLD_FIB_SBM -> configForTemplate(StrategyPresetTemplate.IST_GOLD_FIB_SBM)
                     }
                     _uiState.update {
                         it.copy(
@@ -2164,6 +2186,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         tmpl == StrategyPresetTemplate.XAU_1400_FIB -> {
                             val xau = loader.loadOrFetchXauUsd5YearArchive(yearsBack = 5)
                             withContext(Dispatchers.Default) { Xau1400FibEngine.simulate(xau, riskUsdt = cfg.riskUsdt) }
+                        }
+                        tmpl == StrategyPresetTemplate.IST_GOLD_FIB_SBM -> {
+                            val xau = loader.loadOrFetchXauUsd5YearArchive(yearsBack = 5)
+                            val scriptSrc = loader.loadPineScript(tmpl)
+                            withContext(Dispatchers.Default) { IstGoldFibSbmEngine.simulate(xau, pineCode = scriptSrc) }
                         }
                         else -> withContext(Dispatchers.Default) {
                             StrategySimulator.runFourZone(hourly, cfg)
@@ -2203,6 +2230,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     StrategyPresetTemplate.BASELINE -> FourZoneConfig(name = "Four-Zone Baseline", bufferPoints = 20.0, zones = FourZoneConfig.baselineZones())
                     StrategyPresetTemplate.ORIGINAL_FIB -> FourZoneConfig(name = "Original Fibonacci", bufferPoints = 0.0, zones = FourZoneConfig.defaultSelectedZones().take(3))
                     StrategyPresetTemplate.XAU_1400_FIB -> configForTemplate(StrategyPresetTemplate.XAU_1400_FIB)
+                    StrategyPresetTemplate.IST_GOLD_FIB_SBM -> configForTemplate(StrategyPresetTemplate.IST_GOLD_FIB_SBM)
                 }
                 val bestPayload = if (best.template == StrategyPresetTemplate.SELECTED_PARTIAL && selectedPayloadCache != null) {
                     selectedPayloadCache!!
@@ -3438,7 +3466,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             suspend fun activateFourZoneTemplate(tmpl: StrategyPresetTemplate, keepOthersVisible: Boolean = isToggleCombine) {
                 val code = loader.loadPineScript(tmpl)
                 val cfg = configForTemplate(tmpl)
-                if (tmpl == StrategyPresetTemplate.XAU_1400_FIB) {
+                if (tmpl == StrategyPresetTemplate.XAU_1400_FIB || tmpl == StrategyPresetTemplate.IST_GOLD_FIB_SBM) {
                     _uiState.update {
                         it.copy(
                             isRunningStrategy = true,
@@ -3453,8 +3481,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         if (xau.size == 0) error("No XAUUSD 1-minute bars returned from Dukascopy")
                         val payload = withContext(Dispatchers.Default) {
-                            Xau1400FibEngine.simulate(xau, riskUsdt = cfg.riskUsdt) { p ->
-                                _uiState.update { it.copy(strategyRunProgress = 0.6f + p * 0.35f) }
+                            if (tmpl == StrategyPresetTemplate.IST_GOLD_FIB_SBM) {
+                                IstGoldFibSbmEngine.simulate(xau, pineCode = code) { p ->
+                                    _uiState.update { it.copy(strategyRunProgress = 0.6f + p * 0.35f) }
+                                }
+                            } else {
+                                Xau1400FibEngine.simulate(xau, riskUsdt = cfg.riskUsdt) { p ->
+                                    _uiState.update { it.copy(strategyRunProgress = 0.6f + p * 0.35f) }
+                                }
                             }
                         }
                         val (pos, oc, s) = withContext(Dispatchers.Default) {

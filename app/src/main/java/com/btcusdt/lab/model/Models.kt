@@ -551,6 +551,12 @@ enum class StrategyPresetTemplate(
         "XAUUSD 14:00 IST Fib",
         "strategies/XAUUSD-1400-IST-Fib.pine",
         "Gold 5Y 1m • 14:00 IST Fib (-0.5/-1.5, +1.5/+2.5) • 1:1"
+    ),
+    IST_GOLD_FIB_SBM(
+        "ist_gold_fib_sbm",
+        "IST Gold Fib (2 PM & SBM 5/7 PM)",
+        "strategies/IST-Gold-Fib-2PM-SBM.pine",
+        "Gold 5Y 1m • 2 PM IST or SBM (5 PM & 7 PM clubbed 3m) • 3:1 R:R"
     )
 }
 

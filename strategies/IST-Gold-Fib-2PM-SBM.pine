@@ -1,0 +1,560 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/ MPL-2.0
+//@version=6
+strategy("IST Gold Fib Strategy (2 PM & SBM 5/7 PM)", overlay=true, initial_capital=1000000, pyramiding=2, close_entries_rule="ANY", default_qty_type=strategy.fixed, default_qty_value=1, process_orders_on_close=true, calc_on_every_tick=true, calc_on_order_fills=true)
+
+// --- Constants ---
+string TIME_ZONE = "Asia/Kolkata"
+string MODE_2PM = "2 PM IST"
+string MODE_SBM = "SBM (5 PM & 7 PM)"
+
+// --- Inputs ---
+string GROUP_MODE = "Strategy Selection"
+string GROUP_2PM = "2 PM IST Settings"
+string GROUP_SBM = "SBM Mode Settings (IST)"
+string GROUP_FIB = "Fibonacci Levels"
+string GROUP_TRADE = "Trade Settings"
+string GROUP_STYLE = "Style"
+
+string strategyModeInput = input.string("2 PM IST", "Strategy Mode", options=[MODE_2PM, MODE_SBM], group=GROUP_MODE, tooltip="Choose between the original 2 PM IST candle strategy and the SBM (5 PM & 7 PM clubbed 3 candles) strategy.")
+
+int ref2pmHourInput = input.int(14, "2 PM candle hour", minval=0, maxval=23, group=GROUP_2PM, tooltip="IST hour of the 2 PM reference candle.")
+int ref2pmMinuteInput = input.int(0, "2 PM candle minute", minval=0, maxval=59, group=GROUP_2PM, tooltip="IST minute of the 2 PM reference candle.")
+
+int sbm5CandleHourInput = input.int(16, "5 PM clubbed hour", minval=0, maxval=23, group=GROUP_SBM, tooltip="IST hour of the 3 candles clubbed for 5 PM setup.")
+int sbm5StartMinInput = input.int(56, "5 PM start minute", minval=0, maxval=59, group=GROUP_SBM, tooltip="Start minute of the 3 clubbed candles (default 56 for 4:56 PM).")
+int sbm5EndMinInput = input.int(58, "5 PM end minute", minval=0, maxval=59, group=GROUP_SBM, tooltip="End minute of the 3 clubbed candles (default 58 for 4:58 PM).")
+int sbm5TradeHourInput = input.int(17, "5 PM trade start hour", minval=0, maxval=23, group=GROUP_SBM, tooltip="IST hour when 5 PM trades start taking zone taps (default 17 for 5:00 PM).")
+
+int sbm7CandleHourInput = input.int(18, "7 PM clubbed hour", minval=0, maxval=23, group=GROUP_SBM, tooltip="IST hour of the 3 candles clubbed for 7 PM setup.")
+int sbm7StartMinInput = input.int(56, "7 PM start minute", minval=0, maxval=59, group=GROUP_SBM, tooltip="Start minute of the 3 clubbed candles (default 56 for 6:56 PM).")
+int sbm7EndMinInput = input.int(58, "7 PM end minute", minval=0, maxval=59, group=GROUP_SBM, tooltip="End minute of the 3 clubbed candles (default 58 for 6:58 PM).")
+int sbm7TradeHourInput = input.int(19, "7 PM trade start hour", minval=0, maxval=23, group=GROUP_SBM, tooltip="IST hour when 7 PM trades start taking zone taps (default 19 for 7:00 PM).")
+
+float upperEntryRatioInput = input.float(1.5, "Upper entry Fib", minval=0.01, maxval=10.0, step=0.1, group=GROUP_FIB, tooltip="Short-entry extension above candle low; default is +1.5.")
+float upperStopRatioInput = input.float(2.5, "Upper stop Fib", minval=0.02, maxval=20.0, step=0.1, group=GROUP_FIB, tooltip="Short stop extension above candle low; default is +2.5.")
+float lowerEntryRatioInput = input.float(-0.5, "Lower entry Fib", minval=-10.0, maxval=-0.01, step=0.1, group=GROUP_FIB, tooltip="Long-entry extension below candle low; default is -0.5.")
+float lowerStopRatioInput = input.float(-1.5, "Lower stop Fib", minval=-20.0, maxval=-0.02, step=0.1, group=GROUP_FIB, tooltip="Long stop extension below candle low; default is -1.5.")
+
+float rewardRiskInput = input.float(3, "Target reward:risk", minval=0.1, maxval=20.0, step=0.1, group=GROUP_TRADE, tooltip="Take-profit distance as a multiple of the entry-to-stop distance.")
+float fixedRiskUsdInput = input.float(10, "Fixed risk per entry · USD", minval=0.01, group=GROUP_TRADE)
+float quantityMinInput = input.float(0.001, "Minimum order quantity · base units", minval=0.000001, group=GROUP_TRADE)
+float quantityStepInput = input.float(0.001, "Quantity increment · base units", minval=0.000001, group=GROUP_TRADE)
+float pointValueInput = input.float(1, "USD per price point per base unit", minval=0.000001, group=GROUP_TRADE)
+
+// Orders fill on this candle's close. Size and freeze the bracket from that price.
+riskQuantity(float stopPrice) =>
+    float unitRisk = math.abs(close - stopPrice) * pointValueInput
+    float minimum = math.ceil(quantityMinInput / quantityStepInput) * quantityStepInput
+    float rounded = math.floor(fixedRiskUsdInput / unitRisk / quantityStepInput + 0.000000001) * quantityStepInput
+    math.max(minimum, rounded)
+
+int cutoffHourInput = input.int(23, "Daily cutoff hour", minval=0, maxval=23, group=GROUP_TRADE, tooltip="Open positions are closed at this IST hour.")
+int cutoffMinuteInput = input.int(59, "Daily cutoff minute", minval=0, maxval=59, group=GROUP_TRADE, tooltip="Open positions are closed at this IST minute.")
+int maxTrades2pmInput = input.int(2, "2 PM max trades per day", minval=1, maxval=2, group=GROUP_TRADE, tooltip="Maximum trades per day in 2 PM mode. Trade 2 is opposite zone after Trade 1 loss.")
+
+color stopZoneColorInput = input.color("#f23645", "Stop zone color", group=GROUP_STYLE, tooltip="Color of the entry-to-stop risk zone for each trade.")
+color targetZoneColorInput = input.color("#089981", "Target zone color", group=GROUP_STYLE, tooltip="Color of the entry-to-target reward zone for each trade.")
+int zoneTransparencyInput = input.int(72, "Zone transparency", minval=0, maxval=100, group=GROUP_STYLE, tooltip="Higher values make the red stop and green target zones more transparent.")
+
+// --- Core Logic ---
+bool isOneMinute = timeframe.isminutes and timeframe.multiplier == 1
+int curYear = year(time, TIME_ZONE)
+int curMonth = month(time, TIME_ZONE)
+int curDay = dayofmonth(time, TIME_ZONE)
+int curHour = hour(time, TIME_ZONE)
+int curMin = minute(time, TIME_ZONE)
+int dayKey = curYear * 10000 + curMonth * 100 + curDay
+bool isNewDay = na(dayKey[1]) or dayKey != dayKey[1]
+bool isCutoffBar = isOneMinute and curHour == cutoffHourInput and curMin == cutoffMinuteInput
+
+// Global state variables
+var bool dayDone = false
+var bool cutoffReached = false
+var int lastClosedTrades = 0
+
+// 2 PM State
+var float ref2pmHigh = na
+var float ref2pmLow = na
+var float upperEntry2pm = na
+var float upperStop2pm = na
+var float lowerEntry2pm = na
+var float lowerStop2pm = na
+var float activeStop2pm = na
+var float activeTarget2pm = na
+var int trades2pmToday = 0
+var int firstSide2pm = 0
+var bool setupReady2pm = false
+var bool secondAllowed2pm = false
+var bool ambiguous2pm = false
+
+// SBM State
+var float sbm5TempHigh = na
+var float sbm5TempLow = na
+var float sbm5RefHigh = na
+var float sbm5RefLow = na
+var float sbm5UpperEntry = na
+var float sbm5UpperStop = na
+var float sbm5LowerEntry = na
+var float sbm5LowerStop = na
+var bool sbm5SetupReady = false
+var int trades5pmToday = 0
+var int dir5pm = 0
+var float stop5pm = na
+var float target5pm = na
+var bool sbm5Ambiguous = false
+
+var float sbm7TempHigh = na
+var float sbm7TempLow = na
+var float sbm7RefHigh = na
+var float sbm7RefLow = na
+var float sbm7UpperEntry = na
+var float sbm7UpperStop = na
+var float sbm7LowerEntry = na
+var float sbm7LowerStop = na
+var bool sbm7SetupReady = false
+var int trades7pmToday = 0
+var int dir7pm1 = 0
+var float stop7pm1 = na
+var float target7pm1 = na
+var float stop7pm2 = na
+var float target7pm2 = na
+var bool sbm7pmAllowed = false
+var bool sbm7pmSecondAllowed = false
+var bool sbm7Ambiguous = false
+var bool closed5pmBy7pm = false
+
+// Visual boxes
+var box boxStop2pm1 = na
+var box boxTarget2pm1 = na
+var box boxStop2pm2 = na
+var box boxTarget2pm2 = na
+
+var box boxStop5pm = na
+var box boxTarget5pm = na
+var box boxStop7pm1 = na
+var box boxTarget7pm1 = na
+var box boxStop7pm2 = na
+var box boxTarget7pm2 = na
+
+// Active position tracking
+bool pos5pmActive = false
+bool pos7pm1Active = false
+bool pos7pm2Active = false
+bool pos2pm1Active = false
+bool pos2pm2Active = false
+
+if strategy.opentrades > 0
+    for o = 0 to strategy.opentrades - 1
+        string oId = strategy.opentrades.entry_id(o)
+        if oId == "SBM 5PM"
+            pos5pmActive := true
+        else if oId == "SBM 7PM 1"
+            pos7pm1Active := true
+        else if oId == "SBM 7PM 2"
+            pos7pm2Active := true
+        else if oId == "Long 1" or oId == "Short 1"
+            pos2pm1Active := true
+        else if oId == "Long 2" or oId == "Short 2"
+            pos2pm2Active := true
+
+// Extend boxes while trade is active
+if pos2pm1Active
+    if not na(boxStop2pm1)
+        box.set_right(boxStop2pm1, bar_index + 1)
+    if not na(boxTarget2pm1)
+        box.set_right(boxTarget2pm1, bar_index + 1)
+if pos2pm2Active
+    if not na(boxStop2pm2)
+        box.set_right(boxStop2pm2, bar_index + 1)
+    if not na(boxTarget2pm2)
+        box.set_right(boxTarget2pm2, bar_index + 1)
+if pos5pmActive
+    if not na(boxStop5pm)
+        box.set_right(boxStop5pm, bar_index + 1)
+    if not na(boxTarget5pm)
+        box.set_right(boxTarget5pm, bar_index + 1)
+if pos7pm1Active
+    if not na(boxStop7pm1)
+        box.set_right(boxStop7pm1, bar_index + 1)
+    if not na(boxTarget7pm1)
+        box.set_right(boxTarget7pm1, bar_index + 1)
+if pos7pm2Active
+    if not na(boxStop7pm2)
+        box.set_right(boxStop7pm2, bar_index + 1)
+    if not na(boxTarget7pm2)
+        box.set_right(boxTarget7pm2, bar_index + 1)
+
+// Handle trade exits and outcome logic
+bool closedTradeThisBar = strategy.closedtrades > lastClosedTrades
+if closedTradeThisBar
+    for t = lastClosedTrades to strategy.closedtrades - 1
+        string closedId = strategy.closedtrades.entry_id(t)
+        float closedProfit = strategy.closedtrades.profit(t)
+        
+        if strategyModeInput == MODE_2PM
+            if (closedId == "Long 1" or closedId == "Short 1") and not cutoffReached
+                if closedProfit < 0 and maxTrades2pmInput > 1
+                    secondAllowed2pm := true
+                else
+                    dayDone := true
+            else if closedId == "Long 2" or closedId == "Short 2"
+                dayDone := true
+        else
+            // SBM Mode
+            if closedId == "SBM 5PM"
+                if closed5pmBy7pm
+                    closed5pmBy7pm := false
+                else if closedProfit > 0
+                    dayDone := true
+                else
+                    sbm7pmAllowed := true
+            else if closedId == "SBM 7PM 1"
+                if closedProfit > 0
+                    dayDone := true
+                else
+                    sbm7pmSecondAllowed := true
+            else if closedId == "SBM 7PM 2"
+                dayDone := true
+                
+    lastClosedTrades := strategy.closedtrades
+
+// New day reset
+if isNewDay
+    if strategy.position_size != 0
+        strategy.close_all(comment="IST day boundary safety")
+    dayDone := false
+    cutoffReached := false
+    
+    // 2 PM reset
+    ref2pmHigh := na
+    ref2pmLow := na
+    upperEntry2pm := na
+    upperStop2pm := na
+    lowerEntry2pm := na
+    lowerStop2pm := na
+    activeStop2pm := na
+    activeTarget2pm := na
+    trades2pmToday := 0
+    firstSide2pm := 0
+    setupReady2pm := false
+    secondAllowed2pm := false
+    ambiguous2pm := false
+    
+    // SBM reset
+    sbm5TempHigh := na
+    sbm5TempLow := na
+    sbm5RefHigh := na
+    sbm5RefLow := na
+    sbm5UpperEntry := na
+    sbm5UpperStop := na
+    sbm5LowerEntry := na
+    sbm5LowerStop := na
+    sbm5SetupReady := false
+    trades5pmToday := 0
+    dir5pm := 0
+    stop5pm := na
+    target5pm := na
+    sbm5Ambiguous := false
+    
+    sbm7TempHigh := na
+    sbm7TempLow := na
+    sbm7RefHigh := na
+    sbm7RefLow := na
+    sbm7UpperEntry := na
+    sbm7UpperStop := na
+    sbm7LowerEntry := na
+    sbm7LowerStop := na
+    sbm7SetupReady := false
+    trades7pmToday := 0
+    dir7pm1 := 0
+    stop7pm1 := na
+    target7pm1 := na
+    stop7pm2 := na
+    target7pm2 := na
+    sbm7pmAllowed := false
+    sbm7pmSecondAllowed := false
+    sbm7Ambiguous := false
+    closed5pmBy7pm := false
+
+// Cutoff execution
+if isCutoffBar and barstate.isconfirmed
+    if strategy.position_size != 0
+        strategy.close_all(comment="IST daily cutoff")
+    dayDone := true
+    cutoffReached := true
+
+// ==========================================
+// --- 2 PM IST Execution ---
+// ==========================================
+bool is2pmRefBar = isOneMinute and curHour == ref2pmHourInput and curMin == ref2pmMinuteInput
+if strategyModeInput == MODE_2PM and is2pmRefBar and barstate.isconfirmed
+    ref2pmHigh := high
+    ref2pmLow := low
+    float r2pm = ref2pmHigh - ref2pmLow
+    upperEntry2pm := ref2pmLow + r2pm * upperEntryRatioInput
+    upperStop2pm := ref2pmLow + r2pm * upperStopRatioInput
+    lowerEntry2pm := ref2pmLow + r2pm * lowerEntryRatioInput
+    lowerStop2pm := ref2pmLow + r2pm * lowerStopRatioInput
+    setupReady2pm := r2pm > 0 and upperStop2pm > upperEntry2pm and lowerEntry2pm > lowerStop2pm
+
+if strategyModeInput == MODE_2PM
+    bool after2pmRef = isOneMinute and setupReady2pm and not is2pmRefBar
+    bool upperTouched2pm = after2pmRef and high >= upperEntry2pm
+    bool lowerTouched2pm = after2pmRef and low <= lowerEntry2pm
+    bool bothTouched2pm = upperTouched2pm and lowerTouched2pm
+    bool canEnterFirst2pm = after2pmRef and trades2pmToday == 0 and strategy.position_size == 0 and not dayDone and not cutoffReached and not isCutoffBar and not closedTradeThisBar
+    bool canEnterSecond2pm = after2pmRef and trades2pmToday == 1 and secondAllowed2pm and strategy.position_size == 0 and not dayDone and not cutoffReached and not isCutoffBar and not closedTradeThisBar
+
+    if (canEnterFirst2pm or canEnterSecond2pm) and bothTouched2pm
+        ambiguous2pm := true
+        dayDone := true
+
+    if canEnterFirst2pm and not bothTouched2pm
+        if upperTouched2pm
+            float riskDist = upperStop2pm - close
+            if riskDist > 0
+                activeStop2pm := upperStop2pm
+                activeTarget2pm := close - riskDist * rewardRiskInput
+                firstSide2pm := -1
+                trades2pmToday := 1
+                strategy.entry("Short 1", strategy.short, qty=riskQuantity(activeStop2pm), comment="Upper-zone tap")
+                strategy.exit("Short 1 exit", from_entry="Short 1", stop=activeStop2pm, limit=activeTarget2pm)
+                boxStop2pm1 := box.new(left=bar_index, top=upperStop2pm, right=bar_index + 1, bottom=close, xloc=xloc.bar_index, bgcolor=color.new(stopZoneColorInput, zoneTransparencyInput), border_color=color.new(stopZoneColorInput, 100))
+                boxTarget2pm1 := box.new(left=bar_index, top=close, right=bar_index + 1, bottom=activeTarget2pm, xloc=xloc.bar_index, bgcolor=color.new(targetZoneColorInput, zoneTransparencyInput), border_color=color.new(targetZoneColorInput, 100))
+            else
+                dayDone := true
+        else if lowerTouched2pm
+            float riskDist = close - lowerStop2pm
+            if riskDist > 0
+                activeStop2pm := lowerStop2pm
+                activeTarget2pm := close + riskDist * rewardRiskInput
+                firstSide2pm := 1
+                trades2pmToday := 1
+                strategy.entry("Long 1", strategy.long, qty=riskQuantity(activeStop2pm), comment="Lower-zone tap")
+                strategy.exit("Long 1 exit", from_entry="Long 1", stop=activeStop2pm, limit=activeTarget2pm)
+                boxStop2pm1 := box.new(left=bar_index, top=close, right=bar_index + 1, bottom=lowerStop2pm, xloc=xloc.bar_index, bgcolor=color.new(stopZoneColorInput, zoneTransparencyInput), border_color=color.new(stopZoneColorInput, 100))
+                boxTarget2pm1 := box.new(left=bar_index, top=activeTarget2pm, right=bar_index + 1, bottom=close, xloc=xloc.bar_index, bgcolor=color.new(targetZoneColorInput, zoneTransparencyInput), border_color=color.new(targetZoneColorInput, 100))
+            else
+                dayDone := true
+
+    if canEnterSecond2pm and not bothTouched2pm
+        if firstSide2pm == -1 and lowerTouched2pm
+            float riskDist = close - lowerStop2pm
+            if riskDist > 0
+                activeStop2pm := lowerStop2pm
+                activeTarget2pm := close + riskDist * rewardRiskInput
+                trades2pmToday := 2
+                secondAllowed2pm := false
+                strategy.entry("Long 2", strategy.long, qty=riskQuantity(activeStop2pm), comment="Opposite-zone tap after loss")
+                strategy.exit("Long 2 exit", from_entry="Long 2", stop=activeStop2pm, limit=activeTarget2pm)
+                boxStop2pm2 := box.new(left=bar_index, top=close, right=bar_index + 1, bottom=lowerStop2pm, xloc=xloc.bar_index, bgcolor=color.new(stopZoneColorInput, zoneTransparencyInput), border_color=color.new(stopZoneColorInput, 100))
+                boxTarget2pm2 := box.new(left=bar_index, top=activeTarget2pm, right=bar_index + 1, bottom=close, xloc=xloc.bar_index, bgcolor=color.new(targetZoneColorInput, zoneTransparencyInput), border_color=color.new(targetZoneColorInput, 100))
+            else
+                dayDone := true
+        else if firstSide2pm == 1 and upperTouched2pm
+            float riskDist = upperStop2pm - close
+            if riskDist > 0
+                activeStop2pm := upperStop2pm
+                activeTarget2pm := close - riskDist * rewardRiskInput
+                trades2pmToday := 2
+                secondAllowed2pm := false
+                strategy.entry("Short 2", strategy.short, qty=riskQuantity(activeStop2pm), comment="Opposite-zone tap after loss")
+                strategy.exit("Short 2 exit", from_entry="Short 2", stop=activeStop2pm, limit=activeTarget2pm)
+                boxStop2pm2 := box.new(left=bar_index, top=upperStop2pm, right=bar_index + 1, bottom=close, xloc=xloc.bar_index, bgcolor=color.new(stopZoneColorInput, zoneTransparencyInput), border_color=color.new(stopZoneColorInput, 100))
+                boxTarget2pm2 := box.new(left=bar_index, top=close, right=bar_index + 1, bottom=activeTarget2pm, xloc=xloc.bar_index, bgcolor=color.new(targetZoneColorInput, zoneTransparencyInput), border_color=color.new(targetZoneColorInput, 100))
+            else
+                dayDone := true
+
+// ==========================================
+// --- SBM Mode Execution (5 PM & 7 PM IST) ---
+// ==========================================
+if strategyModeInput == MODE_SBM
+    // 1. Club 5 PM candles (default: 16:56, 16:57, 16:58)
+    bool isSbm5Bar = isOneMinute and curHour == sbm5CandleHourInput and curMin >= sbm5StartMinInput and curMin <= sbm5EndMinInput
+    if isSbm5Bar and barstate.isconfirmed
+        sbm5TempHigh := na(sbm5TempHigh) ? high : math.max(sbm5TempHigh, high)
+        sbm5TempLow := na(sbm5TempLow) ? low : math.min(sbm5TempLow, low)
+        if curMin == sbm5EndMinInput
+            sbm5RefHigh := sbm5TempHigh
+            sbm5RefLow := sbm5TempLow
+            float r5 = sbm5RefHigh - sbm5RefLow
+            sbm5UpperEntry := sbm5RefLow + r5 * upperEntryRatioInput
+            sbm5UpperStop := sbm5RefLow + r5 * upperStopRatioInput
+            sbm5LowerEntry := sbm5RefLow + r5 * lowerEntryRatioInput
+            sbm5LowerStop := sbm5RefLow + r5 * lowerStopRatioInput
+            sbm5SetupReady := r5 > 0 and sbm5UpperStop > sbm5UpperEntry and sbm5LowerEntry > sbm5LowerStop
+
+    // 2. Club 7 PM candles (default: 18:56, 18:57, 18:58)
+    bool isSbm7Bar = isOneMinute and curHour == sbm7CandleHourInput and curMin >= sbm7StartMinInput and curMin <= sbm7EndMinInput
+    if isSbm7Bar and barstate.isconfirmed
+        sbm7TempHigh := na(sbm7TempHigh) ? high : math.max(sbm7TempHigh, high)
+        sbm7TempLow := na(sbm7TempLow) ? low : math.min(sbm7TempLow, low)
+        if curMin == sbm7EndMinInput
+            sbm7RefHigh := sbm7TempHigh
+            sbm7RefLow := sbm7TempLow
+            float r7 = sbm7RefHigh - sbm7RefLow
+            sbm7UpperEntry := sbm7RefLow + r7 * upperEntryRatioInput
+            sbm7UpperStop := sbm7RefLow + r7 * upperStopRatioInput
+            sbm7LowerEntry := sbm7RefLow + r7 * lowerEntryRatioInput
+            sbm7LowerStop := sbm7RefLow + r7 * lowerStopRatioInput
+            sbm7SetupReady := r7 > 0 and sbm7UpperStop > sbm7UpperEntry and sbm7LowerEntry > sbm7LowerStop
+
+    // 3. 5 PM Trading Window (starts at 17:00, before 18:56)
+    bool in5pmWindow = isOneMinute and sbm5SetupReady and not dayDone and not cutoffReached and not isCutoffBar and not closedTradeThisBar and ((curHour == sbm5TradeHourInput) or (curHour == sbm7CandleHourInput and curMin < sbm7StartMinInput))
+    if in5pmWindow and trades5pmToday == 0 and strategy.position_size == 0
+        bool upperTouched5 = high >= sbm5UpperEntry
+        bool lowerTouched5 = low <= sbm5LowerEntry
+        if upperTouched5 and lowerTouched5
+            sbm5Ambiguous := true
+            trades5pmToday := 1
+            sbm7pmAllowed := true
+        else if upperTouched5
+            float riskDist5 = sbm5UpperStop - close
+            if riskDist5 > 0
+                stop5pm := sbm5UpperStop
+                target5pm := close - riskDist5 * rewardRiskInput
+                dir5pm := -1
+                trades5pmToday := 1
+                strategy.entry("SBM 5PM", strategy.short, qty=riskQuantity(stop5pm), comment="SBM 5PM Upper tap")
+                strategy.exit("SBM 5PM exit", from_entry="SBM 5PM", stop=stop5pm, limit=target5pm)
+                boxStop5pm := box.new(left=bar_index, top=sbm5UpperStop, right=bar_index + 1, bottom=close, xloc=xloc.bar_index, bgcolor=color.new(stopZoneColorInput, zoneTransparencyInput), border_color=color.new(stopZoneColorInput, 100))
+                boxTarget5pm := box.new(left=bar_index, top=close, right=bar_index + 1, bottom=target5pm, xloc=xloc.bar_index, bgcolor=color.new(targetZoneColorInput, zoneTransparencyInput), border_color=color.new(targetZoneColorInput, 100))
+        else if lowerTouched5
+            float riskDist5 = close - sbm5LowerStop
+            if riskDist5 > 0
+                stop5pm := sbm5LowerStop
+                target5pm := close + riskDist5 * rewardRiskInput
+                dir5pm := 1
+                trades5pmToday := 1
+                strategy.entry("SBM 5PM", strategy.long, qty=riskQuantity(stop5pm), comment="SBM 5PM Lower tap")
+                strategy.exit("SBM 5PM exit", from_entry="SBM 5PM", stop=stop5pm, limit=target5pm)
+                boxStop5pm := box.new(left=bar_index, top=close, right=bar_index + 1, bottom=sbm5LowerStop, xloc=xloc.bar_index, bgcolor=color.new(stopZoneColorInput, zoneTransparencyInput), border_color=color.new(stopZoneColorInput, 100))
+                boxTarget5pm := box.new(left=bar_index, top=target5pm, right=bar_index + 1, bottom=close, xloc=xloc.bar_index, bgcolor=color.new(targetZoneColorInput, zoneTransparencyInput), border_color=color.new(targetZoneColorInput, 100))
+
+    // If 5 PM never triggered by 19:00, enable 7 PM automatically
+    if curHour >= sbm7TradeHourInput and trades5pmToday == 0
+        sbm7pmAllowed := true
+
+    // 4. 7 PM Trading Window (starts at 19:00 IST)
+    bool in7pmWindow = isOneMinute and sbm7SetupReady and not dayDone and not cutoffReached and not isCutoffBar and not closedTradeThisBar and curHour >= sbm7TradeHourInput
+    bool canEnter7pm1 = in7pmWindow and trades7pmToday == 0 and (sbm7pmAllowed or pos5pmActive)
+    bool canEnter7pm2 = in7pmWindow and trades7pmToday == 1 and sbm7pmSecondAllowed and strategy.position_size == 0
+
+    if canEnter7pm1
+        bool upperTouched7 = high >= sbm7UpperEntry
+        bool lowerTouched7 = low <= sbm7LowerEntry
+        if upperTouched7 and lowerTouched7
+            sbm7Ambiguous := true
+            trades7pmToday := 1
+            dayDone := true
+        else if upperTouched7
+            float riskDist7 = sbm7UpperStop - close
+            if riskDist7 > 0
+                stop7pm1 := sbm7UpperStop
+                target7pm1 := close - riskDist7 * rewardRiskInput
+                dir7pm1 := -1
+                if pos5pmActive
+                    bool sameDirection = dir5pm == -1
+                    bool slWithin = stop7pm1 <= stop5pm
+                    if sameDirection and slWithin
+                        trades7pmToday := 1
+                        strategy.entry("SBM 7PM 1", strategy.short, qty=riskQuantity(stop7pm1), comment="SBM 7PM Short (Held with 5PM)")
+                        strategy.exit("SBM 7PM 1 exit", from_entry="SBM 7PM 1", stop=stop7pm1, limit=target7pm1)
+                        boxStop7pm1 := box.new(left=bar_index, top=sbm7UpperStop, right=bar_index + 1, bottom=close, xloc=xloc.bar_index, bgcolor=color.new(stopZoneColorInput, zoneTransparencyInput), border_color=color.new(stopZoneColorInput, 100))
+                        boxTarget7pm1 := box.new(left=bar_index, top=close, right=bar_index + 1, bottom=target7pm1, xloc=xloc.bar_index, bgcolor=color.new(targetZoneColorInput, zoneTransparencyInput), border_color=color.new(targetZoneColorInput, 100))
+                    else
+                        closed5pmBy7pm := true
+                        strategy.close("SBM 5PM", comment="Close 5PM: 7PM takeover")
+                        trades7pmToday := 1
+                        strategy.entry("SBM 7PM 1", strategy.short, qty=riskQuantity(stop7pm1), comment="SBM 7PM Short (5PM closed)")
+                        strategy.exit("SBM 7PM 1 exit", from_entry="SBM 7PM 1", stop=stop7pm1, limit=target7pm1)
+                        boxStop7pm1 := box.new(left=bar_index, top=sbm7UpperStop, right=bar_index + 1, bottom=close, xloc=xloc.bar_index, bgcolor=color.new(stopZoneColorInput, zoneTransparencyInput), border_color=color.new(stopZoneColorInput, 100))
+                        boxTarget7pm1 := box.new(left=bar_index, top=close, right=bar_index + 1, bottom=target7pm1, xloc=xloc.bar_index, bgcolor=color.new(targetZoneColorInput, zoneTransparencyInput), border_color=color.new(targetZoneColorInput, 100))
+                else if strategy.position_size == 0
+                    trades7pmToday := 1
+                    strategy.entry("SBM 7PM 1", strategy.short, qty=riskQuantity(stop7pm1), comment="SBM 7PM Short")
+                    strategy.exit("SBM 7PM 1 exit", from_entry="SBM 7PM 1", stop=stop7pm1, limit=target7pm1)
+                    boxStop7pm1 := box.new(left=bar_index, top=sbm7UpperStop, right=bar_index + 1, bottom=close, xloc=xloc.bar_index, bgcolor=color.new(stopZoneColorInput, zoneTransparencyInput), border_color=color.new(stopZoneColorInput, 100))
+                    boxTarget7pm1 := box.new(left=bar_index, top=close, right=bar_index + 1, bottom=target7pm1, xloc=xloc.bar_index, bgcolor=color.new(targetZoneColorInput, zoneTransparencyInput), border_color=color.new(targetZoneColorInput, 100))
+        else if lowerTouched7
+            float riskDist7 = close - sbm7LowerStop
+            if riskDist7 > 0
+                stop7pm1 := sbm7LowerStop
+                target7pm1 := close + riskDist7 * rewardRiskInput
+                dir7pm1 := 1
+                if pos5pmActive
+                    bool sameDirection = dir5pm == 1
+                    bool slWithin = stop7pm1 >= stop5pm
+                    if sameDirection and slWithin
+                        trades7pmToday := 1
+                        strategy.entry("SBM 7PM 1", strategy.long, qty=riskQuantity(stop7pm1), comment="SBM 7PM Long (Held with 5PM)")
+                        strategy.exit("SBM 7PM 1 exit", from_entry="SBM 7PM 1", stop=stop7pm1, limit=target7pm1)
+                        boxStop7pm1 := box.new(left=bar_index, top=close, right=bar_index + 1, bottom=sbm7LowerStop, xloc=xloc.bar_index, bgcolor=color.new(stopZoneColorInput, zoneTransparencyInput), border_color=color.new(stopZoneColorInput, 100))
+                        boxTarget7pm1 := box.new(left=bar_index, top=target7pm1, right=bar_index + 1, bottom=close, xloc=xloc.bar_index, bgcolor=color.new(targetZoneColorInput, zoneTransparencyInput), border_color=color.new(targetZoneColorInput, 100))
+                    else
+                        closed5pmBy7pm := true
+                        strategy.close("SBM 5PM", comment="Close 5PM: 7PM takeover")
+                        trades7pmToday := 1
+                        strategy.entry("SBM 7PM 1", strategy.long, qty=riskQuantity(stop7pm1), comment="SBM 7PM Long (5PM closed)")
+                        strategy.exit("SBM 7PM 1 exit", from_entry="SBM 7PM 1", stop=stop7pm1, limit=target7pm1)
+                        boxStop7pm1 := box.new(left=bar_index, top=close, right=bar_index + 1, bottom=sbm7LowerStop, xloc=xloc.bar_index, bgcolor=color.new(stopZoneColorInput, zoneTransparencyInput), border_color=color.new(stopZoneColorInput, 100))
+                        boxTarget7pm1 := box.new(left=bar_index, top=target7pm1, right=bar_index + 1, bottom=close, xloc=xloc.bar_index, bgcolor=color.new(targetZoneColorInput, zoneTransparencyInput), border_color=color.new(targetZoneColorInput, 100))
+                else if strategy.position_size == 0
+                    trades7pmToday := 1
+                    strategy.entry("SBM 7PM 1", strategy.long, qty=riskQuantity(stop7pm1), comment="SBM 7PM Long")
+                    strategy.exit("SBM 7PM 1 exit", from_entry="SBM 7PM 1", stop=stop7pm1, limit=target7pm1)
+                    boxStop7pm1 := box.new(left=bar_index, top=close, right=bar_index + 1, bottom=sbm7LowerStop, xloc=xloc.bar_index, bgcolor=color.new(stopZoneColorInput, zoneTransparencyInput), border_color=color.new(stopZoneColorInput, 100))
+                    boxTarget7pm1 := box.new(left=bar_index, top=target7pm1, right=bar_index + 1, bottom=close, xloc=xloc.bar_index, bgcolor=color.new(targetZoneColorInput, zoneTransparencyInput), border_color=color.new(targetZoneColorInput, 100))
+
+    if canEnter7pm2
+        bool upperTouched7 = high >= sbm7UpperEntry
+        bool lowerTouched7 = low <= sbm7LowerEntry
+        if dir7pm1 == -1 and lowerTouched7
+            float riskDist7 = close - sbm7LowerStop
+            if riskDist7 > 0
+                stop7pm2 := sbm7LowerStop
+                target7pm2 := close + riskDist7 * rewardRiskInput
+                trades7pmToday := 2
+                sbm7pmSecondAllowed := false
+                strategy.entry("SBM 7PM 2", strategy.long, qty=riskQuantity(stop7pm2), comment="SBM 7PM 2 Long (Opposite after loss)")
+                strategy.exit("SBM 7PM 2 exit", from_entry="SBM 7PM 2", stop=stop7pm2, limit=target7pm2)
+                boxStop7pm2 := box.new(left=bar_index, top=close, right=bar_index + 1, bottom=sbm7LowerStop, xloc=xloc.bar_index, bgcolor=color.new(stopZoneColorInput, zoneTransparencyInput), border_color=color.new(stopZoneColorInput, 100))
+                boxTarget7pm2 := box.new(left=bar_index, top=target7pm2, right=bar_index + 1, bottom=close, xloc=xloc.bar_index, bgcolor=color.new(targetZoneColorInput, zoneTransparencyInput), border_color=color.new(targetZoneColorInput, 100))
+            else
+                dayDone := true
+        else if dir7pm1 == 1 and upperTouched7
+            float riskDist7 = sbm7UpperStop - close
+            if riskDist7 > 0
+                stop7pm2 := sbm7UpperStop
+                target7pm2 := close - riskDist7 * rewardRiskInput
+                trades7pmToday := 2
+                sbm7pmSecondAllowed := false
+                strategy.entry("SBM 7PM 2", strategy.short, qty=riskQuantity(stop7pm2), comment="SBM 7PM 2 Short (Opposite after loss)")
+                strategy.exit("SBM 7PM 2 exit", from_entry="SBM 7PM 2", stop=stop7pm2, limit=target7pm2)
+                boxStop7pm2 := box.new(left=bar_index, top=sbm7UpperStop, right=bar_index + 1, bottom=close, xloc=xloc.bar_index, bgcolor=color.new(stopZoneColorInput, zoneTransparencyInput), border_color=color.new(stopZoneColorInput, 100))
+                boxTarget7pm2 := box.new(left=bar_index, top=close, right=bar_index + 1, bottom=target7pm2, xloc=xloc.bar_index, bgcolor=color.new(targetZoneColorInput, zoneTransparencyInput), border_color=color.new(targetZoneColorInput, 100))
+            else
+                dayDone := true
+
+// Maintenance of bracket exits across bars
+if strategy.position_size != 0
+    if strategyModeInput == MODE_2PM
+        if pos2pm1Active and not na(activeStop2pm) and not na(activeTarget2pm)
+            strategy.exit(firstSide2pm == 1 ? "Long 1 exit" : "Short 1 exit", from_entry=firstSide2pm == 1 ? "Long 1" : "Short 1", stop=activeStop2pm, limit=activeTarget2pm)
+        if pos2pm2Active and not na(activeStop2pm) and not na(activeTarget2pm)
+            strategy.exit(firstSide2pm == 1 ? "Short 2 exit" : "Long 2 exit", from_entry=firstSide2pm == 1 ? "Short 2" : "Long 2", stop=activeStop2pm, limit=activeTarget2pm)
+    else
+        if pos5pmActive and not na(stop5pm) and not na(target5pm)
+            strategy.exit("SBM 5PM exit", from_entry="SBM 5PM", stop=stop5pm, limit=target5pm)
+        if pos7pm1Active and not na(stop7pm1) and not na(target7pm1)
+            strategy.exit("SBM 7PM 1 exit", from_entry="SBM 7PM 1", stop=stop7pm1, limit=target7pm1)
+        if pos7pm2Active and not na(stop7pm2) and not na(target7pm2)
+            strategy.exit("SBM 7PM 2 exit", from_entry="SBM 7PM 2", stop=stop7pm2, limit=target7pm2)
+
+// --- Alerts ---
+alertcondition(strategyModeInput == MODE_2PM and is2pmRefBar and barstate.isconfirmed, title="2 PM IST reference candle set", message="2 PM IST reference candle has closed and Fibonacci levels are active.")
+alertcondition(strategyModeInput == MODE_SBM and curHour == sbm5CandleHourInput and curMin == sbm5EndMinInput and barstate.isconfirmed, title="SBM 5 PM range set", message="5 PM 3-candle clubbed range has closed and Fibonacci levels are active.")
+alertcondition(strategyModeInput == MODE_SBM and curHour == sbm7CandleHourInput and curMin == sbm7EndMinInput and barstate.isconfirmed, title="SBM 7 PM range set", message="7 PM 3-candle clubbed range has closed and Fibonacci levels are active.")
+alertcondition(strategyModeInput == MODE_2PM and ambiguous2pm and not ambiguous2pm[1], title="2 PM both zones touched", message="Both Fibonacci entry zones were touched in the same 1m bar in 2 PM mode; day skipped.")
+alertcondition(strategyModeInput == MODE_SBM and sbm5Ambiguous and not sbm5Ambiguous[1], title="SBM 5 PM both zones touched", message="Both 5 PM Fibonacci entry zones were touched in the same 1m bar; 5 PM skipped.")
+alertcondition(strategyModeInput == MODE_SBM and sbm7Ambiguous and not sbm7Ambiguous[1], title="SBM 7 PM both zones touched", message="Both 7 PM Fibonacci entry zones were touched in the same 1m bar; 7 PM skipped.")
