@@ -3047,9 +3047,11 @@ fun MarketChartScreen(
             },
             timezone = state.timezoneMode,
             alertCount = state.priceAlerts.count { it.symbol == state.activeSymbol.symbol },
+            replayActive = state.replayState.active,
             onSelectRangeDays = onSelectTimelineRange,
             onOpenSessionPicker = { showSessionPicker = true },
-            onOpenAlerts = { showAlertsManager = true }
+            onOpenAlerts = { showAlertsManager = true },
+            onToggleReplay = { if (state.replayState.active) onExitReplay() else onStartReplay(null) }
         )
     }
 

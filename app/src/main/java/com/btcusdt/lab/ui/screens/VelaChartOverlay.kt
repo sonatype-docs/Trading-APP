@@ -582,9 +582,11 @@ internal fun VelaTimelineBar(
     lastVisProvider: () -> Int,
     timezone: TimezoneMode,
     alertCount: Int = 0,
+    replayActive: Boolean = false,
     onSelectRangeDays: (Int) -> Unit,
     onOpenSessionPicker: () -> Unit,
-    onOpenAlerts: () -> Unit = {}
+    onOpenAlerts: () -> Unit = {},
+    onToggleReplay: () -> Unit = {}
 ) {
     val lab = LocalLabColors.current
 
@@ -647,6 +649,34 @@ internal fun VelaTimelineBar(
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = lab.warningAmber
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (replayActive) lab.accentCyan.copy(alpha = 0.22f) else lab.panelElevated,
+                        border = BorderStroke(1.dp, if (replayActive) lab.accentCyan else lab.subtleBorder),
+                        modifier = Modifier
+                            .clickable(onClick = onToggleReplay)
+                            .testTag("timeline_replay_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayCircle,
+                                contentDescription = "Bar Replay",
+                                tint = if (replayActive) lab.accentCyan else lab.textPrimary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = if (replayActive) "Replay ON" else "Replay",
+                                fontFamily = MonoFont,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (replayActive) lab.accentCyan else lab.textPrimary
                             )
                         }
                     }
