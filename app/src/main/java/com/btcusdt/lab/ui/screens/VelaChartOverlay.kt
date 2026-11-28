@@ -242,7 +242,8 @@ internal fun DrawScope.drawUserVelaDrawings(
     plotW: Float,
     plotH: Float,
     decimals: Int,
-    lab: LabColors
+    lab: LabColors,
+    candleStepPx: Float = 8f
 ) {
     val fmt = "%.${decimals}f"
     for (d in drawings) {
@@ -280,29 +281,36 @@ internal fun DrawScope.drawUserVelaDrawings(
                 )
             }
             VelaDrawingTool.FIBONACCI -> {
-                val leftX = min(x1, x2).coerceIn(0f, plotW)
-                val rightX = max(x1, x2).coerceIn(minOf(leftX + 40f, plotW), plotW)
-                val levels = listOf(0.0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0)
-                val colors = listOf(
-                    lab.textSecondary, lab.bearish, lab.warningAmber,
-                    lab.bullish, lab.accentCyan, lab.londonCyan, lab.textSecondary
+                val anchorRightX = max(x1, x2).coerceIn(0f, plotW)
+                val extRightX = (anchorRightX + 20f * candleStepPx).coerceIn(minOf(anchorRightX + 40f, plotW), plotW)
+                val lowP = min(d.p1, d.p2)
+                val highP = max(d.p1, d.p2)
+                val span = (highP - lowP).coerceAtLeast(1e-6)
+                val redCol = Color(0xFFF23645)
+                val fibDash = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
+                // Dashed anchor connector between Point 1 and Point 2
+                drawLine(
+                    color = lab.textSecondary.copy(alpha = 0.7f),
+                    start = Offset(x1.coerceIn(0f, plotW), y1.coerceIn(0f, plotH)),
+                    end = Offset(x2.coerceIn(0f, plotW), y2.coerceIn(0f, plotH)),
+                    strokeWidth = 1.4f,
+                    pathEffect = fibDash
                 )
-                val span = d.p2 - d.p1
-                levels.forEachIndexed { idx, lvl ->
-                    val price = d.p1 + span * lvl
+                val fibLevels = listOf(2.5, 1.5, -0.5, -1.5)
+                fibLevels.forEach { lvl ->
+                    val price = lowP + span * lvl
                     val py = yForPrice(price).coerceIn(0f, plotH)
-                    val col = colors[idx]
-                    drawLine(col.copy(alpha = 0.85f), Offset(leftX, py), Offset(rightX, py), strokeWidth = 1.3f)
-                    if (idx < levels.lastIndex) {
-                        val nextPrice = d.p1 + span * levels[idx + 1]
-                        val nextPy = yForPrice(nextPrice).coerceIn(0f, plotH)
-                        drawRect(
-                            color = col.copy(alpha = 0.08f),
-                            topLeft = Offset(leftX, min(py, nextPy)),
-                            size = Size(rightX - leftX, abs(nextPy - py))
-                        )
-                    }
-                    drawVelaPill("${"%.3f".format(lvl)} (${fmt.format(price)})", leftX + 4f, py, col.copy(alpha = 0.8f), Color.White, plotW, plotH)
+                    drawLine(redCol, Offset(anchorRightX, py), Offset(extRightX, py), strokeWidth = 1.8f)
+                    val lvlStr = if (lvl % 1.0 == 0.0) "${lvl.toInt()}" else "${"%.1f".format(lvl)}"
+                    drawVelaPill(
+                        "$lvlStr (${fmt.format(price)})",
+                        (anchorRightX - 118f).coerceAtLeast(4f),
+                        py - 10f,
+                        redCol.copy(alpha = 0.88f),
+                        Color.White,
+                        plotW,
+                        plotH
+                    )
                 }
             }
             VelaDrawingTool.LONG_BOX, VelaDrawingTool.SHORT_BOX -> {

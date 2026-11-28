@@ -494,6 +494,8 @@ fun ReplayPaperTradingBar(
     onExitReplay: () -> Unit,
     onPlaceOrder: (String, PaperOrderType, Double?, Double, Double) -> Unit,
     onPlaceP05Bc: () -> Unit,
+    onToggleFibTool: () -> Unit = {},
+    fibActive: Boolean = false,
     onOpenLedger: () -> Unit
 ) {
     val lab = LocalLabColors.current
@@ -549,6 +551,12 @@ fun ReplayPaperTradingBar(
                 PaperOrderType.entries.forEach { ot ->
                     SelectablePill(ot.name, orderType == ot && !tapToPlaceActive, onClick = { orderType = ot })
                 }
+                SelectablePill(
+                    "Fib",
+                    fibActive,
+                    accentColor = Color(0xFFF23645),
+                    onClick = onToggleFibTool
+                )
                 SelectablePill(
                     "Tap Place",
                     tapToPlaceActive,

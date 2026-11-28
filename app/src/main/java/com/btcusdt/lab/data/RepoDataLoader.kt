@@ -2743,31 +2743,55 @@ class RepoDataLoader(private val context: Context) {
         out.distinctBy { it.openTimeMs }.sortedBy { it.openTimeMs }
     }
 
-    suspend fun loadXauReplayWindow(targetStartMs: Long, windowDays: Int = 60): List<Candle> = withContext(Dispatchers.IO) {
-        val archive = loadOrFetchXauUsd5YearArchive(yearsBack = 5)
-        if (archive.size == 0) return@withContext emptyList()
+    suspend fun loadXauReplayWindow(targetStartMs: Long, windowDays: Int = 21): List<Candle> = withContext(Dispatchers.IO) {
+        val mem = xau5yPackedArchive?.takeIf { it.size >= 500_000 }
+        val disk = mem ?: loadPackedMinuteBinary(xau5yPackedFile())?.takeIf { it.size >= 500_000 }
         val preMs = targetStartMs - 120L * 60_000L
         val endMs = targetStartMs + windowDays.toLong() * 86_400_000L
-        val startIdx = archive.openMs.indexOfFirst { it >= preMs }.takeIf { it >= 0 } ?: maxOf(0, archive.size - 7200)
-        val out = ArrayList<Candle>(minOf(65_000, archive.size - startIdx))
-        for (i in startIdx until archive.size) {
-            val ms = archive.openMs[i]
-            if (ms > endMs) break
-            out.add(
-                Candle(
-                    openTimeMs = ms,
-                    open = archive.openCents[i] / 100.0,
-                    high = archive.highCents[i] / 100.0,
-                    low = archive.lowCents[i] / 100.0,
-                    close = archive.closeCents[i] / 100.0,
-                    volume = 0.0,
-                    minutesCovered = 1,
-                    isPartial = false
+        if (disk != null && disk.firstMs <= targetStartMs && disk.lastMs >= targetStartMs) {
+            xau5yPackedArchive = disk
+            val startIdx = disk.openMs.indexOfFirst { it >= preMs }.takeIf { it >= 0 } ?: maxOf(0, disk.size - 7200)
+            val out = ArrayList<Candle>(minOf(65_000, disk.size - startIdx))
+            for (i in startIdx until disk.size) {
+                val ms = disk.openMs[i]
+                if (ms > endMs) break
+                out.add(
+                    Candle(
+                        openTimeMs = ms,
+                        open = disk.openCents[i] / 100.0,
+                        high = disk.highCents[i] / 100.0,
+                        low = disk.lowCents[i] / 100.0,
+                        close = disk.closeCents[i] / 100.0,
+                        volume = 0.0,
+                        minutesCovered = 1,
+                        isPartial = false
+                    )
                 )
-            )
-            if (out.size >= 65_000) break
+                if (out.size >= 65_000) break
+            }
+            if (out.isNotEmpty()) return@withContext out
         }
-        out
+
+        // Fast targeted Dukascopy fetch for just the requested window (avoids downloading 5 years!)
+        val startDate = Instant.ofEpochMilli(preMs).atZone(ZoneOffset.UTC).toLocalDate()
+        val endDate = minOf(
+            LocalDate.now(ZoneOffset.UTC),
+            Instant.ofEpochMilli(endMs).atZone(ZoneOffset.UTC).toLocalDate()
+        )
+        val days = ArrayList<LocalDate>()
+        var d = startDate
+        while (!d.isAfter(endDate)) {
+            if (d.dayOfWeek != java.time.DayOfWeek.SATURDAY) days.add(d)
+            d = d.plusDays(1)
+        }
+        val collected = ArrayList<Candle>(days.size * 1400)
+        coroutineScope {
+            for (batch in days.chunked(5)) {
+                val deferred = batch.map { day -> async { fetchSingleDukascopyDay("XAUUSD", day) } }
+                deferred.forEach { collected.addAll(it.await()) }
+            }
+        }
+        collected.distinctBy { it.openTimeMs }.sortedBy { it.openTimeMs }
     }
 
     companion object {

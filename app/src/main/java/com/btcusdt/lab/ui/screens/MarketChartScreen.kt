@@ -271,6 +271,17 @@ fun MarketChartScreen(
     var showReplayLedger by remember { mutableStateOf(false) }
     var showStartReplaySheet by remember { mutableStateOf(false) }
     var showEditReplayTimeDialog by remember { mutableStateOf(false) }
+    var fibCursorPos by remember { mutableStateOf<Offset?>(null) }
+    var fibSnappedPoint by remember { mutableStateOf<Pair<Long, Double>?>(null) }
+    LaunchedEffect(state.activeDrawingTool) {
+        if (state.activeDrawingTool == VelaDrawingTool.FIBONACCI) {
+            fibCursorPos = null
+            fibSnappedPoint = null
+        } else {
+            fibCursorPos = null
+            fibSnappedPoint = null
+        }
+    }
     val tapToPlaceRef = rememberUpdatedState(tapToPlaceOrder)
 
     // Chart viewport state: rightBarFloat can go up to candles.size + 100 (100 bars future space)
@@ -405,7 +416,8 @@ fun MarketChartScreen(
     }
 
     // Automatically request deeper historical Binance bars as user pans near left edge on intraday timeframes
-    LaunchedEffect(candles.firstOrNull()?.openTimeMs, state.activeTimeframe, state.activeSymbol) {
+    LaunchedEffect(candles.firstOrNull()?.openTimeMs, state.activeTimeframe, state.activeSymbol, state.replayState.active) {
+        if (state.replayState.active) return@LaunchedEffect
         val oldestMs = candles.firstOrNull()?.openTimeMs ?: return@LaunchedEffect
         if (!state.activeTimeframe.isLiveIntraday || state.activeSymbol != MarketSymbol.BTCUSDT) return@LaunchedEffect
         androidx.compose.runtime.snapshotFlow { rightBarFloat - visibleBars }
@@ -704,6 +716,14 @@ fun MarketChartScreen(
             val drawingsRef = rememberUpdatedState(state.userDrawings)
             val replayRef = rememberUpdatedState(state.replayState)
 
+            fun snapHighLow(curCandles: List<Candle>, barFloat: Float, rawPrice: Double): Pair<Long, Double> {
+                val idx = barFloat.roundToInt().coerceIn(0, curCandles.lastIndex)
+                val c = curCandles[idx]
+                val dh = abs(c.high - rawPrice)
+                val dl = abs(c.low - rawPrice)
+                return c.openTimeMs to (if (dh <= dl) c.high else c.low)
+            }
+
             fun snapPriceIfNeeded(curCandles: List<Candle>, barFloat: Float, rawPrice: Double): Double {
                 if (!snapOhlcRef.value || curCandles.isEmpty()) return rawPrice
                 val c = curCandles[barFloat.roundToInt().coerceIn(0, curCandles.lastIndex)]
@@ -980,7 +1000,36 @@ fun MarketChartScreen(
                                     }
                                     if (!moved && !multiTouch && !longPressTriggered) {
                                         val activeTool = activeToolRef.value
-                                        if (activeTool != VelaDrawingTool.CURSOR && !onPriceAxis && downPos.y < plotH && curCandles.isNotEmpty()) {
+                                        if (activeTool == VelaDrawingTool.FIBONACCI && !onPriceAxis && downPos.y < plotH && curCandles.isNotEmpty()) {
+                                            val snapped = fibSnappedPoint ?: run {
+                                                val (curMinP, curMaxP) = currentPriceBounds(curCandles)
+                                                val curLeftIdxF = rightBarFloat - visibleBars
+                                                val elevY = (downPos.y - with(density) { 72.dp.toPx() }).coerceIn(0f, plotH)
+                                                val rawP = curMaxP - (elevY / plotH).coerceIn(0f, 1f) * (curMaxP - curMinP)
+                                                val barFloat = curLeftIdxF + (downPos.x / plotW) * visibleBars
+                                                snapHighLow(curCandles, barFloat, rawP)
+                                            }
+                                            val anchor1 = pendingAnchorRef.value
+                                            if (anchor1 == null) {
+                                                pendingDrawingAnchor = snapped
+                                            } else {
+                                                onAddDrawing(
+                                                    VelaDrawing(
+                                                        id = UUID.randomUUID().toString(),
+                                                        symbol = activeSymbolCodeRef.value,
+                                                        tool = VelaDrawingTool.FIBONACCI,
+                                                        t1Ms = anchor1.first,
+                                                        p1 = anchor1.second,
+                                                        t2Ms = snapped.first,
+                                                        p2 = snapped.second
+                                                    )
+                                                )
+                                                pendingDrawingAnchor = null
+                                                fibCursorPos = null
+                                                fibSnappedPoint = null
+                                                onSelectDrawingTool(VelaDrawingTool.CURSOR)
+                                            }
+                                        } else if (activeTool != VelaDrawingTool.CURSOR && !onPriceAxis && downPos.y < plotH && curCandles.isNotEmpty()) {
                                             val (curMinP, curMaxP) = currentPriceBounds(curCandles)
                                             val curLeftIdxF = rightBarFloat - visibleBars
                                             val rawTapPrice = curMaxP - (downPos.y / plotH).coerceIn(0f, 1f) * (curMaxP - curMinP)
@@ -1054,7 +1103,7 @@ fun MarketChartScreen(
                                                 } else if (crosshairRef.value != null) {
                                                     crosshairBarIndex = null
                                                     crosshairPrice = null
-                                                } else if (!onPriceAxis && downPos.y < plotH) {
+                                                } else if (!onPriceAxis && downPos.y < plotH && !replayRef.value.active) {
                                                     radialWheelCenter = downPos
                                                 }
                                             }
@@ -1193,6 +1242,19 @@ fun MarketChartScreen(
                                             }
                                             onUpdateDrawing(updated)
                                         }
+                                        ch.consume()
+                                    } else if (activeToolRef.value == VelaDrawingTool.FIBONACCI && !onPriceAxis && !onTimeAxis && curCandles.isNotEmpty() && (moved || distFromStart > 4f)) {
+                                        moved = true
+                                        val elevOffsetPx = with(density) { 72.dp.toPx() }
+                                        val cx = curPos.x.coerceIn(0f, plotW)
+                                        val cy = (curPos.y - elevOffsetPx).coerceIn(0f, plotH)
+                                        val (curMinP, curMaxP) = currentPriceBounds(curCandles)
+                                        val curLeftIdxF = rightBarFloat - visibleBars
+                                        val barFloat = curLeftIdxF + (cx / plotW) * visibleBars
+                                        val rawP = curMaxP - (cy / plotH).coerceIn(0f, 1f) * (curMaxP - curMinP)
+                                        val snapped = snapHighLow(curCandles, barFloat, rawP)
+                                        fibSnappedPoint = snapped
+                                        fibCursorPos = Offset(cx, cy)
                                         ch.consume()
                                     } else if (longPressTriggered && curCandles.isNotEmpty()) {
                                         val curLeftIdxF = rightBarFloat - visibleBars
@@ -2056,6 +2118,7 @@ fun MarketChartScreen(
                 }
 
                 // 8. Interactive User Vela Drawings
+                val candleStepPx = plotW / visibleBars.coerceAtLeast(1f)
                 if (layers.showUserDrawings) {
                     drawUserVelaDrawings(
                         drawings = state.userDrawings,
@@ -2065,8 +2128,41 @@ fun MarketChartScreen(
                         plotW = plotW,
                         plotH = plotH,
                         decimals = state.activeSymbol.decimals,
-                        lab = lab
+                        lab = lab,
+                        candleStepPx = candleStepPx
                     )
+                }
+
+                // 8a. Elevated Magnetic Fib Cursor & Live 4-Level Red Preview
+                if (state.activeDrawingTool == VelaDrawingTool.FIBONACCI && candles.isNotEmpty()) {
+                    val snapPt = fibSnappedPoint
+                    val curScreen = if (snapPt != null) {
+                        Offset(xForTime(snapPt.first).coerceIn(0f, plotW), yForPrice(snapPt.second).coerceIn(0f, plotH))
+                    } else {
+                        fibCursorPos ?: Offset(plotW * 0.5f, plotH * 0.4f)
+                    }
+                    drawLine(lab.accentCyan.copy(alpha = 0.7f), Offset(0f, curScreen.y), Offset(plotW, curScreen.y), strokeWidth = 1.2f, pathEffect = dashEffect)
+                    drawLine(lab.accentCyan.copy(alpha = 0.7f), Offset(curScreen.x, 0f), Offset(curScreen.x, plotH), strokeWidth = 1.2f, pathEffect = dashEffect)
+                    drawCircle(lab.accentCyan, radius = 7f, center = curScreen)
+                    val pFmtFib = "%.${state.activeSymbol.decimals}f"
+                    val snapPrice = snapPt?.second ?: (maxPrice - (curScreen.y / plotH).coerceIn(0f, 1f) * (maxPrice - minPrice))
+                    val ptNum = if (pendingDrawingAnchor == null) "Pt 1" else "Pt 2"
+                    drawVelaPill("$ptNum ${pFmtFib.format(snapPrice)} • Tap to lock", (curScreen.x + 10f).coerceAtMost(plotW - 180f), (curScreen.y - 18f).coerceAtLeast(18f), lab.accentCyan, Color.Black, plotW, plotH)
+
+                    pendingDrawingAnchor?.let { a1 ->
+                        val previewEndX = maxOf(xForTime(a1.first), curScreen.x).coerceIn(0f, plotW)
+                        val extRightX = (previewEndX + 20f * candleStepPx).coerceIn(minOf(previewEndX + 40f, plotW), plotW)
+                        val lowP = minOf(a1.second, snapPrice)
+                        val highP = maxOf(a1.second, snapPrice)
+                        val span = (highP - lowP).coerceAtLeast(1e-6)
+                        val redCol = Color(0xFFF23645)
+                        drawLine(lab.textSecondary.copy(alpha = 0.7f), Offset(xForTime(a1.first), yForPrice(a1.second)), curScreen, strokeWidth = 1.4f, pathEffect = dashEffect)
+                        listOf(2.5, 1.5, -0.5, -1.5).forEach { lvl ->
+                            val lp = lowP + span * lvl
+                            val ly = yForPrice(lp).coerceIn(0f, plotH)
+                            drawLine(redCol.copy(alpha = 0.85f), Offset(previewEndX, ly), Offset(extRightX, ly), strokeWidth = 1.6f)
+                        }
+                    }
                 }
 
                 // 8b. Current Session Zone Levels on Right Price Scale (only active/current session zones)
@@ -2928,9 +3024,14 @@ fun MarketChartScreen(
                                     crosshairPrice = null
                                     radialWheelCenter = null
                                     isManualY = false
-                                    visibleBars = 130f.coerceAtMost(candles.size.toFloat().coerceAtLeast(35f))
-                                    rightBarFloat = candles.size.toFloat() + 6f
-                                    onJumpLatest()
+                                    if (state.replayState.active) {
+                                        val vis = visibleBars.coerceIn(24f, 120f)
+                                        rightBarFloat = (state.replayState.cursorIndex + vis * 0.5f).coerceIn(1f, candles.size + 100f)
+                                    } else {
+                                        visibleBars = 130f.coerceAtMost(candles.size.toFloat().coerceAtLeast(35f))
+                                        rightBarFloat = candles.size.toFloat() + 6f
+                                        onJumpLatest()
+                                    }
                                 }
                                 .padding(horizontal = 9.dp, vertical = 6.dp)
                                 .testTag("chart_reset_view_button")
@@ -3036,6 +3137,11 @@ fun MarketChartScreen(
                 onExitReplay = onExitReplay,
                 onPlaceOrder = onPlacePaperOrder,
                 onPlaceP05Bc = onPlaceReplayP05Bc,
+                onToggleFibTool = {
+                    val next = if (state.activeDrawingTool == VelaDrawingTool.FIBONACCI) VelaDrawingTool.CURSOR else VelaDrawingTool.FIBONACCI
+                    onSelectDrawingTool(next)
+                },
+                fibActive = state.activeDrawingTool == VelaDrawingTool.FIBONACCI,
                 onOpenLedger = { showReplayLedger = true }
             )
         }
