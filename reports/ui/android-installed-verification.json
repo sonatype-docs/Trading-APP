@@ -1,0 +1,28 @@
+{
+  "version": "1.1",
+  "installedApkMatchesVerifiedBuild": true,
+  "apkSha256": "27cdfa156e91ceea214cc8a69486e340d7e4c5865143e6e06bb84ef7a774dcf9",
+  "markets": [
+    {
+      "symbol": "XAUUSD",
+      "days": 1831,
+      "activeCandles": 1776532
+    },
+    {
+      "symbol": "XAGUSD",
+      "days": 1831,
+      "activeCandles": 1765215
+    },
+    {
+      "symbol": "NAS100",
+      "days": 1831,
+      "activeCandles": 1713189
+    },
+    {
+      "symbol": "US500",
+      "days": 1831,
+      "activeCandles": 1693820
+    }
+  ],
+  "noWickSourceMatches": true
+}

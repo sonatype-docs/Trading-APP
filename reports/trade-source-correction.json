@@ -1,0 +1,121 @@
+[
+  {
+    "start": 1640322000000,
+    "utc": "2021-12-24T05:00:00+00:00",
+    "ist": "2021-12-24T10:30:00+05:30",
+    "originalOHLC": [
+      5095141,
+      5095147,
+      5092062,
+      5093191
+    ],
+    "originalVolumeSats": 722049000,
+    "applied": false,
+    "proposedOHLC": [
+      5095145,
+      5095147,
+      5092062,
+      5093191
+    ],
+    "proposedVolumeSats": 725110000,
+    "sourceClose": 1640322059999,
+    "minuteSource": "https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&startTime=1640322000000&endTime=1640322059999&limit=1",
+    "minuteSha256": "0318eb87543298306a970840c12c348e0c1aaed7c213b6ae7b7d172ee24dd8cc",
+    "tradeSource": {
+      "source": "https://data.binance.vision/data/spot/daily/aggTrades/BTCUSDT/BTCUSDT-aggTrades-2021-12-24.zip",
+      "sha256": "05b30873b350ac99ad7c5e5905d3cb4be0741b47e62d39c82ddced42137059c4"
+    },
+    "tradeOHLC": [
+      5095145,
+      5095147,
+      5092062,
+      5093191
+    ],
+    "agreement": true,
+    "currentMinuteOHLC": [
+      5095141,
+      5095147,
+      5092062,
+      5093191
+    ],
+    "currentMinuteVolumeSats": 722049000,
+    "agreementBasis": "Raw and aggregate trade archives agree on every 10-second OHLC, trade count and volume",
+    "sourceDecision": "User explicitly selected both agreeing trade archives and requested recording the derived-candle disagreement",
+    "rawTradeSource": {
+      "url": "https://data.binance.vision/data/spot/daily/trades/BTCUSDT/BTCUSDT-trades-2021-12-24.zip",
+      "sha256": "9067f00391db73ac8f334230bb80af5f9c16a43d680350e69fae51d9daf7f237",
+      "tradeCount": 391,
+      "volumeSats": 725110000,
+      "ohlc": [
+        5095145,
+        5095147,
+        5092062,
+        5093191
+      ],
+      "bars": {
+        "1640322010000": [
+          5095145,
+          5095145,
+          5095141,
+          5095141
+        ],
+        "1640322030000": [
+          5095141,
+          5095147,
+          5095141,
+          5095141
+        ],
+        "1640322040000": [
+          5095141,
+          5095146,
+          5093205,
+          5093504
+        ],
+        "1640322050000": [
+          5094079,
+          5094079,
+          5092062,
+          5093191
+        ]
+      }
+    },
+    "aggregateTradeSource": {
+      "url": "https://data.binance.vision/data/spot/daily/aggTrades/BTCUSDT/BTCUSDT-aggTrades-2021-12-24.zip",
+      "sha256": "05b30873b350ac99ad7c5e5905d3cb4be0741b47e62d39c82ddced42137059c4",
+      "tradeCount": 391,
+      "volumeSats": 725110000,
+      "ohlc": [
+        5095145,
+        5095147,
+        5092062,
+        5093191
+      ],
+      "bars": {
+        "1640322010000": [
+          5095145,
+          5095145,
+          5095141,
+          5095141
+        ],
+        "1640322030000": [
+          5095141,
+          5095147,
+          5095141,
+          5095141
+        ],
+        "1640322040000": [
+          5095141,
+          5095146,
+          5093205,
+          5093504
+        ],
+        "1640322050000": [
+          5094079,
+          5094079,
+          5092062,
+          5093191
+        ]
+      }
+    }
+  }
+]

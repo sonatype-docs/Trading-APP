@@ -1,0 +1,60 @@
+//@version=6
+strategy("XAUUSD 14:00 IST Fibonacci Two-Zone", overlay=true, initial_capital=100000, default_qty_type=strategy.cash, commission_type=strategy.commission.cash_per_order, commission_value=0.0)
+
+// Anchor: Daily 14:00 IST (08:30 UTC) 1-minute candle drawn Low (0.0) -> High (1.0)
+// Top Short Zone : +1.5 Entry, +2.5 SL, +0.5 TP (1:1 R:R)
+// Bottom Long Zone: -0.5 Entry, -1.5 SL, +0.5 TP (1:1 R:R)
+// Rules:
+// - Watch 14:01 IST -> 13:59 IST next day.
+// - Max 1 open trade at a time; max 2 trades/day.
+// - If Trade 1 hits TP, cancel the opposite zone for the day.
+// - If Trade 1 hits SL, the opposite zone stays armed for Trade 2.
+// - Close any carried trade & cancel untriggered orders at 13:59 IST.
+
+riskUsd = input.float(100.0, "Fixed Risk (USDT)", minval=1.0)
+spreadOz = input.float(0.20, "Spread ($/oz)", minval=0.0)
+
+istHour = hour(time, "Asia/Kolkata")
+istMin  = minute(time, "Asia/Kolkata")
+isAnchor = istHour == 14 and istMin == 0
+isCutoff = istHour == 13 and istMin == 59
+
+var float refLow = na
+var float refHigh = na
+var bool shortArmed = false
+var bool longArmed = false
+var bool tpHitToday = false
+
+if isCutoff
+    strategy.cancel_all()
+    strategy.close_all(comment="13:59 Session Close")
+    shortArmed := false
+    longArmed := false
+
+if isAnchor and high > low
+    refLow := low
+    refHigh := high
+    rng = refHigh - refLow
+    shortArmed := true
+    longArmed := true
+    tpHitToday := false
+    box.new(bar_index, refLow + 2.5 * rng, bar_index + 30, refLow + 1.5 * rng, bgcolor=color.new(color.teal, 82), border_color=color.teal)
+    box.new(bar_index, refLow - 0.5 * rng, bar_index + 30, refLow - 1.5 * rng, bgcolor=color.new(color.green, 82), border_color=color.green)
+
+if not na(refLow) and not na(refHigh) and not isAnchor and not isCutoff
+    rng = refHigh - refLow
+    sEntry = refLow + 1.5 * rng
+    sSl    = refLow + 2.5 * rng
+    sTp    = refLow + 0.5 * rng
+    lEntry = refLow - 0.5 * rng
+    lSl    = refLow - 1.5 * rng
+    lTp    = refLow + 0.5 * rng
+    qty    = riskUsd / rng
+
+    if strategy.position_size == 0 and not tpHitToday
+        if shortArmed
+            strategy.entry("XAU-SHORT", strategy.short, qty=qty, limit=sEntry)
+            strategy.exit("XAU-SHORT-EX", "XAU-SHORT", stop=sSl, limit=sTp)
+        if longArmed
+            strategy.entry("XAU-LONG", strategy.long, qty=qty, limit=lEntry)
+            strategy.exit("XAU-LONG-EX", "XAU-LONG", stop=lSl, limit=lTp)

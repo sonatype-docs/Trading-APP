@@ -1,0 +1,85 @@
+{
+  "state": {
+    "symbol": "XAU / USD ▾",
+    "ready": true,
+    "status": "Loading visible candles…",
+    "quote": "O 3,534.515  H 3,544.177  L 3,534.085  C 3,538.175",
+    "terminal": {
+      "x": 0,
+      "y": 30,
+      "width": 1280,
+      "height": 578,
+      "top": 30,
+      "right": 1280,
+      "bottom": 608,
+      "left": 0
+    },
+    "plot": {
+      "x": 1,
+      "y": 76,
+      "width": 1236,
+      "height": 496,
+      "top": 76,
+      "right": 1237,
+      "bottom": 572,
+      "left": 1
+    }
+  },
+  "picker": {
+    "open": true,
+    "count": 5
+  },
+  "runs": [
+    {
+      "requestedTimeframe": 5,
+      "timeframe": 5,
+      "name": "No-Wick Retest Levels · Backtest",
+      "symbol": "XAUUSD",
+      "status": "5m · 2026-11-15 through 2026-11-22 UTC · 1,392 complete bars · 912 incomplete or empty bars excluded · 0.3s · 29 closed fills · 0 open fills · Accelerated No-Wick execution · 360ms total",
+      "tf": "true",
+      "closed": 29,
+      "open": 0,
+      "net": 532.4942219999958,
+      "sum": 532.4942219999958,
+      "plans": 29,
+      "currency": "USD",
+      "running": false
+    },
+    {
+      "requestedTimeframe": 15,
+      "timeframe": 15,
+      "name": "No-Wick Retest Levels · Backtest",
+      "symbol": "XAUUSD",
+      "status": "15m · 2026-11-01 through 2026-11-22 UTC · 1,384 complete bars · 728 incomplete or empty bars excluded · 0.2s · 19 closed fills · 0 open fills · Accelerated No-Wick execution · 192ms total",
+      "tf": "true",
+      "closed": 19,
+      "open": 0,
+      "net": 1199.9615109999993,
+      "sum": 1199.9615109999993,
+      "plans": 19,
+      "currency": "USD",
+      "running": false
+    },
+    {
+      "scope": "Full history",
+      "symbol": "XAUUSD",
+      "timeframe": 5,
+      "from": "2021-11-18",
+      "to": "2026-11-22",
+      "closed": 7008,
+      "net": -4883.298090999742,
+      "sum": -4883.298090999742,
+      "plans": 7008,
+      "currency": "USD",
+      "running": false,
+      "status": "5m · 2021-11-18 through 2026-11-22 UTC · 355,409 complete bars · 171919 incomplete or empty bars excluded · 11.9s · 7008 closed fills · 0 open fills · Accelerated No-Wick execution · 13761ms total"
+    }
+  ],
+  "switched": {
+    "url": "http://localhost:4173/index.html?symbol=XAGUSD",
+    "header": "XAG / USD ▾",
+    "result": "XAGUSD",
+    "ready": true
+  },
+  "errors": []
+}

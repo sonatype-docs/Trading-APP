@@ -1,0 +1,82 @@
+{
+  "retrieved": "2026-11-23T04:12:45.658Z",
+  "method": "Public Dukascopy historical page, same-origin browser calling official Jetta BID M1 API",
+  "controls": [
+    {
+      "symbol": "XAUUSD",
+      "day": "2023-04-17",
+      "rows": 1380,
+      "priceMismatches": 0,
+      "maxVolumeDelta": 7.3194503791285115e-9,
+      "url": "https://jetta.dukascopy.com/v1/candles/minute/XAU-USD/BID/2023/4/17"
+    },
+    {
+      "symbol": "XAGUSD",
+      "day": "2023-04-17",
+      "rows": 1359,
+      "priceMismatches": 0,
+      "maxVolumeDelta": 2.3803710913483656e-7,
+      "url": "https://jetta.dukascopy.com/v1/candles/minute/XAG-USD/BID/2023/4/17"
+    },
+    {
+      "symbol": "NAS100",
+      "day": "2023-04-17",
+      "rows": 1334,
+      "priceMismatches": 0,
+      "maxVolumeDelta": 1.478195188475695e-8,
+      "url": "https://jetta.dukascopy.com/v1/candles/minute/USATECH.IDX-USD/BID/2023/4/17"
+    },
+    {
+      "symbol": "US500",
+      "day": "2023-04-17",
+      "rows": 1268,
+      "priceMismatches": 0,
+      "maxVolumeDelta": 3.6382675205892667e-9,
+      "url": "https://jetta.dukascopy.com/v1/candles/minute/USA500.IDX-USD/BID/2023/4/17"
+    }
+  ],
+  "recovered": [
+    {
+      "symbol": "XAUUSD",
+      "day": "2022-09-07",
+      "rows": 1380,
+      "url": "https://jetta.dukascopy.com/v1/candles/minute/XAU-USD/BID/2022/9/7",
+      "originalFailure": "Remote end closed connection without response"
+    },
+    {
+      "symbol": "NAS100",
+      "day": "2022-10-25",
+      "rows": 1335,
+      "url": "https://jetta.dukascopy.com/v1/candles/minute/USATECH.IDX-USD/BID/2022/10/25",
+      "originalFailure": "Remote end closed connection without response"
+    },
+    {
+      "symbol": "NAS100",
+      "day": "2022-09-15",
+      "rows": 1335,
+      "url": "https://jetta.dukascopy.com/v1/candles/minute/USATECH.IDX-USD/BID/2022/9/15",
+      "originalFailure": "Remote end closed connection without response"
+    },
+    {
+      "symbol": "US500",
+      "day": "2023-03-28",
+      "rows": 1323,
+      "url": "https://jetta.dukascopy.com/v1/candles/minute/USA500.IDX-USD/BID/2023/3/28",
+      "originalFailure": "HTTP Error 503: Service Unavailable"
+    },
+    {
+      "symbol": "US500",
+      "day": "2023-04-27",
+      "rows": 1314,
+      "url": "https://jetta.dukascopy.com/v1/candles/minute/USA500.IDX-USD/BID/2023/4/27",
+      "originalFailure": "Remote end closed connection without response"
+    },
+    {
+      "symbol": "US500",
+      "day": "2022-03-02",
+      "rows": 1335,
+      "url": "https://jetta.dukascopy.com/v1/candles/minute/USA500.IDX-USD/BID/2022/3/2",
+      "originalFailure": "Remote end closed connection without response"
+    }
+  ]
+}

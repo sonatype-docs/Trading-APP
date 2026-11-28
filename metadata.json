@@ -1,0 +1,8 @@
+{
+  "name": "BTC Lab",
+  "description": "BTC/USDT quantitative market chart, Tokyo-London four-zone strategy tester, Pine Script editor, optimizer matrix, research lab, breakout runner, and audit suite.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

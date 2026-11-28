@@ -1,0 +1,1005 @@
+/* ==========================================================================
+   BTCUSDT Backtest Lab — Concept 2: Apex Institutional Terminal (v1.7)
+   Cyber/Fintech Terminal Palette · Telemetry Bar · Spacious Buttons · Order Board Fix
+   ========================================================================== */
+
+:root {
+  --apex-bg: #04060a;
+  --apex-surface: #090d16;
+  --apex-surface-2: #101624;
+  --apex-surface-3: #182236;
+  --apex-surface-glass: rgba(9, 13, 22, 0.92);
+  --apex-cyan: #06b6d4;
+  --apex-cyan-glow: rgba(6, 182, 212, 0.4);
+  --apex-cyan-dark: #0891b2;
+  --apex-primary: #3b82f6;
+  --apex-line: rgba(255, 255, 255, 0.08);
+  --apex-line-cyan: rgba(6, 182, 212, 0.3);
+  --apex-line-strong: rgba(255, 255, 255, 0.16);
+  --apex-text: #f1f5f9;
+  --apex-muted: #94a3b8;
+  --apex-green: #10b981;
+  --apex-red: #f43f5e;
+  --apex-amber: #f59e0b;
+  --apex-radius: 12px;
+  --apex-radius-sm: 8px;
+  --apex-radius-pill: 9999px;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+}
+
+html[data-theme=light] {
+  --apex-bg: #f8fafc;
+  --apex-surface: #ffffff;
+  --apex-surface-2: #f1f5f9;
+  --apex-surface-3: #e2e8f0;
+  --apex-surface-glass: rgba(255, 255, 255, 0.94);
+  --apex-cyan: #0284c7;
+  --apex-cyan-glow: rgba(2, 132, 199, 0.25);
+  --apex-line: rgba(0, 0, 0, 0.08);
+  --apex-line-cyan: rgba(2, 132, 199, 0.3);
+  --apex-text: #0f172a;
+  --apex-muted: #64748b;
+}
+
+/* Harmonize trading-desk root */
+html[data-theme=dark] .trading-desk {
+  --bg: var(--apex-bg);
+  --panel: var(--apex-surface);
+  --line: var(--apex-line);
+  --text: var(--apex-text);
+  --muted: var(--apex-muted);
+  background: var(--apex-bg);
+}
+html[data-theme=light] .trading-desk {
+  --bg: var(--apex-bg);
+  --panel: var(--apex-surface);
+  --line: var(--apex-line);
+  --text: var(--apex-text);
+  --muted: var(--apex-muted);
+}
+html[data-theme=dark] .trading-desk :is(#terminal, .market-plot, .interval-bar, .desk-tabs, .report-scroll, #pine-studio, .desk-drawer) {
+  background: var(--apex-bg) !important;
+}
+
+/* Hidden by default on desktop */
+.mobile-menu-button,
+.mobile-sync,
+.mobile-timeframe,
+.mobile-header-btn,
+.mobile-orders-toggle,
+.mobile-header-container,
+.mobile-telemetry,
+.mobile-menu,
+.mobile-scrim,
+.mobile-page-header {
+  display: none;
+}
+
+/* ==========================================================================
+   MOBILE SKELETON (Screen <= 900px)
+   ========================================================================== */
+@media (max-width: 900px) {
+  html, body {
+    overscroll-behavior: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  body {
+    --mobile-header-height: 72px;
+    --mobile-foot-height: 40px;
+    background: var(--apex-bg, #04060a);
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  /* Full immersion shell */
+  .trading-desk main.shell {
+    padding: 0 !important;
+    gap: 0 !important;
+    height: 100dvh !important;
+    max-width: none !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+  }
+
+  /* Hide desktop sidebars and duplicate controls */
+  .trading-desk .desk-pages,
+  .trading-desk #terminal > .desk-left,
+  .trading-desk #terminal > .desk-right,
+  .trading-desk #terminal > .desk-split {
+    display: none !important;
+  }
+
+  /* Terminal grid layout: Header (72px) -> Chart (1fr) -> Bottom Nav (40px) */
+  .trading-desk #terminal,
+  .trading-desk #terminal.native-drawing-tools {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    height: 100% !important;
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: var(--mobile-header-height) minmax(0, 1fr) var(--mobile-foot-height) !important;
+    border: 0 !important;
+    background: transparent !important;
+  }
+
+  /* ==========================================================================
+     APEX TOP HEADER (72px — Dual Tier: Controls + Monospace Telemetry)
+     ========================================================================== */
+  .trading-desk #terminal > .interval-bar {
+    grid-area: 1 / 1;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: center !important;
+    gap: 4px !important;
+    padding: 6px 10px !important;
+    height: var(--mobile-header-height) !important;
+    border-top: 0 !important;
+    border-bottom: 1px solid var(--apex-line-cyan) !important;
+    background: var(--apex-surface-glass) !important;
+    backdrop-filter: blur(20px) saturate(180%) !important;
+    -webkit-backdrop-filter: blur(20px) saturate(180%) !important;
+    z-index: 20;
+    overflow: visible !important;
+  }
+
+  /* Hide default desktop interval controls in header */
+  .trading-desk .interval-bar > div[role=group],
+  .trading-desk .interval-bar #candle-feed,
+  .trading-desk .interval-bar > a,
+  .trading-desk .interval-bar #expand,
+  .trading-desk .interval-bar .theme-toggle,
+  .trading-desk .interval-bar label {
+    display: none !important;
+  }
+
+  /* Top tier container */
+  .mobile-header-container {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    width: 100% !important;
+    gap: 4px !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    scrollbar-width: none !important;
+  }
+  .mobile-header-container::-webkit-scrollbar {
+    display: none !important;
+  }
+
+  /* Menu Hamburger Button (Spacious 38px) */
+  .trading-desk .mobile-menu-button {
+    display: grid !important;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    flex: none;
+    border: 1px solid var(--apex-line);
+    border-radius: var(--apex-radius-sm);
+    background: var(--apex-surface-2);
+    color: var(--apex-text);
+    cursor: pointer;
+    transition: all 0.15s ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .trading-desk .mobile-menu-button:active {
+    transform: scale(0.92);
+    background: var(--apex-surface-3);
+  }
+  .trading-desk .mobile-menu-button svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  /* Instrument Chip (BTCUSDT) */
+  .trading-desk .interval-bar .instrument {
+    display: flex !important;
+    align-items: center !important;
+    gap: 6px !important;
+    border: 0 !important;
+    padding: 0 !important;
+    min-width: 0 !important;
+    flex: none !important;
+  }
+  .trading-desk .interval-bar .coin {
+    width: 22px !important;
+    height: 22px !important;
+    border-radius: 50% !important;
+    display: grid !important;
+    place-items: center !important;
+    font-size: 13px !important;
+    font-weight: 750 !important;
+    background: linear-gradient(135deg, #f7931a, #ffb300) !important;
+    color: #fff !important;
+    flex: none !important;
+  }
+  .trading-desk .interval-bar .instrument h1 {
+    font-size: 13px !important;
+    font-weight: 800 !important;
+    font-family: var(--mono) !important;
+    letter-spacing: -0.2px !important;
+    color: var(--apex-text) !important;
+    margin: 0 !important;
+    white-space: nowrap !important;
+  }
+
+  /* Segmented Header Switcher: [ CHART | STRAT | JOURN ] (Spacious touch targets) */
+  .mobile-header-nav {
+    display: flex !important;
+    align-items: center !important;
+    gap: 3px !important;
+    padding: 3px !important;
+    border-radius: var(--apex-radius-sm) !important;
+    background: rgba(0, 0, 0, 0.4) !important;
+    border: 1px solid var(--apex-line-cyan) !important;
+    flex: none !important;
+  }
+  .hdr-nav-btn {
+    display: flex !important;
+    align-items: center !important;
+    gap: 4px !important;
+    padding: 5px 12px !important;
+    height: 32px !important;
+    border: 0 !important;
+    border-radius: 6px !important;
+    background: transparent !important;
+    color: var(--apex-muted) !important;
+    font-size: 11px !important;
+    font-weight: 750 !important;
+    font-family: var(--mono) !important;
+    cursor: pointer !important;
+    transition: all 0.15s ease !important;
+    -webkit-tap-highlight-color: transparent !important;
+  }
+  .hdr-nav-btn.is-active {
+    background: var(--apex-cyan) !important;
+    color: #04060a !important;
+    box-shadow: 0 0 12px var(--apex-cyan-glow) !important;
+    font-weight: 850 !important;
+  }
+
+  /* Timeframe Quick Pill in Header */
+  .trading-desk .mobile-timeframe {
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 4px !important;
+    padding: 4px 10px !important;
+    height: 32px !important;
+    border: 1px solid var(--apex-cyan) !important;
+    border-radius: var(--apex-radius-sm) !important;
+    background: rgba(6, 182, 212, 0.12) !important;
+    color: var(--apex-cyan) !important;
+    font-size: 11.5px !important;
+    font-weight: 800 !important;
+    font-family: var(--mono) !important;
+    cursor: pointer !important;
+    flex: none !important;
+    transition: all 0.15s ease !important;
+    -webkit-tap-highlight-color: transparent !important;
+  }
+  .trading-desk .mobile-timeframe:active {
+    transform: scale(0.94);
+    background: rgba(6, 182, 212, 0.25) !important;
+  }
+  .trading-desk .mobile-timeframe svg {
+    width: 12px !important;
+    height: 12px !important;
+    stroke-width: 2.5 !important;
+  }
+
+  /* Zone Orders Toggle Button in Header (Spacious pill) */
+  .mobile-orders-toggle {
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 4px !important;
+    padding: 4px 10px !important;
+    height: 32px !important;
+    border: 1px solid var(--apex-line) !important;
+    border-radius: var(--apex-radius-sm) !important;
+    background: var(--apex-surface-2) !important;
+    color: var(--apex-text) !important;
+    font-size: 11px !important;
+    font-weight: 700 !important;
+    font-family: var(--mono) !important;
+    cursor: pointer !important;
+    flex: none !important;
+    transition: all 0.15s ease !important;
+    -webkit-tap-highlight-color: transparent !important;
+  }
+  .mobile-orders-toggle.is-active {
+    border-color: var(--apex-amber) !important;
+    color: var(--apex-amber) !important;
+    background: rgba(245, 158, 11, 0.15) !important;
+  }
+
+  /* Sync Button */
+  .trading-desk .mobile-sync {
+    display: grid !important;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    flex: none;
+    border: 1px solid var(--apex-line);
+    border-radius: var(--apex-radius-sm);
+    background: var(--apex-surface-2);
+    color: var(--apex-muted);
+    cursor: pointer;
+    transition: all 0.15s ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .trading-desk .mobile-sync svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  /* Bottom tier: Apex Telemetry Strip */
+  .mobile-telemetry {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    width: 100% !important;
+    font-family: var(--mono) !important;
+    font-size: 9.5px !important;
+    color: var(--apex-muted) !important;
+    letter-spacing: -0.2px !important;
+    padding: 0 2px !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    border-top: 1px solid rgba(255, 255, 255, 0.04) !important;
+    padding-top: 3px !important;
+  }
+  .mobile-telemetry b {
+    color: #fff !important;
+    font-weight: 700 !important;
+  }
+  .mobile-telemetry b.price-up { color: var(--apex-green) !important; }
+  .mobile-telemetry b.price-dn { color: var(--apex-red) !important; }
+
+  /* ==========================================================================
+     CHART PLOT & CANVAS (Row 2)
+     ========================================================================== */
+  .trading-desk #terminal > .market-plot {
+    grid-area: 2 / 1;
+    position: relative;
+    min-height: 0;
+    width: 100%;
+    height: 100%;
+    background: var(--apex-bg) !important;
+  }
+
+  /* Micro Grid background */
+  .trading-desk #terminal .market-plot::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(to right, rgba(255, 255, 255, 0.02) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
+    background-size: 24px 24px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  /* Quote bar on chart (hidden on mobile: Tier 2 Telemetry strip displays live OHLCV) */
+  .trading-desk #terminal .market-plot #quote {
+    display: none !important;
+  }
+
+  /* Chart Legend (positioned cleanly at top left) */
+  .trading-desk #terminal.native-drawing-tools .pine-chart-legend {
+    left: 8px;
+    top: 6px;
+    right: 80px;
+    max-height: 48px;
+    font: 10px / 1.3 system-ui;
+    z-index: 6;
+  }
+
+  /* ==========================================================================
+     ZONE ORDERS TABLE (Fixed: Positioned cleanly, spacious, above indicators)
+     ========================================================================== */
+  .trading-desk .order-board {
+    position: absolute !important;
+    right: 8px !important;
+    left: 8px !important;
+    top: 68px !important;
+    z-index: 28 !important;
+    width: auto !important;
+    max-width: 440px !important;
+    margin: 0 auto !important;
+    border-radius: var(--apex-radius) !important;
+    border: 1px solid var(--apex-line-cyan) !important;
+    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45) !important;
+    font-size: 11.5px !important;
+    overflow: hidden !important;
+    transition: all 0.2s ease !important;
+  }
+
+  html[data-theme=dark] .trading-desk .order-board {
+    background: rgba(13, 17, 28, 0.96) !important;
+    border-color: rgba(34, 211, 238, 0.4) !important;
+    color: #f1f5f9 !important;
+  }
+  html[data-theme=light] .trading-desk .order-board {
+    background: rgba(255, 255, 255, 0.98) !important;
+    border-color: rgba(2, 132, 199, 0.4) !important;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.12) !important;
+    color: #0f172a !important;
+  }
+
+  .trading-desk .order-board summary {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    min-height: 36px !important;
+    padding: 8px 12px !important;
+    font-size: 11.5px !important;
+    font-weight: 800 !important;
+    font-family: var(--mono) !important;
+    cursor: pointer !important;
+    border-bottom: 1px solid var(--apex-line) !important;
+    -webkit-tap-highlight-color: transparent !important;
+  }
+  html[data-theme=dark] .trading-desk .order-board summary {
+    background: rgba(19, 26, 42, 0.95) !important;
+    color: #38bdf8 !important;
+  }
+  html[data-theme=light] .trading-desk .order-board summary {
+    background: rgba(241, 245, 249, 0.98) !important;
+    color: #0284c7 !important;
+  }
+
+  .trading-desk .order-board:not([open]) summary {
+    border-bottom: none !important;
+  }
+
+  .trading-desk .order-board summary::after {
+    content: '▾';
+    font-size: 13px;
+    color: var(--apex-cyan);
+    margin-left: 8px;
+    transition: transform 0.2s ease;
+  }
+
+  .trading-desk .order-board[open] summary::after {
+    transform: rotate(180deg);
+  }
+
+  .trading-desk .order-board-scroll {
+    max-height: 48vh !important;
+    overflow: auto !important;
+    padding: 4px !important;
+  }
+
+  .trading-desk .order-board table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    font-family: var(--mono) !important;
+    font-size: 11px !important;
+  }
+
+  .trading-desk .order-board th {
+    padding: 6px 8px !important;
+    font-weight: 750 !important;
+    border-bottom: 1px solid var(--apex-line) !important;
+    white-space: nowrap !important;
+    text-transform: uppercase !important;
+    font-size: 10.5px !important;
+    letter-spacing: 0.5px !important;
+  }
+  html[data-theme=dark] .trading-desk .order-board th {
+    color: #38bdf8 !important;
+    background: rgba(15, 23, 42, 0.8) !important;
+  }
+  html[data-theme=light] .trading-desk .order-board th {
+    color: #0369a1 !important;
+    background: rgba(241, 245, 249, 0.9) !important;
+  }
+
+  .trading-desk .order-board td {
+    padding: 6px 8px !important;
+    white-space: nowrap !important;
+    font-size: 11px !important;
+    border-top: 1px solid var(--apex-line) !important;
+  }
+  html[data-theme=dark] .trading-desk .order-board td {
+    color: #e2e8f0 !important;
+  }
+  html[data-theme=light] .trading-desk .order-board td {
+    color: #0f172a !important;
+  }
+
+  .trading-desk .order-board tr.buy td:first-child {
+    color: var(--apex-green) !important;
+    font-weight: 750 !important;
+  }
+  .trading-desk .order-board tr.sell td:first-child {
+    color: var(--apex-red) !important;
+    font-weight: 750 !important;
+  }
+
+  /* ==========================================================================
+     CHART BOTTOM CONTROLS (Row 3 — Fully Unobstructed & Visible)
+     ========================================================================== */
+  .trading-desk #terminal > .time-nav {
+    grid-area: 3 / 1;
+    display: flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    padding: 0 10px !important;
+    height: var(--mobile-foot-height) !important;
+    background: var(--apex-surface) !important;
+    border-top: 1px solid var(--apex-line-cyan) !important;
+    z-index: 10 !important;
+    overflow-x: auto !important;
+    font-family: var(--mono) !important;
+  }
+  .trading-desk .time-nav label {
+    display: none !important;
+  }
+  .trading-desk .time-nav #timeline {
+    flex: 1 !important;
+    height: 4px !important;
+    accent-color: var(--apex-cyan) !important;
+    margin: 0 !important;
+  }
+  .trading-desk .time-nav #latest {
+    flex: none !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 4px !important;
+    height: 28px !important;
+    padding: 0 12px !important;
+    border-radius: var(--apex-radius-sm) !important;
+    border: 1px solid var(--apex-cyan) !important;
+    background: rgba(6, 182, 212, 0.15) !important;
+    color: var(--apex-cyan) !important;
+    font-size: 11px !important;
+    font-weight: 800 !important;
+    font-family: var(--mono) !important;
+    cursor: pointer !important;
+    white-space: nowrap !important;
+  }
+  .trading-desk .time-nav #latest:active {
+    background: var(--apex-cyan) !important;
+    color: #04060a !important;
+  }
+  .trading-desk .time-nav #time-window {
+    flex: none !important;
+    font-size: 10px !important;
+    color: var(--apex-muted) !important;
+    white-space: nowrap !important;
+  }
+
+  /* ==========================================================================
+     APEX HUD RADIAL DIAL (Cyber Smoked Glass with Cyan Accents)
+     ========================================================================== */
+  .mobile-chart-wheel-surface:not([hidden]) {
+    position: absolute;
+    inset: 0;
+    z-index: 50;
+    display: block;
+    background: rgba(4, 6, 10, 0.7);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    touch-action: none;
+    animation: dial-fade-in 0.18s ease-out both;
+  }
+  .mobile-chart-wheel-surface[hidden] {
+    display: none;
+  }
+
+  @keyframes dial-fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  @keyframes dial-spring-in {
+    0% { transform: translate(-50%, -50%) scale(0.65); opacity: 0; }
+    70% { transform: translate(-50%, -50%) scale(1.03); }
+    100% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+  }
+
+  .mobile-chart-wheel {
+    position: absolute;
+    width: 255px;
+    height: 255px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: radial-gradient(circle at center, rgba(16, 24, 38, 0.96) 0%, rgba(6, 9, 16, 0.98) 100%);
+    backdrop-filter: blur(28px) saturate(200%);
+    -webkit-backdrop-filter: blur(28px) saturate(200%);
+    border: 1px solid var(--apex-line-cyan);
+    box-shadow:
+      0 24px 64px rgba(0, 0, 0, 0.9),
+      0 0 0 1px rgba(6, 182, 212, 0.2),
+      inset 0 1px 0 rgba(255, 255, 255, 0.15),
+      0 0 32px var(--apex-cyan-glow);
+    animation: dial-spring-in 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    display: grid;
+    place-items: center;
+  }
+
+  .mobile-chart-wheel::before {
+    content: '';
+    position: absolute;
+    width: 188px;
+    height: 188px;
+    border-radius: 50%;
+    border: 1px dashed rgba(6, 182, 212, 0.2);
+    pointer-events: none;
+  }
+
+  /* Center Hub (Active TF + Close trigger) */
+  .mobile-chart-wheel-center {
+    position: absolute;
+    z-index: 3;
+    width: 74px;
+    height: 74px;
+    border-radius: 50%;
+    border: 2px solid var(--apex-cyan);
+    background: radial-gradient(circle at center, rgba(10, 36, 56, 0.96) 0%, rgba(6, 14, 26, 0.98) 100%);
+    color: #fff;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 0 20px var(--apex-cyan-glow), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: transform 0.12s ease;
+  }
+  .mobile-chart-wheel-center:active {
+    transform: scale(0.92);
+  }
+  .wheel-tf-badge {
+    font-size: 18px;
+    font-weight: 850;
+    font-family: var(--mono);
+    color: #ffffff;
+    text-shadow: 0 0 10px rgba(6, 182, 212, 0.8);
+    line-height: 1.1;
+  }
+  .wheel-close-pill {
+    font-size: 8px;
+    font-weight: 800;
+    font-family: var(--mono);
+    letter-spacing: 0.6px;
+    color: var(--apex-cyan);
+    margin-top: 3px;
+  }
+
+  /* Radial Option Nodes (12 sculpted capsule chips with spacious padding) */
+  .mobile-chart-wheel-option {
+    position: absolute;
+    z-index: 2;
+    width: 46px;
+    height: 32px;
+    margin: -16px 0 0 -23px;
+    border-radius: var(--apex-radius-sm);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.08);
+    color: #e2e8f0;
+    font-size: 11.5px;
+    font-weight: 800;
+    font-family: var(--mono);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+    transform: rotate(var(--angle)) translate(94px) rotate(var(--counter-angle));
+    transition: transform 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .mobile-chart-wheel-option:active {
+    transform: rotate(var(--angle)) translate(94px) rotate(var(--counter-angle)) scale(0.92);
+  }
+
+  /* Active/Selected Timeframe Node */
+  .mobile-chart-wheel-option[aria-pressed=true] {
+    background: var(--apex-cyan) !important;
+    border-color: #ffffff !important;
+    color: #04060a !important;
+    box-shadow: 0 0 18px var(--apex-cyan-glow), 0 2px 10px rgba(0, 0, 0, 0.6) !important;
+    transform: rotate(var(--angle)) translate(94px) rotate(var(--counter-angle)) scale(1.1) !important;
+  }
+
+  /* Special Action Nodes */
+  .mobile-chart-wheel-option.opt-layers {
+    color: var(--apex-amber);
+    border-color: rgba(245, 158, 11, 0.4);
+  }
+  .mobile-chart-wheel-option.opt-latest {
+    color: var(--apex-green);
+    border-color: rgba(16, 185, 129, 0.4);
+  }
+  .mobile-chart-wheel-option.opt-more {
+    color: #c084fc;
+    border-color: rgba(192, 132, 252, 0.4);
+  }
+
+  /* Timeframe Bottom Sheet Modal (fallback dialog) */
+  .mobile-timeframe-sheet {
+    width: 100vw;
+    max-width: none;
+    margin: auto 0 0 0;
+    border-radius: 20px 20px 0 0;
+    border: 1px solid var(--apex-line-cyan);
+    border-bottom: 0;
+    background: var(--apex-surface);
+    color: var(--apex-text);
+    padding: 16px 20px 28px;
+    box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.8);
+  }
+  .mobile-timeframe-sheet header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 16px;
+  }
+  .mobile-timeframe-sheet h2 {
+    font-size: 16px;
+    font-weight: 750;
+    margin: 0;
+  }
+  .mobile-timeframe-options {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+  }
+  .mobile-timeframe-options button {
+    height: 44px;
+    border-radius: var(--apex-radius-sm);
+    border: 1px solid var(--apex-line);
+    background: var(--apex-surface-2);
+    color: var(--apex-text);
+    font-size: 13px;
+    font-weight: 700;
+    font-family: var(--mono);
+    cursor: pointer;
+  }
+  .mobile-timeframe-options button[aria-pressed=true] {
+    background: var(--apex-cyan);
+    color: #04060a;
+    border-color: var(--apex-cyan);
+  }
+
+  /* ==========================================================================
+     STRATEGY TESTER PANEL (Modern Slide-Up Sheet)
+     ========================================================================== */
+  .trading-desk #pine-studio.minimized {
+    display: none !important;
+  }
+  .trading-desk #pine-studio {
+    position: fixed !important;
+    inset: auto 0 0 0 !important;
+    z-index: 40 !important;
+    height: 75dvh !important;
+    max-height: 85dvh !important;
+    border-radius: 20px 20px 0 0 !important;
+    border-top: 1px solid var(--apex-line-cyan) !important;
+    background: var(--apex-surface) !important;
+    box-shadow: 0 -16px 48px rgba(0, 0, 0, 0.9) !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+    animation: sheet-slide-up 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  @keyframes sheet-slide-up {
+    from { transform: translateY(100%); }
+    to { transform: translateY(0); }
+  }
+
+  .trading-desk #pine-studio::before {
+    content: '';
+    display: block;
+    width: 38px;
+    height: 4px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.25);
+    margin: 8px auto 4px;
+    flex: none;
+  }
+
+  .trading-desk .desk-tabs {
+    height: 46px !important;
+    min-height: 46px !important;
+    gap: 4px !important;
+    padding: 0 10px !important;
+    border-bottom: 1px solid var(--apex-line) !important;
+    background: var(--apex-surface) !important;
+    display: flex !important;
+    align-items: center !important;
+    overflow-x: auto !important;
+    scrollbar-width: none !important;
+  }
+  .trading-desk .desk-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .trading-desk .desk-tabs button {
+    height: 32px !important;
+    padding: 0 14px !important;
+    border-radius: var(--apex-radius-sm) !important;
+    background: transparent !important;
+    color: var(--apex-muted) !important;
+    font-size: 12px !important;
+    font-weight: 700 !important;
+    font-family: var(--mono) !important;
+    border: 0 !important;
+  }
+  .trading-desk .desk-tabs button[aria-pressed=true] {
+    background: var(--apex-cyan) !important;
+    color: #04060a !important;
+  }
+
+  /* Key Metrics Cards in Strategy Sheet */
+  .trading-desk .key-stats {
+    display: grid !important;
+    grid-template-columns: repeat(2, 1fr) !important;
+    gap: 10px !important;
+    padding: 12px 14px !important;
+  }
+  .trading-desk .key-stats > div {
+    background: var(--apex-surface-2) !important;
+    border: 1px solid var(--apex-line) !important;
+    border-radius: var(--apex-radius-sm) !important;
+    padding: 12px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 4px !important;
+  }
+  .trading-desk .key-stats span {
+    font-size: 10.5px !important;
+    color: var(--apex-muted) !important;
+    text-transform: uppercase !important;
+    letter-spacing: 0.5px !important;
+    font-family: var(--mono) !important;
+  }
+  .trading-desk .key-stats strong {
+    font-size: 18px !important;
+    font-weight: 800 !important;
+    font-family: var(--mono) !important;
+    color: var(--apex-text) !important;
+  }
+
+  /* ==========================================================================
+     SIDE MENU DRAWER
+     ========================================================================== */
+  .mobile-scrim:not([hidden]) {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    background: rgba(0, 0, 0, 0.65);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    animation: dial-fade-in 0.2s ease-out both;
+  }
+  .mobile-scrim[hidden] {
+    display: none;
+  }
+
+  .mobile-menu:not([hidden]) {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 65;
+    width: min(320px, 84vw);
+    height: 100dvh;
+    background: var(--apex-surface);
+    border-right: 1px solid var(--apex-line-cyan);
+    box-shadow: 16px 0 48px rgba(0, 0, 0, 0.9);
+    display: flex;
+    flex-direction: column;
+    padding: 18px 16px;
+    overflow-y: auto;
+    animation: drawer-slide 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  .mobile-menu[hidden] {
+    display: none;
+  }
+
+  @keyframes drawer-slide {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(0); }
+  }
+
+  .mobile-menu-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-bottom: 16px;
+    margin-bottom: 14px;
+    border-bottom: 1px solid var(--apex-line);
+  }
+  .mobile-menu-head .coin {
+    width: 36px;
+    height: 36px;
+    border-radius: var(--apex-radius-sm);
+    background: linear-gradient(135deg, #f7931a, #ffb300);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-size: 18px;
+    font-weight: 800;
+  }
+  .mobile-menu-head span {
+    display: flex;
+    flex-direction: column;
+  }
+  .mobile-menu-head b {
+    font-size: 15px;
+    font-weight: 800;
+    font-family: var(--mono);
+    color: var(--apex-text);
+  }
+  .mobile-menu-head small {
+    font-size: 11px;
+    color: var(--apex-muted);
+  }
+  .mobile-menu-head button {
+    margin-left: auto;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: 0;
+    background: var(--apex-surface-2);
+    color: var(--apex-text);
+    font-size: 18px;
+    cursor: pointer;
+  }
+
+  .mobile-menu strong {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: var(--apex-cyan);
+    font-family: var(--mono);
+    margin: 14px 0 8px;
+    padding-left: 4px;
+  }
+
+  .mobile-menu :is(a, button) {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    padding: 10px 14px;
+    border-radius: var(--apex-radius-sm);
+    border: 0;
+    background: transparent;
+    color: var(--apex-text);
+    text-decoration: none;
+    font-size: 13.5px;
+    font-weight: 650;
+    text-align: left;
+    transition: background 0.15s ease;
+  }
+  .mobile-menu :is(a, button):active {
+    background: var(--apex-surface-2);
+  }
+
+  /* Non-terminal standalone pages */
+  body:not(.trading-desk) .mobile-page-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 16px;
+    height: 52px;
+    background: var(--apex-surface);
+    border-bottom: 1px solid var(--apex-line);
+    position: sticky;
+    top: 0;
+    z-index: 25;
+  }
+  body:not(.trading-desk) main.shell {
+    width: 100%;
+    padding: 14px 14px 40px;
+    margin: 0;
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "Tokyo-London Fibonacci | Four Zone P05",
+  "from": "2021-11-18",
+  "to": "2026-11-18",
+  "tf": 5,
+  "net": 18668.032132806686,
+  "closed": 3954,
+  "weekendEntries": 0,
+  "weekendExits": 0,
+  "midnightExits": 30,
+  "upgraded": true,
+  "riskRetained": true,
+  "running": false,
+  "status": "5m · 2021-11-18 through 2026-11-18 UTC · 526,158 complete bars · 18 incomplete or empty bars excluded · Accelerated four-zone execution · 10.6s · 3954 closed fills · 0 open fills · 11149ms total"
+}

@@ -1,0 +1,20 @@
+{
+  "name": "btcusdt-backtest-lab",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "matrix": "node scripts/build-spread-matrix.mjs",
+    "matrix:four-zone": "node scripts/build-four-zone-matrix.mjs",
+    "intrabar:fetch": "python3 scripts/fetch-intrabars.py",
+    "intrabar:repair": "python3 scripts/repair-intrabars.py",
+    "intrabar:report": "node scripts/report-intrabars.mjs",
+    "test:intrabar-import": "python3 -m unittest discover -s tests -p \"*_test.py\"",
+    "audit:pine": "node scripts/run-pine-audit.mjs"
+  }
+}

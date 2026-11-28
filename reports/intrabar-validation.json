@@ -1,0 +1,57 @@
+{
+  "source": "Binance Spot BTCUSDT 1s archives",
+  "start": {
+    "utc": "2021-11-18T00:00:00.000Z",
+    "ist": "2021-11-18T05:30:00.000+05:30"
+  },
+  "endExclusive": {
+    "utc": "2026-11-18T08:25:00.000Z",
+    "ist": "2026-11-18T13:55:00.000+05:30"
+  },
+  "method": "Exact integer-cent parent OHLC; checksummed source archives or complete API responses. Trade-bearing seconds are used, with native exchange OHLC retained for fully zero-trade minutes. No prices synthesized.",
+  "days": 1827,
+  "verifiedMinutes": 2629864,
+  "chartMinutes": 2629865,
+  "partialChartCandles": 2,
+  "runnableCompleteMinutes": 2629863,
+  "invalidChartMinutes": 0,
+  "invalidChartRanges": [],
+  "missingChartMinutes": 80,
+  "chartGaps": [
+    {
+      "start": {
+        "utc": "2023-03-24T12:40:00.000Z",
+        "ist": "2023-03-24T18:10:00.000+05:30"
+      },
+      "endExclusive": {
+        "utc": "2023-03-24T14:00:00.000Z",
+        "ist": "2023-03-24T19:30:00.000+05:30"
+      },
+      "minutes": 80
+    }
+  ],
+  "sourceEarlyCloses": [
+    {
+      "open": {
+        "utc": "2021-12-24T04:59:00.000Z",
+        "ist": "2021-12-24T10:29:00.000+05:30"
+      },
+      "close": {
+        "utc": "2021-12-24T04:59:54.362Z",
+        "ist": "2021-12-24T10:29:54.362+05:30"
+      }
+    },
+    {
+      "open": {
+        "utc": "2023-03-24T12:39:00.000Z",
+        "ist": "2023-03-24T18:09:00.000+05:30"
+      },
+      "close": {
+        "utc": "2023-03-24T12:39:41.646Z",
+        "ist": "2023-03-24T18:09:41.646+05:30"
+      }
+    }
+  ],
+  "unavailable": [],
+  "fullRangeReady": true
+}

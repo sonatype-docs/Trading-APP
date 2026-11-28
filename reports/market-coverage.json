@@ -1,0 +1,50 @@
+{
+  "XAUUSD": {
+    "complete": true,
+    "status": "Download complete",
+    "activeCandles": 1777912,
+    "inactiveSourceRecords": 860108,
+    "downloadedDays": 1832,
+    "requestedDays": 1832,
+    "first": "2021-11-18T00:00:00+00:00",
+    "last": "2026-11-23T23:59:00+00:00",
+    "unknownMinutesBetweenSourceRecords": 60,
+    "note": "Zero-volume source records represent known inactive minutes, are excluded from candles, and retained for coverage. Unknown source gaps are not filled."
+  },
+  "XAGUSD": {
+    "complete": true,
+    "status": "Download complete",
+    "activeCandles": 1766595,
+    "inactiveSourceRecords": 871485,
+    "downloadedDays": 1832,
+    "requestedDays": 1832,
+    "first": "2021-11-18T00:00:00+00:00",
+    "last": "2026-11-23T23:59:00+00:00",
+    "unknownMinutesBetweenSourceRecords": 0,
+    "note": "Zero-volume source records represent known inactive minutes, are excluded from candles, and retained for coverage. Unknown source gaps are not filled."
+  },
+  "NAS100": {
+    "complete": true,
+    "status": "Download complete",
+    "activeCandles": 1714524,
+    "inactiveSourceRecords": 923346,
+    "downloadedDays": 1832,
+    "requestedDays": 1832,
+    "first": "2021-11-18T00:00:00+00:00",
+    "last": "2026-11-23T23:59:00+00:00",
+    "unknownMinutesBetweenSourceRecords": 210,
+    "note": "Zero-volume source records represent known inactive minutes, are excluded from candles, and retained for coverage. Unknown source gaps are not filled."
+  },
+  "US500": {
+    "complete": true,
+    "status": "Download complete",
+    "activeCandles": 1695154,
+    "inactiveSourceRecords": 942578,
+    "downloadedDays": 1832,
+    "requestedDays": 1832,
+    "first": "2021-11-18T00:00:00+00:00",
+    "last": "2026-11-23T23:59:00+00:00",
+    "unknownMinutesBetweenSourceRecords": 348,
+    "note": "Zero-volume source records represent known inactive minutes, are excluded from candles, and retained for coverage. Unknown source gaps are not filled."
+  }
+}

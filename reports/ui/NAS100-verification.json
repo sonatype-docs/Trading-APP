@@ -1,0 +1,85 @@
+{
+  "state": {
+    "symbol": "NAS100 ▾",
+    "ready": true,
+    "status": "Loading visible candles…",
+    "quote": "O 25,742.442  H 25,817.164  L 25,742.109  C 25,803.009",
+    "terminal": {
+      "x": 0,
+      "y": 30,
+      "width": 1280,
+      "height": 578,
+      "top": 30,
+      "right": 1280,
+      "bottom": 608,
+      "left": 0
+    },
+    "plot": {
+      "x": 1,
+      "y": 76,
+      "width": 1236,
+      "height": 496,
+      "top": 76,
+      "right": 1237,
+      "bottom": 572,
+      "left": 1
+    }
+  },
+  "picker": {
+    "open": true,
+    "count": 5
+  },
+  "runs": [
+    {
+      "requestedTimeframe": 5,
+      "timeframe": 5,
+      "name": "No-Wick Retest Levels · Backtest",
+      "symbol": "NAS100",
+      "status": "5m · 2026-11-15 through 2026-11-22 UTC · 1,347 complete bars · 957 incomplete or empty bars excluded · 0.2s · 24 closed fills · 0 open fills · Accelerated No-Wick execution · 281ms total",
+      "tf": "true",
+      "closed": 24,
+      "open": 0,
+      "net": 599.5017919999889,
+      "sum": 599.5017919999889,
+      "plans": 24,
+      "currency": "USD",
+      "running": false
+    },
+    {
+      "requestedTimeframe": 15,
+      "timeframe": 15,
+      "name": "No-Wick Retest Levels · Backtest",
+      "symbol": "NAS100",
+      "status": "15m · 2026-11-01 through 2026-11-22 UTC · 1,339 complete bars · 773 incomplete or empty bars excluded · Loaded matching cached result · 19 closed fills · 0 open fills · 18ms total",
+      "tf": "true",
+      "closed": 19,
+      "open": 0,
+      "net": -500.07857799999545,
+      "sum": -500.07857799999545,
+      "plans": 19,
+      "currency": "USD",
+      "running": false
+    },
+    {
+      "scope": "Full history",
+      "symbol": "NAS100",
+      "timeframe": 5,
+      "from": "2021-11-18",
+      "to": "2026-11-22",
+      "closed": 4406,
+      "net": 10687.09531200056,
+      "sum": 10687.09531200056,
+      "plans": 4406,
+      "currency": "USD",
+      "running": false,
+      "status": "5m · 2021-11-18 through 2026-11-22 UTC · 342,843 complete bars · 184485 incomplete or empty bars excluded · 9.4s · 4406 closed fills · 0 open fills · Accelerated No-Wick execution · 11151ms total"
+    }
+  ],
+  "switched": {
+    "url": "http://localhost:4173/index.html?symbol=US500",
+    "header": "US500 ▾",
+    "result": "US500",
+    "ready": true
+  },
+  "errors": []
+}

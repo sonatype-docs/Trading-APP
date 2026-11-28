@@ -1,0 +1,61 @@
+{
+  "description": "Local Node PineTS broker parity. Not TradingView verified. Durations exclude archive loading.",
+  "step": 5,
+  "from": 1637193600000,
+  "end": 1795287000000,
+  "bars": 526978,
+  "sourceHash": "3243cf0d4b38b1311333db3ae9eb34f53106f6fef9f9ef7bd517a3060821affb",
+  "results": [
+    {
+      "fast": false,
+      "ms": 60893.741988,
+      "closed": 17348,
+      "open": 1,
+      "net": 177920.2261446012,
+      "dd": 7586.091892399854,
+      "execution": {
+        "compact": false,
+        "nativeFourZone": false,
+        "nativeNoWickStrategy": false,
+        "preparedReuse": false,
+        "elapsedMs": 60894
+      },
+      "ledgerHash": "c2237607130cde60b845348a5022055c34fc8561a1af6899c8e7e95547eca6d7",
+      "run": "interpreted reference"
+    },
+    {
+      "fast": true,
+      "ms": 9546.26854199999,
+      "closed": 17348,
+      "open": 1,
+      "net": 177920.2261446012,
+      "dd": 7586.091892399854,
+      "execution": {
+        "compact": false,
+        "nativeFourZone": false,
+        "nativeNoWickStrategy": true,
+        "preparedReuse": true,
+        "elapsedMs": 9546
+      },
+      "ledgerHash": "c2237607130cde60b845348a5022055c34fc8561a1af6899c8e7e95547eca6d7",
+      "run": "prepared accelerated"
+    },
+    {
+      "fast": true,
+      "ms": 11121.229219,
+      "closed": 17348,
+      "open": 1,
+      "net": 177920.2261446012,
+      "dd": 7586.091892399854,
+      "execution": {
+        "compact": false,
+        "nativeFourZone": false,
+        "nativeNoWickStrategy": true,
+        "preparedReuse": false,
+        "elapsedMs": 11120
+      },
+      "ledgerHash": "c2237607130cde60b845348a5022055c34fc8561a1af6899c8e7e95547eca6d7",
+      "run": "fresh accelerated packed minute closes"
+    }
+  ]
+}

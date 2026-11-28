@@ -1,0 +1,85 @@
+{
+  "state": {
+    "symbol": "XAG / USD ▾",
+    "ready": true,
+    "status": "Loading visible candles…",
+    "quote": "O 41.182  H 41.307  L 41.159  C 41.219",
+    "terminal": {
+      "x": 0,
+      "y": 30,
+      "width": 1280,
+      "height": 578,
+      "top": 30,
+      "right": 1280,
+      "bottom": 608,
+      "left": 0
+    },
+    "plot": {
+      "x": 1,
+      "y": 76,
+      "width": 1236,
+      "height": 496,
+      "top": 76,
+      "right": 1237,
+      "bottom": 572,
+      "left": 1
+    }
+  },
+  "picker": {
+    "open": true,
+    "count": 5
+  },
+  "runs": [
+    {
+      "requestedTimeframe": 5,
+      "timeframe": 5,
+      "name": "No-Wick Retest Levels · Backtest",
+      "symbol": "XAGUSD",
+      "status": "5m · 2026-11-15 through 2026-11-22 UTC · 1,388 complete bars · 916 incomplete or empty bars excluded · 0.2s · 20 closed fills · 0 open fills · Accelerated No-Wick execution · 344ms total",
+      "tf": "true",
+      "closed": 20,
+      "open": 0,
+      "net": 1797.333058,
+      "sum": 1797.333058,
+      "plans": 20,
+      "currency": "USD",
+      "running": false
+    },
+    {
+      "requestedTimeframe": 15,
+      "timeframe": 15,
+      "name": "No-Wick Retest Levels · Backtest",
+      "symbol": "XAGUSD",
+      "status": "15m · 2026-11-01 through 2026-11-22 UTC · 1,384 complete bars · 728 incomplete or empty bars excluded · 0.1s · 17 closed fills · 0 open fills · Accelerated No-Wick execution · 173ms total",
+      "tf": "true",
+      "closed": 17,
+      "open": 0,
+      "net": 439.9011170000051,
+      "sum": 439.9011170000051,
+      "plans": 17,
+      "currency": "USD",
+      "running": false
+    },
+    {
+      "scope": "Full history",
+      "symbol": "XAGUSD",
+      "timeframe": 5,
+      "from": "2021-11-18",
+      "to": "2026-11-22",
+      "closed": 7732,
+      "net": -17199.126026999766,
+      "sum": -17199.126026999766,
+      "plans": 7732,
+      "currency": "USD",
+      "running": false,
+      "status": "5m · 2021-11-18 through 2026-11-22 UTC · 355,129 complete bars · 172199 incomplete or empty bars excluded · 11.8s · 7732 closed fills · 0 open fills · Accelerated No-Wick execution · 13467ms total"
+    }
+  ],
+  "switched": {
+    "url": "http://localhost:4173/index.html?symbol=NAS100",
+    "header": "NAS100 ▾",
+    "result": "NAS100",
+    "ready": true
+  },
+  "errors": []
+}

@@ -1,0 +1,71 @@
+{
+  "state": {
+    "symbol": "BTC / USDT ▾",
+    "ready": true,
+    "status": "Loading visible candles…",
+    "quote": "O 61,474.01  H 61,574.31  L 61,450  C 61,535.49",
+    "terminal": {
+      "x": 0,
+      "y": 30,
+      "width": 1280,
+      "height": 578,
+      "top": 30,
+      "right": 1280,
+      "bottom": 608,
+      "left": 0
+    },
+    "plot": {
+      "x": 1,
+      "y": 76,
+      "width": 1236,
+      "height": 496,
+      "top": 76,
+      "right": 1237,
+      "bottom": 572,
+      "left": 1
+    }
+  },
+  "picker": {
+    "open": true,
+    "count": 5
+  },
+  "runs": [
+    {
+      "requestedTimeframe": 5,
+      "timeframe": 5,
+      "name": "No-Wick Retest Levels · Backtest",
+      "symbol": "BTCUSDT",
+      "status": "5m · 2026-11-11 through 2026-11-18 UTC · 2,304 complete bars · 0 incomplete or empty bars excluded · 0.2s · 63 closed fills · 0 open fills · Accelerated No-Wick execution · 211ms total",
+      "tf": "true",
+      "closed": 63,
+      "open": 0,
+      "net": 1599.9799460999966,
+      "sum": 1599.9799460999966,
+      "plans": 63,
+      "currency": "USDT",
+      "running": false
+    },
+    {
+      "requestedTimeframe": 15,
+      "timeframe": 15,
+      "name": "No-Wick Retest Levels · Backtest",
+      "symbol": "BTCUSDT",
+      "status": "15m · 2026-10-28 through 2026-11-18 UTC · 2,112 complete bars · 0 incomplete or empty bars excluded · 0.2s · 48 closed fills · 0 open fills · Accelerated No-Wick execution · 195ms total",
+      "tf": "true",
+      "closed": 48,
+      "open": 0,
+      "net": -300.04237830004877,
+      "sum": -300.04237830004877,
+      "plans": 48,
+      "currency": "USDT",
+      "running": false
+    }
+  ],
+  "switched": {
+    "url": "http://localhost:4173/index.html?symbol=XAUUSD",
+    "header": "XAU / USD ▾",
+    "result": "XAUUSD",
+    "ready": true
+  },
+  "errors": []
+}

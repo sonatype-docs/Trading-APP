@@ -1,0 +1,166 @@
+// This Pine Script® code is subject to MPL-2.0: https://mozilla.org/MPL/2.0/
+//@version=6
+// No-Wick exact retest revision 2. Orders exist BEFORE a subsequent retest.
+strategy("No-Wick Retest Levels · Backtest", shorttitle="No-Wick Retests", overlay=true, initial_capital=100000, pyramiding=0, margin_long=1, margin_short=1, process_orders_on_close=true, calc_on_order_fills=false, max_lines_count=500, max_labels_count=500)
+string entryMode = input.string("Tap level", "Entry method", options=["Tap level", "Retest candle close"], group="No-Wick Levels", tooltip="Tap level places a limit at the no-wick price before the retest. Retest candle close enters at the closing price of the first candle that touches the level.")
+int wickToleranceTicksInput = input.int(0, "Wick tolerance (ticks)", minval=0, group="No-Wick Levels")
+int maxUntappedLevelsInput = input.int(3, "Recent untapped levels shown", minval=1, maxval=50, group="No-Wick Levels", tooltip="Also limits active candidates. Older levels are cancelled.")
+bool trendFilterOn = input.bool(true, "Enable 1-minute EMA trend filter", group="Trend filters")
+int fastEmaLengthInput = input.int(20, "Fast EMA length", minval=1, group="Trend filters")
+int slowEmaLengthInput = input.int(50, "Slow EMA length", minval=2, group="Trend filters")
+bool requirePricePositionInput = input.bool(false, "Require close on trend side", group="Trend filters")
+bool directionFilterOn = input.bool(true, "Enable chart EMA direction filter", group="Trend filters")
+int directionLength = input.int(200, "Direction EMA length", minval=1, group="Trend filters")
+bool showAverages = input.bool(true, "Show enabled EMA lines", group="Style")
+bool showLevels = input.bool(true, "Show pending no-wick levels", group="Style")
+int atrLengthInput = input.int(14, "ATR length", minval=1, group="Risk and targets")
+float takeProfitAtrInput = input.float(3, "Take profit (ATR)", minval=0.1, step=0.1, group="Risk and targets")
+float stopLossAtrInput = input.float(1, "Stop loss (ATR)", minval=0.1, step=0.1, group="Risk and targets")
+float riskAmount = input.float(100, "Fixed risk per trade", minval=1, group="Risk and targets")
+bool breakEvenOn = input.bool(true, "Move SL to breakeven", group="Breakeven")
+float breakEvenR = input.float(2, "Breakeven trigger (R)", minval=0.1, step=0.1, group="Breakeven", tooltip="R uses actual entry and original stop. A later completed candle must reach X R; the moved stop applies prospectively, never on the entry bar.")
+int dailyMaxTrades = input.int(0, "Daily maximum filled trades (0 = unlimited)", minval=0, group="Daily limit")
+string dailyTimezone = input.string("Asia/Kolkata", "Daily reset timezone", options=["Asia/Kolkata", "UTC"], group="Daily limit")
+
+[oneMinuteClose, oneMinuteFastEma, oneMinuteSlowEma] = request.security(syminfo.tickerid, "1", [close, ta.ema(close, fastEmaLengthInput), ta.ema(close, slowEmaLengthInput)], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+float directionEma = ta.ema(close, directionLength)
+float currentAtr = ta.atr(atrLengthInput)
+bool allowLong = (not trendFilterOn or oneMinuteFastEma > oneMinuteSlowEma and (not requirePricePositionInput or oneMinuteClose > oneMinuteFastEma)) and (not directionFilterOn or close > directionEma)
+bool allowShort = (not trendFilterOn or oneMinuteFastEma < oneMinuteSlowEma and (not requirePricePositionInput or oneMinuteClose < oneMinuteFastEma)) and (not directionFilterOn or close < directionEma)
+plot(showAverages and trendFilterOn ? oneMinuteFastEma : na, "1m Fast EMA", color=#2962ff)
+plot(showAverages and trendFilterOn ? oneMinuteSlowEma : na, "1m Slow EMA", color=#ff9800)
+plot(showAverages and directionFilterOn ? directionEma : na, "Chart Direction EMA", color=#ab47bc, linewidth=2)
+
+var array<string> ids = array.new<string>()
+var array<float> prices = array.new<float>()
+var array<int> directions = array.new<int>()
+var array<float> stops = array.new<float>()
+var array<float> targets = array.new<float>()
+var array<int> origins = array.new<int>()
+var array<line> levelLines = array.new<line>()
+var string activeId = ""
+var float activeStop = na
+var float activeTarget = na
+var bool beLocked = false
+var int countedEntries = 0
+var int tradesToday = 0
+var int previousDay = na
+int offsetMs = dailyTimezone == "Asia/Kolkata" ? 19800000 : 0
+int day = int(math.floor((time + offsetMs) / 86400000))
+if na(previousDay) or day != previousDay
+    tradesToday := 0
+    previousDay := day
+int totalEntries = strategy.closedtrades + strategy.opentrades
+tradesToday += totalEntries - countedEntries
+countedEntries := totalEntries
+
+// OCA permits only the first order to fill, even if it exits on that same bar.
+if strategy.opentrades > 0
+    string filledId = strategy.opentrades.entry_id(0)
+    if filledId != activeId
+        activeId := filledId
+        beLocked := false
+        int filledIndex = array.indexof(ids, filledId)
+        if filledIndex >= 0
+            activeStop := array.get(stops, filledIndex)
+            activeTarget := array.get(targets, filledIndex)
+    float fillPrice = strategy.opentrades.entry_price(0)
+    float initialRisk = math.abs(fillPrice - activeStop)
+    if breakEvenOn and not beLocked and strategy.opentrades.entry_bar_index(0) < bar_index and initialRisk > 0
+        if strategy.position_size > 0 ? high >= fillPrice + initialRisk * breakEvenR : low <= fillPrice - initialRisk * breakEvenR
+            beLocked := true
+    strategy.exit("X-" + activeId, from_entry=activeId, stop=beLocked ? fillPrice : activeStop, limit=activeTarget, comment_profit="TP", comment_loss=beLocked ? "BE" : "SL")
+else
+    activeId := ""
+    beLocked := false
+
+// The first retest consumes a level, including a filter-blocked retest.
+string closedId = strategy.closedtrades > 0 and strategy.closedtrades.exit_bar_index(strategy.closedtrades - 1) == bar_index ? strategy.closedtrades.entry_id(strategy.closedtrades - 1) : ""
+string closeCandidate = ""
+int closeDirection = 0
+float closeDistance = na
+if array.size(ids) > 0
+    int levelCount = array.size(ids)
+    for n = 0 to levelCount - 1
+        int i = levelCount - 1 - n
+        float price = array.get(prices, i)
+        string id = array.get(ids, i)
+        if id == activeId or id == closedId or bar_index > array.get(origins, i) and low <= price and high >= price
+            if entryMode == "Retest candle close" and id != activeId and id != closedId and strategy.position_size == 0 and closedId == "" and (dailyMaxTrades == 0 or tradesToday < dailyMaxTrades) and not na(currentAtr)
+                int direction = array.get(directions, i)
+                bool eligible = direction == 1 ? allowLong : allowShort
+                float distance = math.abs(open - price)
+                if eligible and (na(closeDistance) or distance < closeDistance)
+                    closeCandidate := id
+                    closeDirection := direction
+                    closeDistance := distance
+            strategy.cancel(id)
+            if id != activeId
+                strategy.cancel("X-" + id)
+            line.delete(array.remove(levelLines, i))
+            array.remove(ids, i)
+            array.remove(prices, i)
+            array.remove(directions, i)
+            array.remove(stops, i)
+            array.remove(targets, i)
+            array.remove(origins, i)
+
+if entryMode == "Retest candle close" and closeCandidate != "" and strategy.position_size == 0 and closedId == ""
+    float entryPrice = close
+    float stopPrice = math.round_to_mintick(entryPrice - closeDirection * currentAtr * stopLossAtrInput)
+    float targetPrice = math.round_to_mintick(entryPrice + closeDirection * currentAtr * takeProfitAtrInput)
+    float riskPoints = math.abs(entryPrice - stopPrice)
+    if riskPoints > syminfo.mintick
+        activeId := closeCandidate
+        activeStop := stopPrice
+        activeTarget := targetPrice
+        beLocked := false
+        strategy.entry(closeCandidate, closeDirection == 1 ? strategy.long : strategy.short, qty=riskAmount / riskPoints)
+        strategy.exit("X-" + closeCandidate, from_entry=closeCandidate, stop=stopPrice, limit=targetPrice, comment_profit="TP", comment_loss="SL")
+
+bool buySetup = barstate.isconfirmed and close > open and math.min(open, close) - low <= wickToleranceTicksInput * syminfo.mintick
+bool sellSetup = barstate.isconfirmed and close < open and high - math.max(open, close) <= wickToleranceTicksInput * syminfo.mintick
+if buySetup or sellSetup
+    int direction = buySetup ? 1 : -1
+    float price = buySetup ? low : high
+    array.push(ids, "NW-" + str.tostring(time))
+    array.push(prices, price)
+    array.push(directions, direction)
+    array.push(stops, na)
+    array.push(targets, na)
+    array.push(origins, bar_index)
+    array.push(levelLines, showLevels ? line.new(bar_index, price, bar_index + 1, price, extend=extend.right, color=buySetup ? #089981 : #f23645) : na)
+    if array.size(ids) > maxUntappedLevelsInput
+        string expired = array.shift(ids)
+        strategy.cancel(expired)
+        if expired != activeId
+            strategy.cancel("X-" + expired)
+        array.shift(prices)
+        array.shift(directions)
+        array.shift(stops)
+        array.shift(targets)
+        array.shift(origins)
+        line.delete(array.shift(levelLines))
+
+// Filters use the last completed candle. Freeze ATR brackets when first armed.
+int nextDay = int(math.floor((time_close + offsetMs) / 86400000))
+bool dailyRoom = dailyMaxTrades == 0 or nextDay != day or tradesToday < dailyMaxTrades
+if array.size(ids) > 0
+    for i = 0 to array.size(ids) - 1
+        string id = array.get(ids, i)
+        float price = array.get(prices, i)
+        int direction = array.get(directions, i)
+        bool allowed = entryMode == "Tap level" and strategy.position_size == 0 and closeCandidate == "" and closedId == "" and dailyRoom and (direction == 1 ? allowLong and close > price : allowShort and close < price)
+        if allowed and not na(currentAtr)
+            if na(array.get(stops, i))
+                array.set(stops, i, math.round_to_mintick(price - direction * currentAtr * stopLossAtrInput))
+                array.set(targets, i, math.round_to_mintick(price + direction * currentAtr * takeProfitAtrInput))
+            float stopPrice = array.get(stops, i)
+            float riskPoints = math.abs(price - stopPrice)
+            if riskPoints > syminfo.mintick
+                strategy.entry(id, direction == 1 ? strategy.long : strategy.short, qty=riskAmount / riskPoints, limit=price, oca_name="NW-FIRST-RETEST", oca_type=strategy.oca.cancel)
+                strategy.exit("X-" + id, from_entry=id, stop=stopPrice, limit=array.get(targets, i), comment_profit="TP", comment_loss="SL")
+        else
+            strategy.cancel(id)
+            if id != activeId
+                strategy.cancel("X-" + id)

@@ -1,0 +1,56 @@
+[
+  {
+    "symbol": "XAUUSD",
+    "day": "2022-09-07",
+    "rowsReconciled": 1380,
+    "sourceUrl": "https://jetta.dukascopy.com/v1/candles/minute/XAU-USD/BID/2022/9/7",
+    "sourceSha256": "e4e2ec76eac1f014cf43221e09e253cc176f81929dab598aaf471402b5266242",
+    "cacheSha256": "ad5856c56db11347c89e8c7aa71b75e6916ba9ca006436dcadeedcdb015157f5",
+    "unquotedMinutesRetainedAsGaps": 60
+  },
+  {
+    "symbol": "NAS100",
+    "day": "2022-09-15",
+    "rowsReconciled": 1335,
+    "sourceUrl": "https://jetta.dukascopy.com/v1/candles/minute/USATECH.IDX-USD/BID/2022/9/15",
+    "sourceSha256": "9f9873d0cdfb550cf1b19f4ac8870440ba280ccf3a69148e9e66725d4652f97b",
+    "cacheSha256": "9c04dee27235b22de3380392fc3f5884dd5cf61830cf1f790337435ce23ebd41",
+    "unquotedMinutesRetainedAsGaps": 105
+  },
+  {
+    "symbol": "NAS100",
+    "day": "2022-10-25",
+    "rowsReconciled": 1335,
+    "sourceUrl": "https://jetta.dukascopy.com/v1/candles/minute/USATECH.IDX-USD/BID/2022/10/25",
+    "sourceSha256": "f2a7865d24c00c236f40e1365e2a69bcd46c74a87cc411650c079459fc9f5ed0",
+    "cacheSha256": "ad3caf00defe235db14075414e6ee76016278f7ec38543d3f384b0c6c8643576",
+    "unquotedMinutesRetainedAsGaps": 105
+  },
+  {
+    "symbol": "US500",
+    "day": "2022-03-02",
+    "rowsReconciled": 1335,
+    "sourceUrl": "https://jetta.dukascopy.com/v1/candles/minute/USA500.IDX-USD/BID/2022/3/2",
+    "sourceSha256": "1b66cf71f71e9e808c26a1b3f46074e83bade350e3c04aa0b26f734751ee2043",
+    "cacheSha256": "deb147cb0c13eb650ca1738117a58444e370bab338754f8ab46592c1a4b49451",
+    "unquotedMinutesRetainedAsGaps": 105
+  },
+  {
+    "symbol": "US500",
+    "day": "2023-03-28",
+    "rowsReconciled": 1323,
+    "sourceUrl": "https://jetta.dukascopy.com/v1/candles/minute/USA500.IDX-USD/BID/2023/3/28",
+    "sourceSha256": "8173871dde5fa2f153873e4cc1ae98477fac8144ee4690adbd2aa2cf41906f9f",
+    "cacheSha256": "74c7467dcd38ad5360f90dde39d9782f350cd2380f4e6c82f2f061d1abd5d845",
+    "unquotedMinutesRetainedAsGaps": 117
+  },
+  {
+    "symbol": "US500",
+    "day": "2023-04-27",
+    "rowsReconciled": 1314,
+    "sourceUrl": "https://jetta.dukascopy.com/v1/candles/minute/USA500.IDX-USD/BID/2023/4/27",
+    "sourceSha256": "fe09a39aa3cec43bb659632b0ff952151f7ae9096e8f6b91fb3385d96c291e63",
+    "cacheSha256": "9d0451d5ce677061831ce6831433e1e2e37a27de43fb83f1fd196ce98d60d4ba",
+    "unquotedMinutesRetainedAsGaps": 126
+  }
+]

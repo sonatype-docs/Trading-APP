@@ -1,0 +1,443 @@
+package com.btcusdt.lab.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.btcusdt.lab.model.EquityPoint
+import com.btcusdt.lab.ui.theme.LocalLabColors
+import com.btcusdt.lab.ui.theme.MonoFont
+import java.text.NumberFormat
+import java.util.Locale
+import kotlin.math.abs
+
+private val usFmt: NumberFormat = NumberFormat.getNumberInstance(Locale.US).apply {
+    minimumFractionDigits = 2
+    maximumFractionDigits = 2
+}
+
+private val intFmt: NumberFormat = NumberFormat.getIntegerInstance(Locale.US)
+
+fun fmtUsd(value: Double, signed: Boolean = true): String {
+    val absStr = usFmt.format(abs(value))
+    return when {
+        value < -0.005 -> "-$$absStr"
+        signed && value > 0.005 -> "+$$absStr"
+        else -> "$$absStr"
+    }
+}
+
+fun fmtPrice(value: Double): String = usFmt.format(value)
+
+fun fmtInt(value: Int): String = intFmt.format(value)
+
+fun fmtPct(value: Double, decimals: Int = 2): String = "%.${decimals}f%%".format(Locale.US, value)
+
+fun fmtRatio(value: Double): String = "%.2f".format(Locale.US, value)
+
+@Composable
+fun KpiCard(
+    title: String,
+    value: String,
+    subtitle: String? = null,
+    valueColor: Color? = null,
+    modifier: Modifier = Modifier
+) {
+    val lab = LocalLabColors.current
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+        border = BorderStroke(1.dp, lab.subtleBorder)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
+            Text(
+                text = title.uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                color = lab.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = value,
+                fontFamily = MonoFont,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                color = valueColor ?: lab.textPrimary,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = lab.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun DisclaimerBanner(
+    text: String,
+    accent: Color? = null,
+    modifier: Modifier = Modifier
+) {
+    val lab = LocalLabColors.current
+    val tint = accent ?: lab.warningAmber
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = tint.copy(alpha = if (lab.isDark) 0.12f else 0.10f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = "Method note",
+                tint = tint,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                color = lab.textPrimary
+            )
+        }
+    }
+}
+
+@Composable
+fun SectionHeader(
+    title: String,
+    subtitle: String? = null,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    val lab = LocalLabColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = lab.textPrimary)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = lab.textSecondary)
+            }
+        }
+        trailing?.invoke()
+    }
+}
+
+@Composable
+fun SelectablePill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    accentColor: Color? = null,
+    tag: String = "",
+    modifier: Modifier = Modifier
+) {
+    val lab = LocalLabColors.current
+    val accent = accentColor ?: if (lab.isDark) Color.White else lab.accentCyan
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) accent.copy(alpha = 0.20f) else lab.panelElevated,
+        border = BorderStroke(1.dp, if (selected) accent else lab.subtleBorder),
+        modifier = modifier
+            .then(if (tag.isNotBlank()) Modifier.testTag(tag) else Modifier)
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                fontFamily = MonoFont,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 11.5.sp,
+                color = if (selected) accent else lab.textSecondary,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+fun MetricKeyValueRow(
+    label: String,
+    value: String,
+    valueColor: Color? = null
+) {
+    val lab = LocalLabColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = lab.textSecondary,
+            modifier = Modifier.weight(0.45f)
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = value,
+            fontFamily = MonoFont,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 12.sp,
+            color = valueColor ?: lab.textPrimary,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+            modifier = Modifier.weight(0.55f)
+        )
+    }
+}
+
+@Composable
+fun EquityDrawdownChart(
+    points: List<EquityPoint>,
+    showBrokerOverlay: Boolean = true,
+    modifier: Modifier = Modifier
+        .fillMaxWidth()
+        .height(190.dp)
+) {
+    val lab = LocalLabColors.current
+    Card(
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+        border = BorderStroke(1.dp, lab.subtleBorder)
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Equity & Drawdown Curve", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LegendDot("Reported", lab.bullish)
+                    if (showBrokerOverlay) LegendDot("Broker", lab.accentCyan)
+                    LegendDot("DD", lab.bearish)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            if (points.size < 2) {
+                Box(modifier.height(140.dp), contentAlignment = Alignment.Center) {
+                    Text("No curve data for current filter", style = MaterialTheme.typography.bodySmall, color = lab.textMuted)
+                }
+            } else {
+                Canvas(modifier = modifier) {
+                    val w = size.width
+                    val h = size.height
+                    val eqHeight = h * 0.72f
+                    val ddTop = h * 0.78f
+                    val ddHeight = h * 0.20f
+
+                    var minEq = 0.0
+                    var maxEq = 0.0
+                    var maxDd = 1.0
+                    for (p in points) {
+                        if (p.reportedEquity < minEq) minEq = p.reportedEquity
+                        if (p.reportedEquity > maxEq) maxEq = p.reportedEquity
+                        if (p.brokerEquity < minEq) minEq = p.brokerEquity
+                        if (p.brokerEquity > maxEq) maxEq = p.brokerEquity
+                        if (p.drawdown > maxDd) maxDd = p.drawdown
+                    }
+                    val span = (maxEq - minEq).coerceAtLeast(100.0)
+                    fun xFor(i: Int) = (i.toFloat() / (points.size - 1)) * w
+                    fun yEq(v: Double) = eqHeight - (((v - minEq) / span).toFloat() * (eqHeight - 8f)) - 4f
+
+                    // Subtle grid lines
+                    for (g in 0..3) {
+                        val gy = (eqHeight / 3f) * g
+                        drawLine(lab.gridLine, Offset(0f, gy), Offset(w, gy), strokeWidth = 1f)
+                    }
+                    // Zero line
+                    val zeroY = yEq(0.0)
+                    drawLine(lab.axisText.copy(alpha = 0.4f), Offset(0f, zeroY), Offset(w, zeroY), strokeWidth = 1.2f)
+
+                    // Reported equity path + area fill
+                    val eqPath = Path()
+                    val fillPath = Path()
+                    points.forEachIndexed { idx, p ->
+                        val x = xFor(idx)
+                        val y = yEq(p.reportedEquity)
+                        if (idx == 0) {
+                            eqPath.moveTo(x, y)
+                            fillPath.moveTo(x, eqHeight)
+                            fillPath.lineTo(x, y)
+                        } else {
+                            eqPath.lineTo(x, y)
+                            fillPath.lineTo(x, y)
+                        }
+                    }
+                    fillPath.lineTo(w, eqHeight)
+                    fillPath.close()
+
+                    drawPath(
+                        path = fillPath,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(lab.bullish.copy(alpha = 0.24f), Color.Transparent),
+                            startY = 0f,
+                            endY = eqHeight
+                        )
+                    )
+                    drawPath(eqPath, color = lab.bullish, style = Stroke(width = 2.4f, cap = StrokeCap.Round))
+
+                    // Broker net overlay
+                    if (showBrokerOverlay) {
+                        val brPath = Path()
+                        points.forEachIndexed { idx, p ->
+                            val x = xFor(idx)
+                            val y = yEq(p.brokerEquity)
+                            if (idx == 0) brPath.moveTo(x, y) else brPath.lineTo(x, y)
+                        }
+                        drawPath(brPath, color = lab.accentCyan.copy(alpha = 0.8f), style = Stroke(width = 1.5f))
+                    }
+
+                    // Drawdown area below
+                    val ddPath = Path()
+                    ddPath.moveTo(0f, ddTop)
+                    points.forEachIndexed { idx, p ->
+                        val x = xFor(idx)
+                        val y = ddTop + ((p.drawdown / maxDd).toFloat().coerceIn(0f, 1f) * ddHeight)
+                        ddPath.lineTo(x, y)
+                    }
+                    ddPath.lineTo(w, ddTop)
+                    ddPath.close()
+                    drawPath(ddPath, color = lab.bearish.copy(alpha = 0.35f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DualEquityChart(
+    title: String,
+    primaryLabel: String,
+    primaryPoints: List<EquityPoint>,
+    secondaryLabel: String,
+    secondaryPoints: List<EquityPoint>,
+    modifier: Modifier = Modifier
+        .fillMaxWidth()
+        .height(160.dp)
+) {
+    val lab = LocalLabColors.current
+    Card(
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+        border = BorderStroke(1.dp, lab.subtleBorder)
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LegendDot(primaryLabel, lab.bullish)
+                    LegendDot(secondaryLabel, lab.accentCyan)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            if (primaryPoints.size < 2 && secondaryPoints.size < 2) {
+                Box(modifier, contentAlignment = Alignment.Center) {
+                    Text("Run simulation to view comparison curves", style = MaterialTheme.typography.bodySmall, color = lab.textMuted)
+                }
+            } else {
+                Canvas(modifier = modifier) {
+                    val w = size.width
+                    val h = size.height
+                    val allVals = primaryPoints.map { it.reportedEquity } + secondaryPoints.map { it.reportedEquity }
+                    val minV = (allVals.minOrNull() ?: 0.0).coerceAtMost(0.0)
+                    val maxV = (allVals.maxOrNull() ?: 100.0).coerceAtLeast(100.0)
+                    val span = (maxV - minV).coerceAtLeast(100.0)
+
+                    fun drawCurve(pts: List<EquityPoint>, color: Color, strokeWidth: Float) {
+                        if (pts.size < 2) return
+                        val path = Path()
+                        pts.forEachIndexed { idx, p ->
+                            val x = (idx.toFloat() / (pts.size - 1)) * w
+                            val y = h - (((p.reportedEquity - minV) / span).toFloat() * (h - 12f)) - 6f
+                            if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                        }
+                        drawPath(path, color = color, style = Stroke(width = strokeWidth, cap = StrokeCap.Round))
+                    }
+
+                    val zeroY = h - (((0.0 - minV) / span).toFloat() * (h - 12f)) - 6f
+                    drawLine(lab.gridLine, Offset(0f, zeroY), Offset(w, zeroY), strokeWidth = 1.2f)
+                    drawCurve(secondaryPoints, lab.accentCyan, 1.8f)
+                    drawCurve(primaryPoints, lab.bullish, 2.5f)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LegendDot(label: String, color: Color) {
+    val lab = LocalLabColors.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .background(color, RoundedCornerShape(50))
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = lab.textSecondary)
+    }
+}

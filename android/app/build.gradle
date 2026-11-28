@@ -1,0 +1,15 @@
+plugins { id 'com.android.application' }
+android {
+ namespace 'com.btcusdt.lab'
+ compileSdk 35
+ defaultConfig { applicationId 'com.btcusdt.lab'; minSdk 26; targetSdk 35; versionCode 9; versionName '1.8' }
+ sourceSets.main.assets.srcDirs += ["$buildDir/generated/mobileAssets"]
+}
+tasks.register('copyWebAssets', Copy) {
+ into "$buildDir/generated/mobileAssets"
+ from('../../dist') { into 'web'; exclude 'markets/delivery-status.json' }
+ from('../../strategies') { into 'strategies' }
+}
+tasks.named('preBuild').configure { dependsOn 'copyWebAssets' }
+
+dependencies { implementation 'org.tukaani:xz:1.12' }

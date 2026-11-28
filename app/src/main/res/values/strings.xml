@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BTC Lab</string>
+    <string name="nav_market">Market</string>
+    <string name="nav_strategy">Strategy</string>
+    <string name="nav_optimizer">Optimizer</string>
+    <string name="nav_research">Research</string>
+    <string name="nav_matrix">Matrix</string>
+    <string name="nav_journal">Journal</string>
+    <string name="nav_tokyo_alerts">Alerts</string>
+    <string name="nav_vela">Vela</string>
+    <string name="nav_audit">Audit</string>
+    <string name="nav_pine_viewer">Pine Code</string>
+    <string name="sync_live">Sync Live</string>
+    <string name="latest_bars">Latest</string>
+    <string name="layers">Layers</string>
+    <string name="all_timeframes">All Timeframes</string>
+    <string name="drawing_controls">Drawing controls</string>
+    <string name="disclaimer_not_tv">Independent engine results are not TradingView-verified.</string>
+</resources>

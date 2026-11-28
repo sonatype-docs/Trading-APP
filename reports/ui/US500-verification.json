@@ -1,0 +1,85 @@
+{
+  "state": {
+    "symbol": "US500 ▾",
+    "ready": true,
+    "status": "Loading visible candles…",
+    "quote": "O 6,933.905  H 6,950.475  L 6,930.174  C 6,946.085",
+    "terminal": {
+      "x": 0,
+      "y": 30,
+      "width": 1280,
+      "height": 578,
+      "top": 30,
+      "right": 1280,
+      "bottom": 608,
+      "left": 0
+    },
+    "plot": {
+      "x": 1,
+      "y": 76,
+      "width": 1236,
+      "height": 496,
+      "top": 76,
+      "right": 1237,
+      "bottom": 572,
+      "left": 1
+    }
+  },
+  "picker": {
+    "open": true,
+    "count": 5
+  },
+  "runs": [
+    {
+      "requestedTimeframe": 5,
+      "timeframe": 5,
+      "name": "No-Wick Retest Levels · Backtest",
+      "symbol": "US500",
+      "status": "5m · 2026-11-15 through 2026-11-22 UTC · 1,347 complete bars · 957 incomplete or empty bars excluded · 0.2s · 18 closed fills · 0 open fills · Accelerated No-Wick execution · 300ms total",
+      "tf": "true",
+      "closed": 18,
+      "open": 0,
+      "net": -2.875175999984208,
+      "sum": -2.875175999984208,
+      "plans": 18,
+      "currency": "USD",
+      "running": false
+    },
+    {
+      "requestedTimeframe": 15,
+      "timeframe": 15,
+      "name": "No-Wick Retest Levels · Backtest",
+      "symbol": "US500",
+      "status": "15m · 2026-11-01 through 2026-11-22 UTC · 1,338 complete bars · 774 incomplete or empty bars excluded · 0.1s · 11 closed fills · 0 open fills · Accelerated No-Wick execution · 154ms total",
+      "tf": "true",
+      "closed": 11,
+      "open": 0,
+      "net": 500.0212420000103,
+      "sum": 500.0212420000103,
+      "plans": 11,
+      "currency": "USD",
+      "running": false
+    },
+    {
+      "scope": "Full history",
+      "symbol": "US500",
+      "timeframe": 5,
+      "from": "2021-11-18",
+      "to": "2026-11-22",
+      "closed": 7217,
+      "net": 3212.5354789993535,
+      "sum": 3212.5354789993535,
+      "plans": 7217,
+      "currency": "USD",
+      "running": false,
+      "status": "5m · 2021-11-18 through 2026-11-22 UTC · 343,009 complete bars · 184319 incomplete or empty bars excluded · 12.5s · 7217 closed fills · 0 open fills · Accelerated No-Wick execution · 14221ms total"
+    }
+  ],
+  "switched": {
+    "url": "http://localhost:4173/index.html?symbol=BTCUSDT",
+    "header": "BTC / USDT ▾",
+    "result": "BTCUSDT",
+    "ready": true
+  },
+  "errors": []
+}

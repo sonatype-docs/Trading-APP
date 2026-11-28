@@ -1,0 +1,520 @@
+{
+  "parity15": "ae78a715941f46d2c07eb6659c3557c29ac1e9f48f5a95f74db874d86d44f112",
+  "method": "Full five-year PineTS broker replay of research candidates. Actual replacement orders included. Research candidates are separate from the active preset. Combined predicates matched regular PineTS on June 2022; single-zone selectors use the same predicate with narrower scope. All periods have already been viewed, so this is retrospective research.",
+  "parity": {
+    "from": "2022-06-01",
+    "toExclusive": "2022-07-01",
+    "ledgerHash": "ae78a715941f46d2c07eb6659c3557c29ac1e9f48f5a95f74db874d86d44f112",
+    "net": 614.0602275533387
+  },
+  "summaries": [
+    {
+      "which": "D",
+      "reconciliationDifference": 8.36735125631094e-11,
+      "rule": "Skip D when formation gap range / formation close > 1%. Known at 12:30 IST.",
+      "before": {
+        "trades": 2861,
+        "pnl": 30231.973180003246,
+        "wins": 684,
+        "losses": 1666,
+        "flat": 511,
+        "maxWins": 6,
+        "maxLosses": 18,
+        "dd": 3583.812601658955,
+        "pf": 1.191582695639161,
+        "winRate": 29.106382978723406,
+        "decisive": 2350
+      },
+      "after": {
+        "trades": 2782,
+        "pnl": 31413.639461514056,
+        "wins": 680,
+        "losses": 1618,
+        "flat": 484,
+        "maxWins": 6,
+        "maxLosses": 18,
+        "dd": 3483.422144917894,
+        "pf": 1.2053341067059258,
+        "winRate": 29.590948651000872,
+        "decisive": 2298
+      },
+      "actualBrokerNet": 30646.096826842964,
+      "removedOriginalPositions": 82,
+      "removedDecisiveLosses": 50,
+      "removedNegativePositions": 50,
+      "removedTPWins": 5,
+      "removedProfitablePositions": 16,
+      "lossDollarsAvoided": 5015.0243918428905,
+      "profitableDollarsMissed": 3681.3789777060815,
+      "newPositions": 3,
+      "newPositionPnl": -151.97913262599442,
+      "periods": [
+        {
+          "before": {
+            "trades": 1741,
+            "pnl": 14510.757262965013,
+            "wins": 410,
+            "losses": 1026,
+            "flat": 305,
+            "maxWins": 6,
+            "maxLosses": 12,
+            "dd": 3583.812601658955,
+            "pf": 1.1475330683467346,
+            "winRate": 28.551532033426184,
+            "decisive": 1436
+          },
+          "after": {
+            "trades": 1684,
+            "pnl": 14764.71816030344,
+            "wins": 406,
+            "losses": 991,
+            "flat": 287,
+            "maxWins": 6,
+            "maxLosses": 14,
+            "dd": 3483.422144917894,
+            "pf": 1.1556701604785393,
+            "winRate": 29.062276306370794,
+            "decisive": 1397
+          }
+        },
+        {
+          "before": {
+            "trades": 576,
+            "pnl": 7679.289267328813,
+            "wins": 135,
+            "losses": 335,
+            "flat": 106,
+            "maxWins": 4,
+            "maxLosses": 18,
+            "dd": 1519.9854467832852,
+            "pf": 1.247330086878237,
+            "winRate": 28.723404255319153,
+            "decisive": 470
+          },
+          "after": {
+            "trades": 565,
+            "pnl": 8154.81674228465,
+            "wins": 135,
+            "losses": 328,
+            "flat": 102,
+            "maxWins": 4,
+            "maxLosses": 18,
+            "dd": 1517.4191467555256,
+            "pf": 1.2687199610135413,
+            "winRate": 29.15766738660907,
+            "decisive": 463
+          }
+        },
+        {
+          "before": {
+            "trades": 544,
+            "pnl": 8041.926649709389,
+            "wins": 139,
+            "losses": 305,
+            "flat": 100,
+            "maxWins": 6,
+            "maxLosses": 15,
+            "dd": 1876.8043386269355,
+            "pf": 1.283201765671511,
+            "winRate": 31.306306306306308,
+            "decisive": 444
+          },
+          "after": {
+            "trades": 533,
+            "pnl": 8494.104558925928,
+            "wins": 139,
+            "losses": 299,
+            "flat": 95,
+            "maxWins": 6,
+            "maxLosses": 15,
+            "dd": 1776.475774787472,
+            "pf": 1.3055997912671233,
+            "winRate": 31.7351598173516,
+            "decisive": 438
+          }
+        }
+      ]
+    },
+    {
+      "which": "both",
+      "reconciliationDifference": 6.912159733474255e-11,
+      "rule": "Skip C and D when formation gap range / formation close > 1%. Known at 12:30 IST.",
+      "before": {
+        "trades": 2861,
+        "pnl": 30231.973180003246,
+        "wins": 684,
+        "losses": 1666,
+        "flat": 511,
+        "maxWins": 6,
+        "maxLosses": 18,
+        "dd": 3583.812601658955,
+        "pf": 1.191582695639161,
+        "winRate": 29.106382978723406,
+        "decisive": 2350
+      },
+      "after": {
+        "trades": 2653,
+        "pnl": 32032.529848354014,
+        "wins": 674,
+        "losses": 1539,
+        "flat": 440,
+        "maxWins": 6,
+        "maxLosses": 18,
+        "dd": 3382.956778427736,
+        "pf": 1.22081843423866,
+        "winRate": 30.45639403524627,
+        "decisive": 2213
+      },
+      "actualBrokerNet": 31272.51509311109,
+      "removedOriginalPositions": 214,
+      "removedDecisiveLosses": 131,
+      "removedNegativePositions": 131,
+      "removedTPWins": 12,
+      "removedProfitablePositions": 42,
+      "lossDollarsAvoided": 13141.587679274397,
+      "profitableDollarsMissed": 11037.369606863875,
+      "newPositions": 6,
+      "newPositionPnl": -303.66140405975614,
+      "periods": [
+        {
+          "before": {
+            "trades": 1741,
+            "pnl": 14510.757262965013,
+            "wins": 410,
+            "losses": 1026,
+            "flat": 305,
+            "maxWins": 6,
+            "maxLosses": 12,
+            "dd": 3583.812601658955,
+            "pf": 1.1475330683467346,
+            "winRate": 28.551532033426184,
+            "decisive": 1436
+          },
+          "after": {
+            "trades": 1587,
+            "pnl": 14964.108424425805,
+            "wins": 401,
+            "losses": 931,
+            "flat": 255,
+            "maxWins": 6,
+            "maxLosses": 13,
+            "dd": 3382.956778427736,
+            "pf": 1.168463272942818,
+            "winRate": 30.105105105105107,
+            "decisive": 1332
+          }
+        },
+        {
+          "before": {
+            "trades": 576,
+            "pnl": 7679.289267328813,
+            "wins": 135,
+            "losses": 335,
+            "flat": 106,
+            "maxWins": 4,
+            "maxLosses": 18,
+            "dd": 1519.9854467832852,
+            "pf": 1.247330086878237,
+            "winRate": 28.723404255319153,
+            "decisive": 470
+          },
+          "after": {
+            "trades": 552,
+            "pnl": 8488.174666357032,
+            "wins": 135,
+            "losses": 320,
+            "flat": 97,
+            "maxWins": 5,
+            "maxLosses": 18,
+            "dd": 1588.3188121849448,
+            "pf": 1.2873056564863292,
+            "winRate": 29.67032967032967,
+            "decisive": 455
+          }
+        },
+        {
+          "before": {
+            "trades": 544,
+            "pnl": 8041.926649709389,
+            "wins": 139,
+            "losses": 305,
+            "flat": 100,
+            "maxWins": 6,
+            "maxLosses": 15,
+            "dd": 1876.8043386269355,
+            "pf": 1.283201765671511,
+            "winRate": 31.306306306306308,
+            "decisive": 444
+          },
+          "after": {
+            "trades": 514,
+            "pnl": 8580.246757571147,
+            "wins": 138,
+            "losses": 288,
+            "flat": 88,
+            "maxWins": 6,
+            "maxLosses": 14,
+            "dd": 1668.142490414466,
+            "pf": 1.3214590609085146,
+            "winRate": 32.3943661971831,
+            "decisive": 426
+          }
+        }
+      ]
+    },
+    {
+      "which": "C15",
+      "reconciliationDifference": 1.1641532182693481e-10,
+      "rule": "Skip C when formation gap range / formation close > 1.5%. Known at 12:30 IST.",
+      "before": {
+        "trades": 2861,
+        "pnl": 30231.973180003246,
+        "wins": 684,
+        "losses": 1666,
+        "flat": 511,
+        "maxWins": 6,
+        "maxLosses": 18,
+        "dd": 3583.812601658955,
+        "pf": 1.191582695639161,
+        "winRate": 29.106382978723406,
+        "decisive": 2350
+      },
+      "after": {
+        "trades": 2815,
+        "pnl": 31762.695905389424,
+        "wins": 683,
+        "losses": 1637,
+        "flat": 495,
+        "maxWins": 6,
+        "maxLosses": 18,
+        "dd": 3583.812601658952,
+        "pf": 1.2050605323311072,
+        "winRate": 29.439655172413794,
+        "decisive": 2320
+      },
+      "actualBrokerNet": 30993.136222107525,
+      "removedOriginalPositions": 51,
+      "removedDecisiveLosses": 33,
+      "removedNegativePositions": 33,
+      "removedTPWins": 2,
+      "removedProfitablePositions": 8,
+      "lossDollarsAvoided": 3307.6906652836537,
+      "profitableDollarsMissed": 1792.6884181526932,
+      "newPositions": 5,
+      "newPositionPnl": 15.72047825521696,
+      "periods": [
+        {
+          "before": {
+            "trades": 1741,
+            "pnl": 14510.757262965013,
+            "wins": 410,
+            "losses": 1026,
+            "flat": 305,
+            "maxWins": 6,
+            "maxLosses": 12,
+            "dd": 3583.812601658955,
+            "pf": 1.1475330683467346,
+            "winRate": 28.551532033426184,
+            "decisive": 1436
+          },
+          "after": {
+            "trades": 1701,
+            "pnl": 15777.75681511343,
+            "wins": 409,
+            "losses": 1000,
+            "flat": 292,
+            "maxWins": 6,
+            "maxLosses": 12,
+            "dd": 3583.812601658952,
+            "pf": 1.1647813513864718,
+            "winRate": 29.027679205110008,
+            "decisive": 1409
+          }
+        },
+        {
+          "before": {
+            "trades": 576,
+            "pnl": 7679.289267328813,
+            "wins": 135,
+            "losses": 335,
+            "flat": 106,
+            "maxWins": 4,
+            "maxLosses": 18,
+            "dd": 1519.9854467832852,
+            "pf": 1.247330086878237,
+            "winRate": 28.723404255319153,
+            "decisive": 470
+          },
+          "after": {
+            "trades": 573,
+            "pnl": 7779.508581371968,
+            "wins": 135,
+            "losses": 334,
+            "flat": 104,
+            "maxWins": 4,
+            "maxLosses": 18,
+            "dd": 1519.9854467832852,
+            "pf": 1.251369263390269,
+            "winRate": 28.78464818763326,
+            "decisive": 469
+          }
+        },
+        {
+          "before": {
+            "trades": 544,
+            "pnl": 8041.926649709389,
+            "wins": 139,
+            "losses": 305,
+            "flat": 100,
+            "maxWins": 6,
+            "maxLosses": 15,
+            "dd": 1876.8043386269355,
+            "pf": 1.283201765671511,
+            "winRate": 31.306306306306308,
+            "decisive": 444
+          },
+          "after": {
+            "trades": 541,
+            "pnl": 8205.430508903997,
+            "wins": 139,
+            "losses": 303,
+            "flat": 99,
+            "maxWins": 6,
+            "maxLosses": 15,
+            "dd": 1876.8043386269355,
+            "pf": 1.2910133232931984,
+            "winRate": 31.447963800904976,
+            "decisive": 442
+          }
+        }
+      ]
+    },
+    {
+      "which": "both15",
+      "reconciliationDifference": 8.003553375601768e-11,
+      "rule": "Skip C and D when formation gap range / formation close > 1.5%. Known at 12:30 IST.",
+      "before": {
+        "trades": 2861,
+        "pnl": 30231.973180003246,
+        "wins": 684,
+        "losses": 1666,
+        "flat": 511,
+        "maxWins": 6,
+        "maxLosses": 18,
+        "dd": 3583.812601658955,
+        "pf": 1.191582695639161,
+        "winRate": 29.106382978723406,
+        "decisive": 2350
+      },
+      "after": {
+        "trades": 2787,
+        "pnl": 32279.793302864513,
+        "wins": 682,
+        "losses": 1619,
+        "flat": 486,
+        "maxWins": 6,
+        "maxLosses": 18,
+        "dd": 3583.812601658953,
+        "pf": 1.210854442675302,
+        "winRate": 29.639287266405912,
+        "decisive": 2301
+      },
+      "actualBrokerNet": 31511.080799776042,
+      "removedOriginalPositions": 76,
+      "removedDecisiveLosses": 48,
+      "removedNegativePositions": 48,
+      "removedTPWins": 3,
+      "removedProfitablePositions": 13,
+      "lossDollarsAvoided": 4811.848644275325,
+      "profitableDollarsMissed": 2712.7417304073283,
+      "newPositions": 2,
+      "newPositionPnl": -51.28679100672156,
+      "periods": [
+        {
+          "before": {
+            "trades": 1741,
+            "pnl": 14510.757262965013,
+            "wins": 410,
+            "losses": 1026,
+            "flat": 305,
+            "maxWins": 6,
+            "maxLosses": 12,
+            "dd": 3583.812601658955,
+            "pf": 1.1475330683467346,
+            "winRate": 28.551532033426184,
+            "decisive": 1436
+          },
+          "after": {
+            "trades": 1677,
+            "pnl": 15994.363886747724,
+            "wins": 408,
+            "losses": 985,
+            "flat": 284,
+            "maxWins": 6,
+            "maxLosses": 12,
+            "dd": 3583.812601658953,
+            "pf": 1.1697081195938583,
+            "winRate": 29.289303661162958,
+            "decisive": 1393
+          }
+        },
+        {
+          "before": {
+            "trades": 576,
+            "pnl": 7679.289267328813,
+            "wins": 135,
+            "losses": 335,
+            "flat": 106,
+            "maxWins": 4,
+            "maxLosses": 18,
+            "dd": 1519.9854467832852,
+            "pf": 1.247330086878237,
+            "winRate": 28.723404255319153,
+            "decisive": 470
+          },
+          "after": {
+            "trades": 571,
+            "pnl": 7979.8781512431015,
+            "wins": 135,
+            "losses": 332,
+            "flat": 104,
+            "maxWins": 4,
+            "maxLosses": 18,
+            "dd": 1517.4191467555238,
+            "pf": 1.259523778563316,
+            "winRate": 28.90792291220557,
+            "decisive": 467
+          }
+        },
+        {
+          "before": {
+            "trades": 544,
+            "pnl": 8041.926649709389,
+            "wins": 139,
+            "losses": 305,
+            "flat": 100,
+            "maxWins": 6,
+            "maxLosses": 15,
+            "dd": 1876.8043386269355,
+            "pf": 1.283201765671511,
+            "winRate": 31.306306306306308,
+            "decisive": 444
+          },
+          "after": {
+            "trades": 539,
+            "pnl": 8305.55126487366,
+            "wins": 139,
+            "losses": 302,
+            "flat": 98,
+            "maxWins": 6,
+            "maxLosses": 15,
+            "dd": 1876.8043386269355,
+            "pf": 1.295613888765832,
+            "winRate": 31.519274376417233,
+            "decisive": 441
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,314 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// https://mozilla.org/MPL/2.0/
+// P05 optimized four-zone revision of the Tokyo-London strategy, 2026.
+//@version=6
+strategy("Tokyo-London Fibonacci | Four Zone P05", "TL Four Zone P05", overlay = true, initial_capital = 100000, default_qty_type = strategy.fixed, default_qty_value = 1, pyramiding = 1, close_entries_rule = "ANY", margin_long = 1, margin_short = 1, commission_type = strategy.commission.percent, commission_value = 0.001, slippage = 10, use_bar_magnifier = false, calc_on_every_tick = false, calc_on_order_fills = false, process_orders_on_close = false, max_lines_count = 500, max_boxes_count = 500, max_labels_count = 500)
+
+// P05 was selected by the optimizer for highest validation P&L after its rank
+// was frozen without the holdout year. Fib prices use the 10:30-12:30 IST gap
+// low/high. Every order risks a constant 100 account-currency units with no
+// equity compounding. P05 uses no entry/stop buffer and moves the stop to the
+// actual fill after a later completed bar reaches 1.5R. Targets are unbuffered.
+string G_TIME = "01 / Sessions and dates"
+string G_EXEC = "02 / Execution"
+string G_VIEW = "03 / Appearance"
+string tz = input.string("GMT+1", "Session timezone", group = G_TIME)
+string tokyo = input.session("0000-0600", "Tokyo", group = G_TIME)
+string london = input.session("0800-1700", "London", group = G_TIME)
+string days = input.string("23456", "Setup weekdays: 1 Sun ... 7 Sat", group = G_TIME)
+int fromDate = input.time(timestamp("01 Jan 2020 00:00 +0000"), "Backtest start", group = G_TIME)
+int toDate = input.time(timestamp("31 Dec 2099 23:59 +0000"), "Last setup date", group = G_TIME)
+float riskAmount = input.float(100, "Fixed risk per trade (account currency)", minval = 0.01, step = 1, group = G_EXEC)
+float buffer = input.float(0, "Entry and SL buffer (price points)", minval = 0, group = G_EXEC)
+float valueOverride = input.float(0, "Point value override (0 = symbol point value)", minval = 0, group = G_EXEC)
+float qtyOverride = input.float(0, "Quantity step override (0 = symbol minimum)", minval = 0, group = G_EXEC)
+bool conservative = input.bool(true, "SL-priority entry candle", tooltip = "The stop is active immediately. TP is added after the entry chart candle closes.", group = G_EXEC)
+bool breakEvenOn = input.bool(true, "Per-zone breakeven enabled", group = G_EXEC)
+bool closeAtExpiry = input.bool(false, "Close at 04:30 IST", group = G_EXEC)
+float breakEvenR = input.float(1.5, "Breakeven trigger (R)", minval = 0.1, step = 0.1, tooltip = "1.5 means move the stop to entry after price reaches one and a half times the initial filled-entry-to-stop risk.", group = G_EXEC)
+bool sessionsOn = input.bool(true, "Session boxes", group = G_VIEW)
+bool fibOn = input.bool(true, "Fib zones and planned prices", group = G_VIEW)
+bool labelsOn = input.bool(true, "Labels", group = G_VIEW)
+int sessionTransp = input.int(94, "Session transparency", minval = 0, maxval = 100, group = G_VIEW)
+int zoneTransp = input.int(88, "Risk-zone transparency", minval = 0, maxval = 100, group = G_VIEW)
+
+color tokyoColor = #a78bfa
+color londonColor = #22d3ee
+color gapColor = #f59e0b
+color longColor = #10b981
+color shortColor = #14b8a6
+color stopColor = #ef4444
+color targetColor = #38bdf8
+
+float pointValue = valueOverride > 0 ? valueOverride : math.max(nz(syminfo.pointvalue, 1), 0.00000001)
+float qtyStep = qtyOverride > 0 ? qtyOverride : math.max(nz(syminfo.mincontract, 1), 0.00000001)
+
+f_minutes(string sessionText, bool endPart) =>
+    int at = endPart ? 5 : 0
+    int(str.tonumber(str.substring(sessionText, at, at + 2))) * 60 + int(str.tonumber(str.substring(sessionText, at + 2, at + 4)))
+
+f_at(int base, int minute, int dayOffset) =>
+    timestamp(tz, year(base, tz), month(base, tz), dayofmonth(base, tz) + dayOffset, int(minute / 60), minute % 60)
+
+f_schedule(int stamp) =>
+    bool standardSchedule = tz == "GMT+1" and tokyo == "0000-0600" and london == "0800-1700"
+    int dayMs = 86400000
+    int localDay = standardSchedule ? stamp + 3600000 - (stamp + 3600000) % dayMs : na
+    int tsMinute = standardSchedule ? 0 : f_minutes(tokyo, false)
+    int teMinute = standardSchedule ? 360 : f_minutes(tokyo, true)
+    int lockMinute = standardSchedule ? 480 : f_minutes(london, false)
+    int londonEndMinute = standardSchedule ? 1020 : f_minutes(london, true)
+    int today = standardSchedule ? localDay - 3600000 : f_at(stamp, tsMinute, 0)
+    int start = standardSchedule ? today : stamp >= today ? today : f_at(stamp, tsMinute, -1)
+    int tokyoEnd = standardSchedule ? start + 21600000 : f_at(start, teMinute, teMinute <= tsMinute ? 1 : 0)
+    int lock0 = standardSchedule ? start + 28800000 : f_at(tokyoEnd, lockMinute, 0)
+    int lock = standardSchedule ? lock0 : lock0 > tokyoEnd ? lock0 : f_at(tokyoEnd, lockMinute, 1)
+    int londonEnd0 = standardSchedule ? start + 61200000 : f_at(lock, londonEndMinute, 0)
+    int londonEnd = standardSchedule ? londonEnd0 : londonEnd0 > lock ? londonEnd0 : f_at(lock, londonEndMinute, 1)
+    int nextStart = standardSchedule ? start + dayMs : f_at(start, tsMinute, 1)
+    int nextLock = standardSchedule ? lock + dayMs : f_at(lock, lockMinute, 1)
+    [start, tokyoEnd, lock, londonEnd, nextStart, nextLock]
+
+f_price(float lo, float hi, float level) =>
+    math.round_to_mintick(lo + (hi - lo) * level)
+
+f_qty(float entry, float stop) =>
+    float perUnit = math.abs(entry - stop) * pointValue
+    perUnit > 0 and riskAmount > 0 ? math.floor((strategy.convert_to_symbol(riskAmount) / perUnit) / qtyStep + 1e-10) * qtyStep : 0.0
+
+f_letter(int zone) =>
+    zone == 0 ? "A" : zone == 1 ? "B" : zone == 2 ? "C" : "D"
+
+f_zone_from_id(string id) =>
+    string letter = str.substring(id, str.length(id) - 1, str.length(id))
+    letter == "A" ? 0 : letter == "B" ? 1 : letter == "C" ? 2 : 3
+
+f_cancel_entries(int setupId) =>
+    for zone = 0 to 3
+        string id = "TL-" + str.tostring(setupId) + "-" + f_letter(zone)
+        strategy.cancel(id)
+        strategy.cancel("X-" + id)
+        strategy.cancel("P-" + id)
+
+var array<float> researchBE = array.from(1.5, 1, 1.5, 1.5)
+var array<int> researchExpiry = array.from(960, 960, 960, 960)
+var array<bool> researchEnabled = array.from(true, true, true, true)
+var array<float> researchGapMin = array.from(0, 0, 0, 0)
+var array<float> researchGapMax = array.from(1, 1, 1, 1)
+var array<float> researchPartial = array.from(50, 0, 0, 0)
+var array<float> researchPartialR = array.from(1, 2, 2, 2)
+var array<float> researchInitialQty = array.new_float(4, 0)
+bool researchConditionalCarry = false
+float researchCarryR = 1
+
+var array<float> entries = array.new_float(4, na)
+var array<float> stops = array.new_float(4, na)
+var array<float> targets = array.new_float(4, na)
+var array<bool> active = array.new_bool(4, false)
+var int setupId = na
+var int opensAt = na
+var int expiresAt = na
+var bool armed = false
+var int processedClosed = 0
+var string openId = ""
+var bool breakEvenLocked = false
+
+var int cycleId = na
+var float tokyoHi = na
+var float tokyoLo = na
+var float gapHi = na
+var float gapLo = na
+var int tokyoCursor = na
+var int gapCursor = na
+var bool tokyoComplete = false
+var bool cycleBad = false
+var bool locked = false
+var int lastBuildBar = na
+var box tokyoBox = na
+var box gapBox = na
+var box londonBox = na
+
+bool validTF = timeframe.isintraday and chart.is_standard
+bool regularClose = barstate.isconfirmed and (na(lastBuildBar) or lastBuildBar != bar_index)
+[ts, te, lockAt, londonEnd, nextTS, nextLock] = f_schedule(time)
+
+// Reconcile native fills. Only the filled zone is consumed; OCA-cancelled
+// sibling entries remain logically active and are re-submitted when flat.
+if strategy.opentrades > 0
+    string nowOpen = strategy.opentrades.entry_id(0)
+    if nowOpen != openId
+        openId := nowOpen
+        breakEvenLocked := false
+        active.set(f_zone_from_id(nowOpen), false)
+    if breakEvenOn and not breakEvenLocked
+        int openZone = f_zone_from_id(nowOpen)
+        float fillPrice = strategy.opentrades.entry_price(0)
+        float initialRisk = math.abs(fillPrice - stops.get(openZone))
+        float triggerPrice = fillPrice + (strategy.position_size > 0 ? 1 : -1) * initialRisk * researchBE.get(openZone)
+        // Ignore the entry candle because its full high/low can include prices
+        // printed before the intrabar fill. Arm BE only from a later completed
+        // chart bar, then submit the moved stop for subsequent execution.
+        if strategy.opentrades.entry_bar_index(0) < bar_index and researchBE.get(openZone) > 0 and initialRisk > 0 and (strategy.position_size > 0 ? high >= triggerPrice : low <= triggerPrice)
+            breakEvenLocked := true
+else
+    openId := ""
+    breakEvenLocked := false
+
+if strategy.closedtrades > processedClosed
+    for trade = processedClosed to strategy.closedtrades - 1
+        string closedId = strategy.closedtrades.entry_id(trade)
+        if str.contains(closedId, "TL-" + str.tostring(setupId) + "-")
+            active.set(f_zone_from_id(closedId), false)
+    processedClosed := strategy.closedtrades
+
+if regularClose
+    lastBuildBar := bar_index
+    if na(cycleId) or cycleId != ts
+        cycleId := ts
+        tokyoHi := na
+        tokyoLo := na
+        gapHi := na
+        gapLo := na
+        tokyoCursor := ts
+        gapCursor := te
+        tokyoComplete := false
+        cycleBad := not validTF or lockAt >= nextTS or londonEnd > nextTS
+        locked := false
+        tokyoBox := na
+        gapBox := na
+        londonBox := na
+    bool touchesTokyo = time < te and time_close > ts
+    bool touchesGap = time < lockAt and time_close > te
+    if (touchesTokyo and (time < ts or time_close > te)) or (touchesGap and (time < te or time_close > lockAt))
+        cycleBad := true
+    if time >= ts and time < te and time_close <= te
+        if time != tokyoCursor
+            cycleBad := true
+        tokyoCursor := time_close
+        tokyoHi := na(tokyoHi) ? high : math.max(tokyoHi, high)
+        tokyoLo := na(tokyoLo) ? low : math.min(tokyoLo, low)
+        if sessionsOn
+            if na(tokyoBox)
+                tokyoBox := box.new(ts, tokyoHi, time_close, tokyoLo, xloc = xloc.bar_time, border_color = tokyoColor, bgcolor = color.new(tokyoColor, sessionTransp))
+            box.set_top(tokyoBox, tokyoHi)
+            box.set_bottom(tokyoBox, tokyoLo)
+            box.set_right(tokyoBox, time_close)
+        if time_close == te
+            tokyoComplete := not cycleBad and tokyoCursor == te
+    if time >= te and time < lockAt and time_close <= lockAt
+        if time != gapCursor
+            cycleBad := true
+        gapCursor := time_close
+        gapHi := na(gapHi) ? high : math.max(gapHi, high)
+        gapLo := na(gapLo) ? low : math.min(gapLo, low)
+        if sessionsOn
+            if na(gapBox)
+                gapBox := box.new(te, gapHi, time_close, gapLo, xloc = xloc.bar_time, border_color = gapColor, bgcolor = color.new(gapColor, sessionTransp))
+            box.set_top(gapBox, gapHi)
+            box.set_bottom(gapBox, gapLo)
+            box.set_right(gapBox, time_close)
+
+    // Every 12:30 IST formation closes any carried trade and replaces the old
+    // pending cycle. Untriggered orders from this setup expire at 04:30 IST.
+    if not locked and time_close >= lockAt
+        locked := true
+        if strategy.position_size != 0
+            strategy.close_all(comment = "12:30 IST new-zone close", immediately = true, alert_message = "TLF NEW ZONE CLOSE")
+        if not na(setupId)
+            f_cancel_entries(setupId)
+        armed := false
+        for zone = 0 to 3
+            active.set(zone, false)
+        bool weekdayOK = str.contains(days, str.tostring(dayofweek(ts, tz)))
+        bool dateOK = lockAt >= fromDate and lockAt <= toDate
+        if weekdayOK and dateOK and validTF and not cycleBad and tokyoComplete and gapCursor == lockAt and not na(gapHi) and gapHi > gapLo
+            setupId := ts
+            opensAt := lockAt
+            expiresAt := nextTS
+            array<float> entryFibs = array.from(0.3, -2.2, 2.1, 2.8)
+            array<float> stopFibs = array.from(0, -2.5, 2.6, 3.4)
+            array<float> targetFibs = array.from(1.9, -0.5, -0.5, 0.3)
+            for zone = 0 to 3
+                int direction = zone < 2 ? 1 : -1
+                float entry = f_price(gapLo, gapHi, entryFibs.get(zone)) + direction * buffer
+                float stop = f_price(gapLo, gapHi, stopFibs.get(zone)) - direction * buffer
+                float target = f_price(gapLo, gapHi, targetFibs.get(zone))
+                entries.set(zone, math.round_to_mintick(entry))
+                stops.set(zone, math.round_to_mintick(stop))
+                targets.set(zone, target)
+                active.set(zone, researchEnabled.get(zone) and (close - gapLo) / (gapHi - gapLo) >= researchGapMin.get(zone) and (close - gapLo) / (gapHi - gapLo) <= researchGapMax.get(zone) and direction * (entry - stop) > 0 and direction * (target - entry) > 0)
+                if fibOn
+                    color zoneColor = direction == 1 ? longColor : shortColor
+                    float rawEntry = f_price(gapLo, gapHi, entryFibs.get(zone))
+                    float rawStop = f_price(gapLo, gapHi, stopFibs.get(zone))
+                    box.new(lockAt, math.max(rawEntry, rawStop), expiresAt, math.min(rawEntry, rawStop), xloc = xloc.bar_time, border_color = zoneColor, bgcolor = color.new(zoneColor, zoneTransp))
+                    line.new(lockAt, entries.get(zone), expiresAt, entries.get(zone), xloc = xloc.bar_time, color = zoneColor, width = 2)
+                    line.new(lockAt, stops.get(zone), expiresAt, stops.get(zone), xloc = xloc.bar_time, color = stopColor, style = line.style_dashed)
+                    line.new(lockAt, targets.get(zone), expiresAt, targets.get(zone), xloc = xloc.bar_time, color = targetColor, style = line.style_dotted)
+                    if labelsOn
+                        label.new(lockAt, entries.get(zone), f_letter(zone) + (direction == 1 ? " BUY" : " SELL") + "\nE " + str.tostring(entries.get(zone), format.mintick) + " · SL " + str.tostring(stops.get(zone), format.mintick) + "\nTP " + str.tostring(targets.get(zone), format.mintick), xloc = xloc.bar_time, color = color.new(zoneColor, 75), textcolor = color.white, style = direction == 1 ? label.style_label_up : label.style_label_down)
+            armed := true
+    if time >= lockAt and time < londonEnd and sessionsOn
+        if na(londonBox)
+            londonBox := box.new(lockAt, high, math.min(time_close, londonEnd), low, xloc = xloc.bar_time, border_color = londonColor, bgcolor = color.new(londonColor, sessionTransp))
+        box.set_top(londonBox, math.max(box.get_top(londonBox), high))
+        box.set_bottom(londonBox, math.min(box.get_bottom(londonBox), low))
+        box.set_right(londonBox, math.min(time_close, londonEnd))
+
+if armed and regularClose and time_close >= expiresAt
+    f_cancel_entries(setupId)
+    if strategy.position_size != 0 and (closeAtExpiry or researchConditionalCarry and (close - strategy.opentrades.entry_price(0)) * (strategy.position_size > 0 ? 1 : -1) < math.abs(strategy.opentrades.entry_price(0) - stops.get(f_zone_from_id(strategy.opentrades.entry_id(0)))) * researchCarryR)
+        strategy.close_all(comment = "04:30 IST time close", immediately = true, alert_message = "TLF 04:30 CLOSE")
+    armed := false
+    for zone = 0 to 3
+        active.set(zone, false)
+
+if armed and regularClose
+    for zone = 0 to 3
+        if active.get(zone) and time_close >= opensAt + researchExpiry.get(zone) * 60000
+            string expiredId = "TL-" + str.tostring(setupId) + "-" + f_letter(zone)
+            strategy.cancel(expiredId)
+            strategy.cancel("X-" + expiredId)
+            strategy.cancel("P-" + expiredId)
+            active.set(zone, false)
+
+// All four plans remain logically independent. One native OCA group prevents
+// overlap on a single intrabar; after a completed trade, still-active siblings
+// are submitted again until the 04:30 IST expiry.
+if armed and regularClose and strategy.position_size == 0 and time_close >= opensAt and time_close < expiresAt
+    for zone = 0 to 3
+        if active.get(zone)
+            int direction = zone < 2 ? 1 : -1
+            float entry = entries.get(zone)
+            float stop = stops.get(zone)
+            float target = targets.get(zone)
+            float qty = f_qty(entry, stop)
+            researchInitialQty.set(zone, qty)
+            if qty >= qtyStep
+                string id = "TL-" + str.tostring(setupId) + "-" + f_letter(zone)
+                bool returnSide = direction == 1 ? close < entry : close > entry
+                strategy.entry(id, direction == 1 ? strategy.long : strategy.short, qty = qty, limit = entry, stop = returnSide ? entry : na, oca_name = "OCA-" + str.tostring(setupId), oca_type = strategy.oca.cancel, comment = f_letter(zone) + (direction == 1 ? " LONG" : " SHORT"), alert_message = "TLF ENTRY " + id)
+                strategy.exit("X-" + id, from_entry = id, oca_name = "RUN-" + id, qty = researchInitialQty.get(zone) - math.floor(researchInitialQty.get(zone) * researchPartial.get(zone) / 100 / qtyStep + 1e-10) * qtyStep, stop = stop, limit = conservative ? na : target, comment_loss = "SL", comment_profit = "TP", alert_loss = "TLF SL " + id, alert_profit = "TLF TP " + id)
+
+                if researchPartial.get(zone) > 0
+                    strategy.exit("P-" + id, from_entry = id, oca_name = "PART-" + id, qty = math.floor(researchInitialQty.get(zone) * researchPartial.get(zone) / 100 / qtyStep + 1e-10) * qtyStep, stop = stop, comment_loss = "SL", comment_profit = "PARTIAL")
+ 
+if strategy.opentrades > 0
+    string id = strategy.opentrades.entry_id(0)
+    int zone = f_zone_from_id(id)
+    bool tpActive = not conservative or strategy.opentrades.entry_bar_index(0) < bar_index or regularClose
+    float managedStop = breakEvenOn and breakEvenLocked ? strategy.opentrades.entry_price(0) : stops.get(zone)
+    strategy.exit("X-" + id, from_entry = id, oca_name = "RUN-" + id, qty = researchInitialQty.get(zone) - math.floor(researchInitialQty.get(zone) * researchPartial.get(zone) / 100 / qtyStep + 1e-10) * qtyStep, stop = managedStop, limit = tpActive ? targets.get(zone) : na, comment_loss = breakEvenOn and breakEvenLocked ? "BE" : "SL", comment_profit = "TP", alert_loss = (breakEvenOn and breakEvenLocked ? "TLF BE " : "TLF SL ") + id, alert_profit = "TLF TP " + id)
+
+    if researchPartial.get(zone) > 0 and math.abs(strategy.position_size) > researchInitialQty.get(zone) - math.floor(researchInitialQty.get(zone) * researchPartial.get(zone) / 100 / qtyStep + 1e-10) * qtyStep + 0.000001
+        float partialLevel = strategy.opentrades.entry_price(0) + (strategy.position_size > 0 ? 1 : -1) * math.abs(strategy.opentrades.entry_price(0) - stops.get(zone)) * researchPartialR.get(zone)
+        strategy.exit("P-" + id, from_entry = id, oca_name = "PART-" + id, qty = math.floor(researchInitialQty.get(zone) * researchPartial.get(zone) / 100 / qtyStep + 1e-10) * qtyStep, stop = managedStop, limit = tpActive ? partialLevel : na, comment_loss = breakEvenLocked ? "BE" : "SL", comment_profit = "PARTIAL")
+
+plot(strategy.equity, "Native strategy equity", display = display.data_window)
+plot(strategy.netprofit, "Native net profit", display = display.data_window)
+plot(strategy.closedtrades, "Native closed trades", display = display.data_window)
+plot(armed ? entries.get(0) : na, "A shifted entry", display = display.data_window)
+plot(armed ? entries.get(1) : na, "B shifted entry", display = display.data_window)
+plot(armed ? entries.get(2) : na, "C shifted entry", display = display.data_window)
+plot(armed ? entries.get(3) : na, "D shifted entry", display = display.data_window)
+plot(strategy.opentrades > 0 and breakEvenOn and breakEvenLocked ? strategy.opentrades.entry_price(0) : na, "Active breakeven stop", display = display.data_window)

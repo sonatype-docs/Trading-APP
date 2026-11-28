@@ -1,0 +1,294 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>PineTS VM Runner</title>
+<script src="https://appassets.local/pinets/pinets.min.browser.js"></script>
+<script src="https://appassets.local/pinets/magnifier.js"></script>
+<script src="https://appassets.local/pinets/pine-art.js"></script>
+<script src="https://appassets.local/pinets/pine-performance.js"></script>
+<script src="https://appassets.local/pinets/four-zone-native.js"></script>
+<script src="https://appassets.local/pinets/no-wick-retest-native.js"></script>
+<script src="https://appassets.local/pinets/no-wick-native.js"></script>
+</head>
+<body>
+<script>
+window.__pineCancelled = false;
+window.__bufferedCandles = [];
+window.resetPineCandles = function() {
+  window.__bufferedCandles = [];
+};
+window.pushPineCandles = function(chunkJson) {
+  const rows = typeof chunkJson === 'string' ? JSON.parse(chunkJson) : chunkJson;
+  for (let i = 0; i < rows.length; i++) window.__bufferedCandles.push(rows[i]);
+};
+window.cancelPineRun = function() {
+  window.__pineCancelled = true;
+};
+
+window.runPineScript = async function(payloadJson) {
+  window.__pineCancelled = false;
+  const started = Date.now();
+  try {
+    const data = typeof payloadJson === 'string' ? JSON.parse(payloadJson) : payloadJson;
+    const code = data.code || '';
+    const step = Number(data.step || 60);
+    const selectedSymbol = data.marketSymbol || 'BTCUSDT';
+    const isBTC = selectedSymbol === 'BTCUSDT';
+    const rawCandles = (data.useBuffered ? window.__bufferedCandles : data.candles) || [];
+    if (!rawCandles.length) {
+      throw new Error('No complete candles in the selected date range.');
+    }
+
+    const kind = /^\s*strategy\s*\(/m.test(code) ? 'strategy' : /^\s*indicator\s*\(/m.test(code) ? 'indicator' : null;
+    if (!/^\s*\/\/@version=6\s*$/m.test(code) || !kind) {
+      throw new Error('Use a Pine v6 script with a strategy() or indicator() declaration.');
+    }
+    const stripped = code.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\/[^\n]*/g, ' ');
+    if (/^\s*import\s/m.test(stripped)) {
+      throw new Error('Imported Pine libraries are unavailable. Paste self-contained source.');
+    }
+
+    const candles = rawCandles.map(c => ({
+      openTime: c[0],
+      closeTime: c[0] + step * 60000,
+      open: c[1],
+      high: c[2],
+      low: c[3],
+      close: c[4],
+      volume: c[5] || 0
+    }));
+
+    const symbol = (isBTC ? 'BINANCE:' : 'DUKASCOPY:') + selectedSymbol;
+    const resolution = step === 1440 ? 'D' : String(step);
+    const chartMs = step * 60000;
+
+    const timeframeMs = value => {
+      const text = String(value ?? '').trim();
+      if (/^\d+$/.test(text)) return +text * 60000;
+      const match = /^(\d+)?([DWM])$/i.exec(text);
+      if (!match) return NaN;
+      const count = +(match[1] || 1), unit = match[2].toUpperCase();
+      return count * (unit === 'D' ? 86400000 : unit === 'W' ? 604800000 : 2628003000);
+    };
+
+    const bucketRange = (time, tf) => {
+      const text = String(tf).toUpperCase(), match = /^(\d+)?([DWM])$/.exec(text);
+      if (!match) {
+        const size = timeframeMs(tf), start = Math.floor(time / size) * size;
+        return [start, start + size];
+      }
+      const count = +(match[1] || 1), unit = match[2];
+      if (unit === 'M') {
+        const d = new Date(time), idx = d.getUTCFullYear() * 12 + d.getUTCMonth(), first = Math.floor(idx / count) * count;
+        return [Date.UTC(Math.floor(first / 12), first % 12, 1), Date.UTC(Math.floor((first + count) / 12), (first + count) % 12, 1)];
+      }
+      if (unit === 'W') {
+        const anchor = Date.UTC(1970, 0, 5), size = count * 604800000, start = anchor + Math.floor((time - anchor) / size) * size;
+        return [start, start + size];
+      }
+      const size = count * 86400000, start = Math.floor(time / size) * size;
+      return [start, start + size];
+    };
+
+    const aggregateCandles = (source, sourceMs, tf) => {
+      const requestedMs = timeframeMs(tf);
+      if (requestedMs === sourceMs) return source;
+      const grouped = [];
+      for (const candle of source) {
+        const [bucket, end] = bucketRange(candle.openTime, tf), last = grouped[grouped.length - 1];
+        if (!last || last.openTime !== bucket) {
+          grouped.push({ openTime: bucket, closeTime: end, open: candle.open, high: candle.high, low: candle.low, close: candle.close, volume: candle.volume });
+        } else {
+          last.high = Math.max(last.high, candle.high);
+          last.low = Math.min(last.low, candle.low);
+          last.close = candle.close;
+          last.volume += candle.volume;
+        }
+      }
+      return grouped;
+    };
+
+    const feed = {
+      async getMarketData(ticker, tf, limit, sDate, eDate) {
+        let rows = aggregateCandles(candles, chartMs, tf);
+        if (Number.isFinite(sDate)) rows = rows.filter(c => c.closeTime > sDate);
+        if (Number.isFinite(eDate)) rows = rows.filter(c => c.openTime < eDate);
+        if (Number.isFinite(limit) && limit > 0) rows = rows.slice(-limit);
+        return rows;
+      },
+      async getSymbolInfo() {
+        return {
+          ticker: selectedSymbol, tickerid: symbol, main_tickerid: symbol, root: selectedSymbol,
+          prefix: isBTC ? 'BINANCE' : 'DUKASCOPY', description: selectedSymbol,
+          type: isBTC ? 'crypto' : 'forex', basecurrency: isBTC ? 'BTC' : selectedSymbol.slice(0, 3),
+          currency: isBTC ? 'USDT' : 'USD', timezone: 'UTC', session: isBTC ? '24x7' : '0000-2400:1234567',
+          mincontract: isBTC ? 0.00001 : 0.001, mintick: isBTC ? 0.01 : 0.001,
+          minmove: 1, pricescale: isBTC ? 100 : 1000, pointvalue: 1, volumetype: isBTC ? 'base' : 'tick'
+        };
+      }
+    };
+
+    const engine = new PineTSLib.PineTS(feed, symbol, resolution, candles.length, candles[0].openTime, candles[candles.length - 1].closeTime);
+
+    const magnified = Boolean(data.useMagnifier) || /\buse_bar_magnifier\s*=\s*true/.test(stripped);
+    let realIntrabarUsed = false;
+    if (magnified && typeof makeMagnifier === 'function') {
+      const subPerBar = Math.min(36, Math.max(6, Math.round(step * 6)));
+      const subMs = Math.round((step * 60000) / subPerBar);
+      if (data.realIntrabar10s && data.realIntrabar10s.length >= 24 && Number.isFinite(data.realIntrabarStart)) {
+        realIntrabarUsed = true;
+        const chunks = [{
+          start: data.realIntrabarStart,
+          end: data.realIntrabarStart + (data.realIntrabar10s.length / 4) * 10000,
+          values: new Int32Array(data.realIntrabar10s)
+        }];
+        engine.archiveMagnifier = makeMagnifier(chunks, chunks[0].start, 10000, step);
+      } else {
+        const packed = new Int32Array(candles.length * subPerBar * 4);
+        for (let i = 0; i < candles.length; i++) {
+          const c = candles[i];
+          const o = Math.round(c.open * 100), h = Math.round(c.high * 100), l = Math.round(c.low * 100), cl = Math.round(c.close * 100);
+          const bullish = cl >= o;
+          const p1 = bullish ? l : h;
+          const p2 = bullish ? h : l;
+          for (let s = 0; s < subPerBar; s++) {
+            const at = (i * subPerBar + s) * 4;
+            const so = s === 0 ? o : (s === 1 ? p1 : (s < subPerBar - 1 ? Math.round((p1 + p2) * 0.5) : p2));
+            const sc = s === subPerBar - 1 ? cl : (s === 0 ? p1 : (s === 1 ? p2 : Math.round((p1 + cl) * 0.5)));
+            packed[at] = so;
+            packed[at + 1] = Math.max(so, sc, s === 1 || (!bullish && s === 0) ? h : Math.max(so, sc));
+            packed[at + 2] = Math.min(so, sc, s === 1 || (bullish && s === 0) ? l : Math.min(so, sc));
+            packed[at + 3] = sc;
+          }
+        }
+        engine.archiveMagnifier = makeMagnifier(packed, candles[0].openTime, subMs, step);
+      }
+    }
+
+    engine.archiveFastDrawings = true;
+    const fourZone = typeof compileFourZone === 'function' ? compileFourZone(code, code, candles, step) : null;
+    const noWick = !fourZone && typeof compileNoWick === 'function' ? compileNoWick(code, candles, null, step, isBTC ? 0.01 : 0.001) : null;
+    const nativeRunner = fourZone ?? noWick;
+    if (nativeRunner && typeof installPinePerformance === 'function') {
+      installPinePerformance(engine, code, code);
+    }
+    const drawingResult = typeof observePineArt === 'function' ? observePineArt(engine, candles, code) : () => null;
+    if (nativeRunner) {
+      const execute = engine._executeIterations;
+      engine._executeIterations = async function(ctx, fn, start, end) {
+        for (let i = start; i < end; i += 240) {
+          await execute.call(this, ctx, nativeRunner.evaluate, i, Math.min(end, i + 240));
+          if (nativeRunner.kind !== 'no-wick') {
+            for (const series of Object.values(ctx.data)) {
+              if (series?.data?.length > 16) series.data.splice(0, series.data.length - 16);
+            }
+          }
+        }
+      };
+    }
+
+    const pageSize = nativeRunner ? 25000 : 500;
+    let result = null, processed = 0;
+    if (window.PineBridge) window.PineBridge.onProgress(0.05, 'Compiling PineTS script...');
+
+    const runCode = nativeRunner ? '//@version=6\nstrategy("Native Runner", overlay = true)' : code;
+    for await (const page of engine.run(runCode, undefined, pageSize)) {
+      if (window.__pineCancelled) {
+        if (window.PineBridge) window.PineBridge.onError('PineTS execution cancelled.');
+        return;
+      }
+      result = page.fullContext ?? page;
+      processed = Math.min(candles.length, processed + pageSize);
+      const frac = 0.05 + 0.85 * (processed / Math.max(1, candles.length));
+      if (window.PineBridge) window.PineBridge.onProgress(frac, 'PineTS VM: ' + processed + ' / ' + candles.length + ' bars');
+    }
+
+    if (!result) throw new Error('PineTS engine returned no result.');
+    const s = result.strategy;
+    if (kind === 'strategy' && !Array.isArray(s?.closedtrades)) {
+      throw new Error('The script produced no strategy state.');
+    }
+
+    const lowerBound = (items, value, key) => {
+      let lo = 0, hi = items.length;
+      while (lo < hi) { const mid = (lo + hi) >>> 1; if (key(items[mid]) < value) lo = mid + 1; else hi = mid; }
+      return lo;
+    };
+
+    const sourceTrades = kind === 'strategy' ? [...(s.closedtrades || []), ...(s.opentrades || [])] : [];
+    const trades = sourceTrades.map(r => {
+      const entry = r.entry_time;
+      const exit = r.exit_time ?? null;
+      const end = exit ?? candles[candles.length - 1].closeTime;
+      let high = r.entry_price, low = r.entry_price;
+      const firstCandle = lowerBound(candles, entry, c => c.closeTime);
+      for (let i = firstCandle; i < candles.length; i++) {
+        const c = candles[i];
+        if (c.openTime > end) break;
+        high = Math.max(high, c.high);
+        low = Math.min(low, c.low);
+      }
+      const qty = Math.abs(r.size || 0);
+      const isLong = (r.size || 0) >= 0;
+      const mfe = Math.max(0, (isLong ? high - r.entry_price : r.entry_price - low) * qty);
+      const mae = Math.max(0, (isLong ? r.entry_price - low : high - r.entry_price) * qty);
+      return {
+        entryTime: entry,
+        entryPrice: r.entry_price,
+        entryId: r.entry_id || 'Trade',
+        size: r.size || 0,
+        exitTime: exit,
+        exitPrice: r.exit_price ?? null,
+        exitId: r.exit_id ?? null,
+        exitComment: r.exit_comment ?? null,
+        pnl: r.profit ?? 0,
+        mfe,
+        mae
+      };
+    });
+
+    const plots = [];
+    for (const [key, plot] of Object.entries(result.plots ?? {})) {
+      if (key.startsWith('__') || !plot?.data?.length || ['none', 'data_window'].includes(plot.options?.display)) continue;
+      const finite = plot.data.filter(pt => Number.isFinite(pt?.time) && Number.isFinite(pt?.value));
+      if (!finite.length) continue;
+      const stride = finite.length > 2500 ? Math.ceil(finite.length / 2500) : 1;
+      const points = [];
+      for (let i = 0; i < finite.length; i += stride) {
+        points.push([finite[i].time, finite[i].value]);
+      }
+      plots.push({
+        key,
+        title: plot.title || key,
+        overlay: plot.options?.overlay !== false,
+        color: plot.options?.color || '#2962ff',
+        width: plot.options?.linewidth || 2,
+        points
+      });
+    }
+
+    const out = {
+      kind,
+      magnified,
+      realIntrabarUsed,
+      count: candles.length,
+      elapsedMs: Date.now() - started,
+      net: s?.netprofit ?? 0,
+      dd: s?.max_drawdown ?? 0,
+      wins: s?.wintrades ?? 0,
+      closed: s?.closedtrades?.length ?? 0,
+      open: s?.opentrades?.length ?? 0,
+      trades,
+      plots,
+      art: drawingResult ? drawingResult() : null
+    };
+
+    if (window.PineBridge) window.PineBridge.onResult(JSON.stringify(out));
+  } catch (err) {
+    if (window.PineBridge) window.PineBridge.onError(err?.message || String(err));
+  }
+};
+</script>
+</body>
+</html>

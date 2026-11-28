@@ -1,0 +1,18 @@
+{
+  "from": "2021-11-18T00:00:00.000Z",
+  "toExclusive": "2026-11-18T08:24:00.000Z",
+  "reportingConvention": "BE portions at zero. One original position counted once. WR excludes pure BE/time closes. Neutral outcomes skipped in streaks.",
+  "net": 30231.973180003246,
+  "brokerNet": 29460.104679734548,
+  "closed": 2861,
+  "wins": 684,
+  "losses": 1666,
+  "excluded": 511,
+  "winRate": 29.106382978723406,
+  "profitFactor": 1.191582695639161,
+  "closedDrawdown": 3583.812601658955,
+  "brokerDrawdown": 3687.9670167104923,
+  "maxWins": 6,
+  "maxLosses": 18,
+  "ledgerDifference": 8.003553375601768e-11
+}

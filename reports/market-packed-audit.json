@@ -1,0 +1,30 @@
+{
+  "XAUUSD": {
+    "candlesReconciled": 1777912,
+    "chunksChecked": 60,
+    "ohlcScale": 1000,
+    "sha256Verified": true,
+    "completeHistory": true
+  },
+  "XAGUSD": {
+    "candlesReconciled": 1766595,
+    "chunksChecked": 60,
+    "ohlcScale": 1000,
+    "sha256Verified": true,
+    "completeHistory": true
+  },
+  "NAS100": {
+    "candlesReconciled": 1714524,
+    "chunksChecked": 60,
+    "ohlcScale": 1000,
+    "sha256Verified": true,
+    "completeHistory": true
+  },
+  "US500": {
+    "candlesReconciled": 1695154,
+    "chunksChecked": 60,
+    "ohlcScale": 1000,
+    "sha256Verified": true,
+    "completeHistory": true
+  }
+}

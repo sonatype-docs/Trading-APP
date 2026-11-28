@@ -1,0 +1,13 @@
+{
+  "version": "1.3",
+  "installedBuildVerified": true,
+  "enabled": true,
+  "risk": 10,
+  "zones": [
+    "B",
+    "C"
+  ],
+  "fridayCleanupAlarmScheduled": true,
+  "mt5Execution": "manual",
+  "verifiedWithoutInterruptingForegroundApp": true
+}

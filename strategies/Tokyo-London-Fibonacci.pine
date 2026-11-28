@@ -1,0 +1,731 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// https://mozilla.org/MPL/2.0/
+// Tokyo-London native Strategy Tester strategy, 2026.
+// Session concept/reference supplied by the user: FX Market Sessions, © boitoki.
+// This implementation is self-contained; it does not copy/import the reference's libraries.
+//@version=6
+strategy("Tokyo-London Fibonacci | Native Strategy", "TL Fib Strategy", overlay = true, initial_capital = 100000, default_qty_type = strategy.fixed, default_qty_value = 1, pyramiding = 20, close_entries_rule = "ANY", margin_long = 1, margin_short = 1, commission_type = strategy.commission.percent, commission_value = 0.001, slippage = 10, use_bar_magnifier = true, calc_on_every_tick = false, calc_on_order_fills = false, process_orders_on_close = false, max_lines_count = 500, max_boxes_count = 500, max_labels_count = 500)
+
+// Native orders and native Strategy Tester accounting. Opposite positions are
+// never hedged or automatically reversed. The previous custom ledger is archived.
+// Fees, slippage, initial capital, margin and Bar Magnifier are in Properties.
+string G_TIME = "01 / Sessions and dates"
+string G_EXEC = "02 / Native order execution"
+string G_A = "03 / Long zone A"
+string G_B = "04 / Long zone B"
+string G_C = "05 / Short zone C"
+string G_VIEW = "06 / Appearance"
+string G_TEST = "07 / Diagnostics"
+
+string tz = input.string("GMT+1", "Session timezone (IANA or GMT offset)", tooltip = "GMT+1 matches the supplied Sessions indicator year-round: Tokyo 04:30–10:30 IST, gap 10:30–12:30 IST, London 12:30–21:30 IST. Europe/London is optional and shifts by one hour in UK winter.", group = G_TIME, display = display.none)
+string tokyo = input.session("0000-0600", "Tokyo", group = G_TIME, display = display.none)
+string london = input.session("0800-1700", "London", group = G_TIME, display = display.none)
+string days = input.string("23456", "Setup weekdays: 1 Sun ... 7 Sat", group = G_TIME, display = display.none)
+int fromDate = input.time(timestamp("01 Jan 2020 00:00 +0000"), "Backtest start", group = G_TIME, display = display.none)
+int toDate = input.time(timestamp("31 Dec 2099 23:59 +0000"), "Last entry date (open trades still managed)", group = G_TIME, display = display.none)
+
+float riskPct = input.float(1, "Equity risk per trade (%)", minval = 0.01, maxval = 100, step = 0.1, group = G_EXEC, display = display.none)
+string distanceUnit = input.string("Price points", "Offset / buffer units", options = ["Price points", "Ticks"], group = G_EXEC, display = display.none)
+float valueOverride = input.float(0, "Point value override (0 = symbol point value)", minval = 0, group = G_EXEC, display = display.none)
+float qtyOverride = input.float(0, "Quantity step override (0 = symbol minimum)", minval = 0, group = G_EXEC, display = display.none)
+bool alertsOn = input.bool(true, "Range-lock / setup-status alerts", group = G_EXEC, display = display.none)
+
+bool overlap = input.bool(true, "Allow same-direction overlap", group = G_EXEC, display = display.none)
+int maxOpen = input.int(20, "Maximum open native entries (also set Pyramiding in Properties)", minval = 1, maxval = 20, group = G_EXEC, display = display.none)
+bool conservative = input.bool(true, "SL-priority entry candle (delay TP until candle closes)", tooltip = "The stop is active immediately. TP is added after the entry chart candle closes, preventing an early TP from winning over a later same-candle SL. Native fills cannot retroactively apply a stop touched BEFORE entry.", group = G_EXEC, display = display.none)
+float costAllowance = input.float(0, "Sizing allowance per unit for costs (symbol currency)", minval = 0, tooltip = "Optional cost allowance in risk sizing. Actual commission/slippage are configured in Strategy Properties.", group = G_EXEC, display = display.none)
+
+bool aOn = input.bool(true, "Trade zone A", group = G_A, display = display.none)
+float aEntry = input.float(-0.17, "Entry fib", step = 0.01, group = G_A, display = display.none)
+float aStop = input.float(-0.4, "Stop fib", step = 0.01, group = G_A, display = display.none)
+float aTarget = input.float(2, "Target fib", step = 0.01, group = G_A, display = display.none)
+float aOffset = input.float(5, "Entry offset above fib", minval = 0, group = G_A, display = display.none)
+float aBuffer = input.float(10, "Stop buffer below fib", minval = 0, group = G_A, display = display.none)
+color aColor = input.color(#f43f5e, "Zone / entry color", group = G_A, display = display.none)
+bool aShow = input.bool(true, "Draw zone bounds", group = G_A, display = display.none)
+
+bool bOn = input.bool(true, "Trade zone B", group = G_B, display = display.none)
+float bEntry = input.float(-2, "Entry fib", step = 0.01, group = G_B, display = display.none)
+float bStop = input.float(-2.25, "Stop fib", step = 0.01, group = G_B, display = display.none)
+float bTarget = input.float(-0.4, "Target fib", step = 0.01, group = G_B, display = display.none)
+float bOffset = input.float(5, "Entry offset above fib", minval = 0, group = G_B, display = display.none)
+float bBuffer = input.float(10, "Stop buffer below fib", minval = 0, group = G_B, display = display.none)
+color bColor = input.color(#ec4899, "Zone / entry color", group = G_B, display = display.none)
+bool bShow = input.bool(true, "Draw zone bounds", group = G_B, display = display.none)
+
+bool cOn = input.bool(true, "Trade zone C", group = G_C, display = display.none)
+float cEntry = input.float(2, "Entry fib", step = 0.01, group = G_C, display = display.none)
+float cStop = input.float(2.25, "Stop fib", step = 0.01, group = G_C, display = display.none)
+float cTarget = input.float(-0.17, "Target fib", step = 0.01, group = G_C, display = display.none)
+float cOffset = input.float(5, "Entry offset below fib", minval = 0, group = G_C, display = display.none)
+float cBuffer = input.float(10, "Stop buffer above fib", minval = 0, group = G_C, display = display.none)
+color cColor = input.color(#14b8a6, "Zone / entry color", group = G_C, display = display.none)
+bool cShow = input.bool(true, "Draw zone bounds", group = G_C, display = display.none)
+
+int history = input.int(30, "Drawing history (setup cycles)", minval = 1, maxval = 30, group = G_VIEW, display = display.none)
+bool sessionsOn = input.bool(true, "Session boxes", group = G_VIEW, display = display.none)
+bool gapOn = input.bool(true, "Gap range box", group = G_VIEW, display = display.none)
+bool fibOn = input.bool(true, "Fib lines and zones", group = G_VIEW, display = display.none)
+bool anchorsOn = input.bool(true, "Fib 0 / 1 and diagonal", group = G_VIEW, display = display.none)
+bool tokyoHLOn = input.bool(true, "Frozen Tokyo high / low", group = G_VIEW, display = display.none)
+bool tradesOn = input.bool(true, "Trade entry / SL / TP drawings", group = G_VIEW, display = display.none)
+bool labelsOn = input.bool(true, "Labels", group = G_VIEW, display = display.none)
+bool pricesOn = input.bool(true, "Prices in labels", group = G_VIEW, display = display.none)
+bool dashboardOn = input.bool(false, "Native strategy dashboard", group = G_VIEW, display = display.none)
+bool recentOn = input.bool(false, "Recent trades table", group = G_VIEW, display = display.none)
+string dashboardPosition = input.string("Top right", "Dashboard position", options = ["Top right", "Top left", "Bottom right", "Bottom left"], group = G_VIEW, display = display.none)
+string sizeChoice = input.string("Small", "Label / table size", options = ["Tiny", "Small", "Normal"], group = G_VIEW, display = display.none)
+string styleChoice = input.string("Dashed", "Session / fib line style", options = ["Solid", "Dashed", "Dotted"], group = G_VIEW, display = display.none)
+int lineWidth = input.int(1, "Line width", minval = 1, maxval = 4, group = G_VIEW, display = display.none)
+int sessionTransp = input.int(94, "Session transparency", minval = 0, maxval = 100, group = G_VIEW, display = display.none)
+int zoneTransp = input.int(92, "Zone transparency", minval = 0, maxval = 100, group = G_VIEW, display = display.none)
+color tokyoColor = input.color(#a78bfa, "Tokyo color", group = G_VIEW, display = display.none)
+color londonColor = input.color(#22d3ee, "London color", group = G_VIEW, display = display.none)
+color gapColor = input.color(#f59e0b, "Gap color", group = G_VIEW, display = display.none)
+color anchorColor = input.color(#787b86, "Anchor / stop color", group = G_VIEW, display = display.none)
+color profitColor = input.color(#10b981, "Profit / target color", group = G_VIEW, display = display.none)
+color lossColor = input.color(#ef4444, "Loss / stop color", group = G_VIEW, display = display.none)
+bool runChecks = input.bool(true, "Run built-in engine scenario checks", group = G_TEST, display = display.none)
+
+// Appended input IDs preserve existing custom settings. Grouping keeps research
+// controls beside the date inputs in the first section of the Settings dialog.
+string researchPreset = input.string("Auto / symbol", "Research entry preset", options = ["Auto / symbol", "Custom", "Baseline", "Mid-zone", "Deep-zone", "Zone-edge", "Deep / zero offset", "Deep / 10pt offset", "Deep / nearer TP", "NAS both 20 buffer", "NAS both 30 buffer", "NAS both shallow", "NAS both middle target", "NAS trend 20", "NAS trend 50", "NAS trend 100", "NAS trend 200", "Gold balanced", "Gold deep", "Gold wide", "Gold original targets", "Gold both 5", "Gold both 10", "Gold both 5 nearer", "Gold both 5 original", "Gold both shallow", "Gold trend 20", "Gold trend 50", "Gold trend 100", "Gold trend 200", "Gold trend target1 200", "Gold trend target15 200", "Gold trend entry15 200", "Gold trend target175 200", "Gold trend target19 200", "Gold trend shortbuf2 200", "Gold trend shortbuf10 200"], tooltip = "Auto chooses gold settings for XAU tickers and the two-sided NASDAQ preset otherwise; it does not change chart timeframe or Strategy Properties. Custom uses the editable zone inputs. Other presets override zone enables, entry fibs, offsets, fixed stop fibs/buffers and targets for reproducible comparisons. Presets are research candidates, not profit guarantees.", group = G_TIME, display = display.none)
+string evaluationPeriod = input.string("Full sample", "Research evaluation period", options = ["Full sample", "Training", "Holdout", "Gold 2025 validation", "Gold 2025–26"], tooltip = "Training permits entries before the split and closes remaining positions at the split. Holdout starts flat at the split. Gold 2025 validation tests the previous calendar year, starting flat and flattening at year-end. Full sample uses ordinary backtest dates and the Gold research start.", group = G_TIME, display = display.none)
+int splitDate = input.time(timestamp("01 Jul 2026 00:00 +0100"), "Research holdout starts", group = G_TIME, display = display.none)
+bool showRR = input.bool(true, "R:R inside green reward box", group = G_VIEW, display = display.none)
+color rrColor = input.color(#065f46, "R:R text color", group = G_VIEW, display = display.none)
+int rrMinBars = input.int(3, "Minimum reward-box width for R:R (chart bars)", minval = 1, maxval = 10, tooltip = "Visual width only: short/same-bar trades keep a readable reward box. Native entry/exit markers and accounting retain their actual times.", group = G_VIEW, display = display.none)
+
+int goldStartDate = input.time(timestamp("01 Jan 2026 00:00 +0100"), "Gold research start", group = G_TIME, display = display.none)
+int goldSplitDate = input.time(timestamp("01 Oct 2026 00:00 +0100"), "Gold research later period starts", group = G_TIME, display = display.none)
+string goldAutoDays = input.string("2346", "Gold Auto weekdays: 1 Sun ... 7 Sat", tooltip = "Auto profile applies this gold-specific weekday filter; default Mon/Tue/Wed/Fri. Manual presets use the general weekday input.", group = G_TIME, display = display.none)
+
+// Auto changes zone parameters only. The chart timeframe and native Strategy
+// Properties (capital, commission, slippage) remain explicit user controls.
+bool goldAuto = researchPreset == "Auto / symbol" and str.contains(str.upper(syminfo.ticker), "XAU")
+if researchPreset == "Auto / symbol"
+    researchPreset := goldAuto ? "Gold trend target175 200" : "NAS trend 100"
+    if goldAuto
+        days := goldAutoDays
+
+if researchPreset != "Custom"
+    aOn := researchPreset != "Deep / short only"
+    bOn := researchPreset != "Deep / short only"
+    cOn := researchPreset != "Deep / long only" and not str.startswith(researchPreset, "Long /")
+    aEntry := (researchPreset == "Mid-zone" or researchPreset == "Long / mid-zone") ? -0.285 : (researchPreset == "Zone-edge" or researchPreset == "Long / zone-edge") ? -0.4 : (researchPreset == "Baseline" or researchPreset == "Long / baseline") ? -0.17 : -0.35
+    cEntry := researchPreset == "Mid-zone" ? 2.125 : researchPreset == "Zone-edge" ? 2.25 : researchPreset == "Baseline" ? 2 : 2.2
+    bEntry := -2
+    aStop := -0.4
+    bStop := -2.25
+    cStop := 2.25
+    aTarget := (researchPreset == "Deep / nearer TP" or researchPreset == "Long / nearer TP") ? 1 : 2
+    bTarget := -0.4
+    cTarget := researchPreset == "Deep / nearer TP" ? 0 : -0.17
+    float presetOffset = (researchPreset == "Deep / zero offset" or researchPreset == "Long / zero offset") ? 0 : researchPreset == "Deep / 10pt offset" ? 10 : 5
+    aOffset := presetOffset
+    bOffset := presetOffset
+    cOffset := presetOffset
+    aBuffer := 10
+    bBuffer := 10
+    cBuffer := 10
+
+// Additional two-sided NASDAQ research cases.
+if str.startswith(researchPreset, "NAS both ") or str.startswith(researchPreset, "NAS trend ")
+    aOn := true
+    bOn := true
+    cOn := true
+    aEntry := researchPreset == "NAS both shallow" ? 0 : -0.35
+    cEntry := researchPreset == "NAS both shallow" ? 1 : 2.2
+    aTarget := researchPreset == "NAS both middle target" ? 0.5 : 1
+    cTarget := researchPreset == "NAS both middle target" ? 0.5 : 0
+    float nasBuffer = researchPreset == "NAS both 20 buffer" or str.startswith(researchPreset, "NAS trend ") ? 20 : researchPreset == "NAS both 30 buffer" ? 30 : 10
+    aBuffer := nasBuffer
+    bBuffer := nasBuffer
+    cBuffer := nasBuffer
+
+// Gold offsets/buffers are price points ($ per oz), rather than NASDAQ points.
+if str.startswith(researchPreset, "Gold ")
+    bool deepGold = str.contains(researchPreset, "deep")
+    bool shortGold = researchPreset == "Gold short" or researchPreset == "Gold deep short"
+    bool longGold = researchPreset == "Gold long" or researchPreset == "Gold deep long" or str.startswith(researchPreset, "Gold long ")
+    aOn := not shortGold
+    bOn := not shortGold
+    cOn := not longGold
+    aEntry := (researchPreset == "Gold long fib zero" or researchPreset == "Gold both shallow") ? 0 : deepGold ? -0.35 : -0.17
+    bEntry := -2
+    cEntry := researchPreset == "Gold trend entry15 200" ? 1.5 : researchPreset == "Gold both shallow" ? 1 : deepGold ? 2.2 : 2
+    aTarget := (researchPreset == "Gold long nearer" or researchPreset == "Gold both 5 nearer" or str.startswith(researchPreset, "Gold trend ")) ? 0.5 : (researchPreset == "Gold original targets" or researchPreset == "Gold both 5 original") ? 2 : 1
+    bTarget := -0.4
+    cTarget := researchPreset == "Gold trend target175 200" ? 1.75 : researchPreset == "Gold trend target19 200" ? 1.9 : researchPreset == "Gold trend target1 200" ? 1 : researchPreset == "Gold trend target15 200" or str.contains(researchPreset, "shortbuf") ? 1.5 : (researchPreset == "Gold original targets" or researchPreset == "Gold both 5 original") ? -0.17 : researchPreset == "Gold both 5 nearer" or str.startswith(researchPreset, "Gold trend ") ? 0.5 : 0
+    float goldOffset = researchPreset == "Gold wide" ? 0.5 : 0.25
+    float goldBuffer = str.startswith(researchPreset, "Gold trend ") or researchPreset == "Gold both 5" or researchPreset == "Gold both 5 nearer" or researchPreset == "Gold both 5 original" or researchPreset == "Gold both shallow" ? 5.0 : researchPreset == "Gold both 10" ? 10.0 : researchPreset == "Gold long buffer 2" ? 2.0 : researchPreset == "Gold long buffer 5" ? 5.0 : researchPreset == "Gold long buffer 10" ? 10.0 : researchPreset == "Gold wide" ? 1.0 : 0.5
+    aOffset := goldOffset
+    bOffset := goldOffset
+    cOffset := goldOffset
+    aBuffer := goldBuffer
+    bBuffer := goldBuffer
+    cBuffer := researchPreset == "Gold trend shortbuf2 200" ? 2 : researchPreset == "Gold trend shortbuf10 200" ? 10 : goldBuffer
+
+if str.startswith(researchPreset, "Gold ")
+    if evaluationPeriod == "Gold 2025 validation"
+        fromDate := math.max(fromDate, timestamp("01 Jan 2025 00:00 +0100"))
+        toDate := math.min(toDate, timestamp("01 Jan 2026 00:00 +0100") - 1)
+    else if evaluationPeriod == "Gold 2025–26"
+        fromDate := math.max(fromDate, timestamp("01 Jan 2025 00:00 +0100"))
+    else
+        fromDate := math.max(fromDate, goldStartDate)
+    splitDate := goldSplitDate
+
+if evaluationPeriod == "Training"
+    toDate := math.min(toDate, splitDate - 1)
+else if evaluationPeriod == "Holdout"
+    fromDate := math.max(fromDate, splitDate)
+
+float unit = distanceUnit == "Ticks" ? syminfo.mintick : 1.0
+float pointValue = valueOverride > 0 ? valueOverride : math.max(nz(syminfo.pointvalue, 1), 0.00000001)
+float qtyStep = qtyOverride > 0 ? qtyOverride : math.max(nz(syminfo.mincontract, 1), 0.00000001)
+// Optional direction filter for the two-sided research profiles. It uses the
+// confirmed gap candle and its same-timeframe EMA at setup lock; no future data.
+bool trendFilter = str.startswith(researchPreset, "Gold trend ") or str.startswith(researchPreset, "NAS trend ")
+float ema20 = ta.ema(close, 20)
+float ema50 = ta.ema(close, 50)
+float ema100 = ta.ema(close, 100)
+float ema200 = ta.ema(close, 200)
+float trendEma = str.endswith(researchPreset, "20") ? ema20 : str.endswith(researchPreset, "50") ? ema50 : str.endswith(researchPreset, "100") ? ema100 : ema200
+
+string textSize = sizeChoice == "Tiny" ? size.tiny : sizeChoice == "Normal" ? size.normal : size.small
+string lineStyle = styleChoice == "Solid" ? line.style_solid : styleChoice == "Dotted" ? line.style_dotted : line.style_dashed
+
+f_minutes(string s, bool endPart) =>
+    int at = endPart ? 5 : 0
+    int(str.tonumber(str.substring(s, at, at + 2))) * 60 + int(str.tonumber(str.substring(s, at + 2, at + 4)))
+
+// Calendar timestamps, never +24h milliseconds: this preserves DST transitions.
+f_at(int base, int minute, int dayOffset) =>
+    timestamp(tz, year(base, tz), month(base, tz), dayofmonth(base, tz) + dayOffset, int(minute / 60), minute % 60)
+
+f_schedule(int stamp) =>
+    int ts = f_minutes(tokyo, false)
+    int te = f_minutes(tokyo, true)
+    int ls = f_minutes(london, false)
+    int le = f_minutes(london, true)
+    int today = f_at(stamp, ts, 0)
+    int start = stamp >= today ? today : f_at(stamp, ts, -1)
+    int end = f_at(start, te, te <= ts ? 1 : 0)
+    int ls0 = f_at(end, ls, 0)
+    int lock = ls0 > end ? ls0 : f_at(end, ls, 1)
+    int le0 = f_at(lock, le, 0)
+    int londonEnd = le0 > lock ? le0 : f_at(lock, le, 1)
+    int nextStart = f_at(start, ts, 1)
+    int expires = f_at(start, te, (te <= ts ? 1 : 0) + 1)
+    [start, end, lock, londonEnd, nextStart, expires]
+
+f_price(float lo, float hi, float level) =>
+    lo + (hi - lo) * level
+
+f_round(float price) =>
+    math.round_to_mintick(price)
+
+f_target(int direction, float entry, float fib, float boundary) =>
+    bool fibOK = direction * (fib - entry) > 0
+    bool boundaryOK = not na(boundary) and direction * (boundary - entry) > 0
+    fibOK and boundaryOK ? (direction == 1 ? math.min(fib, boundary) : math.max(fib, boundary)) : fibOK ? fib : boundaryOK ? boundary : na
+
+f_rr(int direction, float entry, float stop, float target) =>
+    float risk = direction * (entry - stop)
+    float reward = direction * (target - entry)
+    risk > 0 and reward > 0 ? reward / risk : na
+
+f_can_enter(int direction, float position) =>
+    position == 0 or (position > 0 ? direction == 1 : direction == -1)
+
+f_quantity(float equityInSymbol, float entry, float stop) =>
+    float perUnit = math.abs(entry - stop) * pointValue + costAllowance
+    perUnit > 0 and equityInSymbol > 0 ? math.floor((equityInSymbol * riskPct / 100 / perUnit) / qtyStep + 1e-10) * qtyStep : 0.0
+
+type Art
+    array<line> lines
+    array<box> boxes
+    array<label> labels
+    bool retained = true
+
+method erase(Art this) =>
+    this.retained := false
+    for x in this.lines
+        line.delete(x)
+    for x in this.boxes
+        box.delete(x)
+    for x in this.labels
+        label.delete(x)
+
+method ln(Art this, int x1, float y1, int x2, float y2, color col, string style) =>
+    line x = line.new(x1, y1, x2, y2, xloc = xloc.bar_time, color = col, style = style, width = lineWidth)
+    this.lines.push(x)
+    x
+
+method bx(Art this, int left, float top, int right, float bottom, color col, int transp) =>
+    box x = box.new(left, top, right, bottom, xloc = xloc.bar_time, border_color = col, border_width = lineWidth, border_style = lineStyle, bgcolor = color.new(col, transp))
+    this.boxes.push(x)
+    x
+
+method lb(Art this, int x, float y, string content, color col, string style) =>
+    label out = na
+    if labelsOn and this.retained
+        out := label.new(x, y, content, xloc = xloc.bar_time, color = color.new(col, 85), textcolor = col, style = style, size = textSize)
+        this.labels.push(out)
+    out
+
+f_art() =>
+    Art.new(array.new<line>(), array.new<box>(), array.new<label>())
+
+type Setup
+    int id
+    int opens
+    int expires
+    float hi
+    float lo
+    float tokyoHi
+    float tokyoLo
+    bool spent = false
+    string state = "Armed"
+    array<float> entries
+    array<float> stops
+    array<float> targets
+    array<bool> enabled
+    Art art
+    array<line> extendLines
+    array<box> extendBoxes
+    array<label> extendLabels
+
+method eligible(Setup this, int stamp) =>
+    not this.spent and stamp >= this.opens and stamp < this.expires
+
+type NativePlan
+    string id
+    int setupId
+    int zone
+    int direction
+    int opens
+    int expires
+    float trigger
+    float stop
+    float target
+    float qty = 0
+    bool entered = false
+    bool done = false
+    int enteredAt = na
+    int entryBar = na
+    float actualEntry = na
+    Art art
+    line entryLine = na
+    line stopLine = na
+    line targetLine = na
+    box riskBox = na
+    box rewardBox = na
+
+f_plan_index(array<NativePlan> plans, string id) =>
+    int found = -1
+    if plans.size() > 0
+        for n = 0 to plans.size() - 1
+            if plans.get(n).id == id
+                found := n
+    found
+
+method markEntry(NativePlan this, int stamp, int entryBar, float price, float qty) =>
+    if not this.entered
+        this.entered := true
+        this.enteredAt := stamp
+        this.entryBar := entryBar
+        this.actualEntry := price
+        this.qty := qty
+        if tradesOn and this.art.retained
+            this.entryLine := this.art.ln(stamp, price, time_close, price, this.direction == 1 ? profitColor : cColor, line.style_solid)
+            this.stopLine := this.art.ln(stamp, this.stop, time_close, this.stop, lossColor, line.style_dotted)
+            this.targetLine := this.art.ln(stamp, this.target, time_close, this.target, profitColor, line.style_dotted)
+            this.riskBox := this.art.bx(stamp, math.max(price, this.stop), time_close, math.min(price, this.stop), lossColor, 90)
+            this.rewardBox := this.art.bx(stamp, math.max(price, this.target), time_close, math.min(price, this.target), profitColor, 92)
+            if showRR
+                float rr = f_rr(this.direction, price, this.stop, this.target)
+                box.set_text(this.rewardBox, na(rr) ? "R:R —" : "R:R 1:" + str.tostring(rr, "0.00"))
+                box.set_text_color(this.rewardBox, rrColor)
+                box.set_text_size(this.rewardBox, textSize)
+                box.set_text_halign(this.rewardBox, text.align_center)
+                box.set_text_valign(this.rewardBox, text.align_center)
+            this.art.lb(stamp, price, (this.zone == 0 ? "A LONG" : this.zone == 1 ? "B LONG" : "C SHORT") + (pricesOn ? "\nE " + str.tostring(price, format.mintick) + " SL " + str.tostring(this.stop, format.mintick) + "\nTP " + str.tostring(this.target, format.mintick) : ""), this.direction == 1 ? profitColor : cColor, this.direction == 1 ? label.style_label_up : label.style_label_down)
+
+method extendTrade(NativePlan this, int right) =>
+    if not na(this.entryLine) and this.art.retained
+        line.set_x2(this.entryLine, right)
+        line.set_x2(this.stopLine, right)
+        line.set_x2(this.targetLine, right)
+        int boxRight = showRR ? math.max(right, this.enteredAt + int(timeframe.in_seconds() * 1000) * rrMinBars) : right
+        box.set_right(this.riskBox, boxRight)
+        box.set_right(this.rewardBox, boxRight)
+
+f_native_message(NativePlan p, string event) =>
+    "TLF " + event + " " + p.id + " | " + syminfo.ticker + " | trigger " + str.tostring(p.trigger, format.mintick) + " SL " + str.tostring(p.stop, format.mintick) + " TP " + str.tostring(p.target, format.mintick) + " qty " + str.tostring(p.qty)
+
+f_setup(int id, int lock, int expires, float lo, float hi, float th, float tl, Art art) =>
+    array<float> e = array.from(f_round(f_price(lo, hi, aEntry) + aOffset * unit), f_round(f_price(lo, hi, bEntry) + bOffset * unit), f_round(f_price(lo, hi, cEntry) - cOffset * unit))
+    array<float> s = array.from(f_round(f_price(lo, hi, aStop) - aBuffer * unit), f_round(f_price(lo, hi, bStop) - bBuffer * unit), f_round(f_price(lo, hi, cStop) + cBuffer * unit))
+    array<float> p = array.from(f_round(f_price(lo, hi, aTarget)), f_round(f_price(lo, hi, bTarget)), f_round(f_price(lo, hi, cTarget)))
+    Setup.new(id = id, opens = lock, expires = expires, hi = hi, lo = lo, tokyoHi = th, tokyoLo = tl, entries = e, stops = s, targets = p, enabled = array.from(aOn, bOn, cOn), art = art, extendLines = array.new<line>(), extendBoxes = array.new<box>(), extendLabels = array.new<label>())
+
+method fibLine(Setup this, float level, color col, string prefix) =>
+    float y = f_price(this.lo, this.hi, level)
+    this.extendLines.push(this.art.ln(this.opens, y, this.opens, y, col, lineStyle))
+    label lbl = this.art.lb(this.opens, y, prefix + str.tostring(level) + (pricesOn ? " (" + str.tostring(y, format.mintick) + ")" : ""), col, label.style_label_left)
+    if not na(lbl)
+        this.extendLabels.push(lbl)
+
+method drawSetup(Setup this, int hiTime, int loTime) =>
+    if fibOn
+        if anchorsOn
+            this.fibLine(0, anchorColor, "")
+            this.fibLine(1, anchorColor, "")
+            this.art.ln(hiTime, this.hi, loTime, this.lo, anchorColor, line.style_solid)
+        array<float> entries = array.from(aEntry, bEntry, cEntry)
+        array<float> stops = array.from(aStop, bStop, cStop)
+        array<color> colors = array.from(aColor, bColor, cColor)
+        array<bool> visible = array.from(aShow, bShow, cShow)
+        for z = 0 to 2
+            if visible.get(z)
+                color col = colors.get(z)
+                this.fibLine(entries.get(z), col, "")
+                this.fibLine(stops.get(z), anchorColor, "")
+                float p1 = f_price(this.lo, this.hi, entries.get(z))
+                float p2 = f_price(this.lo, this.hi, stops.get(z))
+                this.extendBoxes.push(this.art.bx(this.opens, math.max(p1, p2), this.opens, math.min(p1, p2), col, zoneTransp))
+    if tokyoHLOn
+        this.extendLines.push(this.art.ln(this.opens, this.tokyoHi, this.opens, this.tokyoHi, tokyoColor, line.style_dotted))
+        this.extendLines.push(this.art.ln(this.opens, this.tokyoLo, this.opens, this.tokyoLo, tokyoColor, line.style_dotted))
+
+method extendSetup(Setup this, int right) =>
+    int end = math.min(right, this.expires)
+    for x in this.extendLines
+        line.set_x2(x, end)
+    for x in this.extendBoxes
+        box.set_right(x, end)
+    for x in this.extendLabels
+        label.set_x(x, end)
+
+f_check(bool condition, string message) =>
+    if not condition
+        runtime.error("Native strategy check failed: " + message)
+
+f_checks() =>
+    f_check(f_rr(1, 100, 90, 160) == 6, "long planned R:R")
+    f_check(f_rr(-1, 100, 110, 75) == 2.5, "short planned R:R")
+    f_check(na(f_rr(1, 100, 100, 120)) and na(f_rr(1, 100, 110, 120)), "invalid / zero risk has no R:R")
+    f_check(f_target(1, 100, 140, 120) == 120, "nearest Tokyo high")
+    f_check(f_target(1, 100, 120, 140) == 120, "nearest upper fib")
+    f_check(f_target(-1, 120, 80, 100) == 100, "nearest Tokyo low")
+    f_check(f_target(1, 100, 120, 90) == 120, "ignore boundary behind entry")
+    f_check(na(f_target(1, 100, 90, 80)), "no invalid target")
+    f_check(f_can_enter(1, 0) and f_can_enter(-1, 0), "either side when flat")
+    f_check(f_can_enter(1, 1) and not f_can_enter(-1, 1), "no short reversal of long")
+    f_check(f_can_enter(-1, -1) and not f_can_enter(1, -1), "no long reversal of short")
+    float q = f_quantity(100000, 100, 90)
+    f_check(q * (10 * pointValue + costAllowance) <= 100000 * riskPct / 100 + 0.001, "risk quantity rounds down")
+    f_check(f_quantity(0, 100, 90) == 0, "no risk with exhausted equity")
+    if aEntry == -0.17 and aStop == -0.4 and aOffset == 5 and aBuffer == 10 and distanceUnit == "Price points"
+        Setup example = f_setup(0, 1, 2, 29156.8, 29246.3, 30000, 28000, f_art())
+        f_check(math.abs(example.entries.get(0) - 29146.585) <= syminfo.mintick / 2 + 0.00001, "shifted long entry")
+        f_check(math.abs(example.stops.get(0) - 29111.0) <= syminfo.mintick / 2 + 0.00001, "buffered long stop")
+    if tz == "GMT+1" and tokyo == "0000-0600" and london == "0800-1700"
+        [a, b, c, d, e, f] = f_schedule(timestamp("27 Oct 2026 08:00 +0000"))
+        f_check(hour(a, "Asia/Kolkata") == 4 and minute(a, "Asia/Kolkata") == 30, "Tokyo starts 04:30 IST")
+        f_check(hour(b, "Asia/Kolkata") == 10 and minute(b, "Asia/Kolkata") == 30, "Tokyo ends 10:30 IST")
+        f_check(hour(c, "Asia/Kolkata") == 12 and minute(c, "Asia/Kolkata") == 30, "London starts 12:30 IST")
+        f_check(hour(d, "Asia/Kolkata") == 21 and minute(d, "Asia/Kolkata") == 30, "London ends 21:30 IST")
+        f_check(f - b == 24 * 3600000, "next Tokyo calendar expiry")
+    true
+
+if barstate.isfirst
+    if fromDate >= toDate
+        runtime.error("Backtest start must precede the last entry date.")
+    if str.length(days) == 0
+        runtime.error("Select at least one weekday (1 Sunday through 7 Saturday).")
+    for d = 0 to str.length(days) - 1
+        if not str.contains("1234567", str.substring(days, d, d + 1))
+            runtime.error("Weekdays must contain only digits 1 through 7.")
+    if runChecks
+        f_checks()
+
+var array<Art> artHistory = array.new<Art>()
+var Art cycleArt = na
+var Setup pending = na
+var int cycleId = na
+var float tokyoHi = na
+var float tokyoLo = na
+var float gapHi = na
+var float gapLo = na
+var int gapHiTime = na
+var int gapLoTime = na
+var int tokyoCursor = na
+var int gapCursor = na
+var bool tokyoComplete = false
+var bool cycleBad = false
+var bool locked = false
+var box tokyoBox = na
+var box londonBox = na
+var box gapBox = na
+var label tokyoLabel = na
+var label londonLabel = na
+var int cycles = 0
+var int skipped = 0
+var array<NativePlan> plans = array.new<NativePlan>()
+var int processedClosed = 0
+var int lastBuildBar = na
+var int consumedSetup = na
+var string status = "Waiting for complete Tokyo / gap"
+var string lastSkip = "None"
+array<string> messages = array.new<string>()
+bool eventLock = false
+bool validTF = timeframe.isintraday and chart.is_standard
+
+// Only confirmed chart-close executions rebuild ranges or refresh orders.
+// Pre-placed native brackets/OCA groups still execute intrabar in the broker.
+bool regularClose = barstate.isconfirmed and (na(lastBuildBar) or lastBuildBar != bar_index)
+
+// Reconcile fills/closed trades exclusively from the native broker emulator.
+if strategy.closedtrades > processedClosed
+    for j = processedClosed to strategy.closedtrades - 1
+        string id = strategy.closedtrades.entry_id(j)
+        int found = f_plan_index(plans, id)
+        if found >= 0
+            NativePlan p = plans.get(found)
+            p.markEntry(strategy.closedtrades.entry_time(j), strategy.closedtrades.entry_bar_index(j), strategy.closedtrades.entry_price(j), math.abs(strategy.closedtrades.size(j)))
+            if not na(pending) and p.setupId == pending.id
+                consumedSetup := p.setupId
+            p.done := true
+            p.extendTrade(strategy.closedtrades.exit_time(j))
+            if tradesOn
+                p.art.lb(strategy.closedtrades.exit_time(j), strategy.closedtrades.exit_price(j), (p.zone == 0 ? "A " : p.zone == 1 ? "B " : "C ") + strategy.closedtrades.exit_comment(j) + "\nP/L " + str.tostring(strategy.closedtrades.profit(j), "#.##"), strategy.closedtrades.profit(j) >= 0 ? profitColor : lossColor, label.style_label_left)
+    processedClosed := strategy.closedtrades
+
+if strategy.opentrades > 0
+    for j = 0 to strategy.opentrades - 1
+        int found = f_plan_index(plans, strategy.opentrades.entry_id(j))
+        if found >= 0
+            NativePlan p = plans.get(found)
+            p.markEntry(strategy.opentrades.entry_time(j), strategy.opentrades.entry_bar_index(j), strategy.opentrades.entry_price(j), math.abs(strategy.opentrades.size(j)))
+            if not na(pending) and p.setupId == pending.id
+                consumedSetup := p.setupId
+
+if not na(pending) and consumedSetup == pending.id
+    pending.spent := true
+    pending.state := "First eligible order filled"
+    status := pending.state
+
+[ts, te, lockAt, londonEnd, nextTS, expiresAt] = f_schedule(time)
+
+if regularClose
+    lastBuildBar := bar_index
+    if na(cycleId) or cycleId != ts
+        cycleId := ts
+        cycleArt := f_art()
+        artHistory.push(cycleArt)
+        if artHistory.size() > history
+            Art oldArt = artHistory.shift()
+            oldArt.erase()
+        tokyoHi := na
+        tokyoLo := na
+        gapHi := na
+        gapLo := na
+        tokyoCursor := ts
+        gapCursor := te
+        tokyoComplete := false
+        cycleBad := not validTF or lockAt >= nextTS or londonEnd > nextTS
+        locked := false
+        tokyoBox := na
+        londonBox := na
+        gapBox := na
+        tokyoLabel := na
+        londonLabel := na
+        if cycleBad
+            status := validTF ? "Invalid session order: Tokyo -> gap -> London before next Tokyo" : "Use standard intraday candles"
+    bool touchesTokyo = time < te and time_close > ts
+    bool touchesGap = time < lockAt and time_close > te
+    if (touchesTokyo and (time < ts or time_close > te)) or (touchesGap and (time < te or time_close > lockAt))
+        cycleBad := true
+        lastSkip := "Chart candle straddles a Tokyo / range boundary"
+    if time >= ts and time < te and time_close <= te
+        if time != tokyoCursor
+            cycleBad := true
+            lastSkip := "Incomplete Tokyo chart data"
+        tokyoCursor := time_close
+        tokyoHi := na(tokyoHi) ? high : math.max(tokyoHi, high)
+        tokyoLo := na(tokyoLo) ? low : math.min(tokyoLo, low)
+        if sessionsOn
+            if na(tokyoBox)
+                tokyoBox := cycleArt.bx(ts, tokyoHi, time_close, tokyoLo, tokyoColor, sessionTransp)
+                tokyoLabel := cycleArt.lb(ts, tokyoLo, "Tokyo", tokyoColor, label.style_label_upper_left)
+            box.set_top(tokyoBox, tokyoHi)
+            box.set_bottom(tokyoBox, tokyoLo)
+            box.set_right(tokyoBox, time_close)
+            if not na(tokyoLabel)
+                label.set_y(tokyoLabel, tokyoLo)
+        if time_close == te
+            tokyoComplete := not cycleBad and tokyoCursor == te
+            status := tokyoComplete ? "Building Tokyo-London gap" : "Skipping incomplete Tokyo cycle"
+    if time >= te and time < lockAt and time_close <= lockAt
+        if time != gapCursor
+            cycleBad := true
+            lastSkip := "Incomplete gap chart data"
+        gapCursor := time_close
+        if na(gapHi) or high > gapHi
+            gapHi := high
+            gapHiTime := time
+        if na(gapLo) or low < gapLo
+            gapLo := low
+            gapLoTime := time
+        if gapOn
+            if na(gapBox)
+                gapBox := cycleArt.bx(te, gapHi, time_close, gapLo, gapColor, sessionTransp)
+            box.set_top(gapBox, gapHi)
+            box.set_bottom(gapBox, gapLo)
+            box.set_right(gapBox, time_close)
+    // Lock from the final gap bar's confirmed close, so the London opening bar
+    // is eligible. No use of the London candle to construct the anchors.
+    if not locked and time_close >= lockAt
+        locked := true
+        bool weekdayOK = str.contains(days, str.tostring(dayofweek(ts, tz)))
+        bool dateOK = lockAt >= fromDate and lockAt <= toDate
+        if weekdayOK and dateOK
+            cycles += 1
+            if validTF and not cycleBad and tokyoComplete and gapCursor == lockAt and not na(gapHi) and gapHi > gapLo
+                pending := f_setup(ts, lockAt, expiresAt, gapLo, gapHi, tokyoHi, tokyoLo, cycleArt)
+                pending.drawSetup(gapHiTime, gapLoTime)
+                consumedSetup := na
+                bool anyEligible = false
+                for z = 0 to 2
+                    int direction = z == 2 ? -1 : 1
+                    float entry = pending.entries.get(z)
+                    float stop = pending.stops.get(z)
+                    float target = f_target(direction, entry, pending.targets.get(z), direction == 1 ? pending.tokyoHi : pending.tokyoLo)
+                    bool trendOK = not trendFilter or (not na(trendEma) and (direction == 1 ? close > trendEma : close < trendEma))
+                    bool sideOK = trendOK and f_can_enter(direction, strategy.position_size) and (overlap or strategy.opentrades == 0)
+                    bool enabled = pending.enabled.get(z) and sideOK and strategy.opentrades < maxOpen and direction * (entry - stop) > 0 and not na(target)
+                    pending.enabled.set(z, enabled)
+                    if enabled
+                        string id = "TL-" + str.tostring(ts) + "-" + (z == 0 ? "A" : z == 1 ? "B" : "C")
+                        plans.push(NativePlan.new(id = id, setupId = ts, zone = z, direction = direction, opens = lockAt, expires = expiresAt, trigger = entry, stop = stop, target = target, art = cycleArt))
+                        anyEligible := true
+                if not anyEligible
+                    pending.spent := true
+                    skipped += 1
+                    lastSkip := "No eligible zone: position direction / limit / bracket"
+                status := anyEligible ? "Native OCA orders armed" : lastSkip
+                eventLock := true
+                messages.push("TLF RANGE LOCK | " + str.format_time(lockAt, "yyyy-MM-dd HH:mm", tz) + " | H " + str.tostring(gapHi, format.mintick) + " L " + str.tostring(gapLo, format.mintick))
+            else
+                skipped += 1
+                lastSkip := cycleBad ? (lastSkip == "None" ? "Incomplete / misaligned session cycle" : lastSkip) : not tokyoComplete ? "Incomplete Tokyo session" : gapCursor != lockAt ? "Incomplete gap" : "Zero / unavailable gap range"
+                status := "Skipped: " + lastSkip
+    if time >= lockAt and time < londonEnd
+        if sessionsOn
+            if na(londonBox)
+                londonBox := cycleArt.bx(lockAt, high, math.min(time_close, londonEnd), low, londonColor, sessionTransp)
+                londonLabel := cycleArt.lb(lockAt, low, "London", londonColor, label.style_label_upper_left)
+            box.set_top(londonBox, math.max(box.get_top(londonBox), high))
+            box.set_bottom(londonBox, math.min(box.get_bottom(londonBox), low))
+            box.set_right(londonBox, math.min(time_close, londonEnd))
+            if not na(londonLabel)
+                label.set_y(londonLabel, box.get_bottom(londonBox))
+
+bool weekendClose = regularClose and session.islastbar and dayofweek(time, tz) == dayofweek.friday
+
+// Expiry is cancelled at the LAST eligible candle's close, before the first
+// out-of-window tick. Cancelling an entry never cancels an older filled bracket.
+if not na(pending)
+    pending.extendSetup(time_close)
+    if regularClose and (time_close >= pending.expires or weekendClose) and not pending.spent
+        pending.spent := true
+        pending.state := "Expired unfilled"
+        status := pending.state
+
+if plans.size() > 0
+    for i = 0 to plans.size() - 1
+        NativePlan p = plans.get(i)
+        if not p.done
+            if p.entered
+                bool tpActive = not conservative or p.entryBar < bar_index or regularClose
+                strategy.exit("X-" + p.id, from_entry = p.id, stop = p.stop, limit = tpActive ? p.target : na, comment_loss = "SL", comment_profit = "TP", alert_loss = f_native_message(p, "SL"), alert_profit = f_native_message(p, "TP"))
+                p.extendTrade(time_close)
+            else
+                bool used = consumedSetup == p.setupId or (not na(pending) and pending.id == p.setupId and pending.spent)
+                bool expired = weekendClose or time >= p.expires or (regularClose and time_close >= p.expires) or (regularClose and time_close > toDate)
+                if used or expired
+                    strategy.cancel(p.id)
+                    strategy.cancel("X-" + p.id)
+                    p.done := true
+                else if regularClose and validTF and time_close >= p.opens and time_close < p.expires and time_close >= fromDate and time_close <= toDate
+                    if f_can_enter(p.direction, strategy.position_size) and strategy.opentrades < maxOpen and (overlap or strategy.opentrades == 0)
+                        float equityInSymbol = strategy.convert_to_symbol(strategy.equity)
+                        p.qty := f_quantity(equityInSymbol, p.trigger, p.stop)
+                        if p.qty >= qtyStep
+                            bool returnSide = p.direction == 1 ? close < p.trigger : close > p.trigger
+                            // Normal approach: resting limit. Already beyond a level:
+                            // stop-limit waits for a return without a marketable order.
+                            strategy.entry(p.id, p.direction == 1 ? strategy.long : strategy.short, qty = p.qty, limit = p.trigger, stop = returnSide ? p.trigger : na, oca_name = "OCA-" + str.tostring(p.setupId), oca_type = strategy.oca.cancel, comment = p.zone == 0 ? "A LONG" : p.zone == 1 ? "B LONG" : "C SHORT", alert_message = f_native_message(p, "ENTRY"))
+                            strategy.exit("X-" + p.id, from_entry = p.id, stop = p.stop, limit = conservative ? na : p.target, comment_loss = "SL", comment_profit = "TP", alert_loss = f_native_message(p, "SL"), alert_profit = f_native_message(p, "TP"))
+                        else
+                            strategy.cancel(p.id)
+                            strategy.cancel("X-" + p.id)
+                            lastSkip := "Risk quantity below instrument minimum"
+                    else
+                        strategy.cancel(p.id)
+                        strategy.cancel("X-" + p.id)
+                        p.done := true
+                        status := "Skipped pending zone: native position restriction"
+    for i = plans.size() - 1 to 0
+        if plans.get(i).done
+            plans.remove(i)
+
+// Research-only split liquidation prevents training positions from leaking
+// outcomes from the holdout period. Production Full sample behavior is unchanged.
+if regularClose and (evaluationPeriod == "Training" or evaluationPeriod == "Gold 2025 validation") and time_close > toDate and strategy.position_size != 0
+    strategy.close_all(comment = "Research split", immediately = true, alert_message = "TLF research training-window close")
+
+if regularClose and alertsOn and messages.size() > 0
+    alert(array.join(messages, "\n") + "\nNATIVE STRATEGY / " + tz, alert.freq_once_per_bar_close)
+
+plot(strategy.equity, "Native strategy equity", display = display.data_window)
+plot(strategy.netprofit, "Native net profit", display = display.data_window)
+plot(strategy.opentrades, "Native open trades", display = display.data_window)
+plot(strategy.closedtrades, "Native closed trades", display = display.data_window)
+plot(strategy.max_drawdown, "Native maximum drawdown", display = display.data_window)
+plot(not na(pending) ? pending.hi : na, "Locked range high", display = display.data_window)
+plot(not na(pending) ? pending.lo : na, "Locked range low", display = display.data_window)
+plot(not na(pending) ? pending.entries.get(0) : na, "A shifted entry", display = display.data_window)
+plot(not na(pending) ? pending.entries.get(1) : na, "B shifted entry", display = display.data_window)
+plot(not na(pending) ? pending.entries.get(2) : na, "C shifted entry", display = display.data_window)
+
+string pos = dashboardPosition == "Top left" ? position.top_left : dashboardPosition == "Bottom right" ? position.bottom_right : dashboardPosition == "Bottom left" ? position.bottom_left : position.top_right
+var table dash = table.new(pos, 2, 13, bgcolor = color.new(#0f172a, 8), frame_color = #334155, frame_width = 1, border_width = 1)
+var table recent = table.new(dashboardPosition == "Bottom left" ? position.bottom_right : position.bottom_left, 5, 6, bgcolor = color.new(#0f172a, 8), frame_color = #334155, frame_width = 1, border_width = 1)
+
+f_cell(table t, int col, int row, string content, color fg) =>
+    table.cell(t, col, row, content, text_color = fg, text_size = textSize, text_halign = col == 0 ? text.align_left : text.align_right)
+
+if barstate.islastconfirmedhistory or (barstate.isrealtime and barstate.isconfirmed)
+    if dashboardOn
+        array<string> names = array.from("TL FIB / NATIVE STRATEGY", "Status", "Session clock / chart TF", "Closed / open trades", "Wins / losses", "Win rate", "Native net profit", "Native equity", "Native max drawdown", "Risk / open-entry cap", "Entry-candle exits", "Last skip", "Checks")
+        array<string> values = array.from("Strategy Tester accounting", status, tz + " / " + timeframe.period, str.tostring(strategy.closedtrades) + " / " + str.tostring(strategy.opentrades), str.tostring(strategy.wintrades) + " / " + str.tostring(strategy.losstrades), strategy.closedtrades > 0 ? str.tostring(100.0 * strategy.wintrades / strategy.closedtrades, "#.##") + "%" : "—", str.tostring(strategy.netprofit, "#,###.##"), str.tostring(strategy.equity, "#,###.##"), str.tostring(strategy.max_drawdown, "#,###.##"), str.tostring(riskPct) + "% / " + str.tostring(maxOpen), conservative ? "SL first; TP after candle close" : "Native intrabar bracket", lastSkip, runChecks ? "PASS / native scenario checks" : "Disabled")
+        for row = 0 to names.size() - 1
+            f_cell(dash, 0, row, names.get(row), #94a3b8)
+            f_cell(dash, 1, row, values.get(row), #e2e8f0)
+    if recentOn
+        array<string> heads = array.from("NATIVE ENTRY", "Entry", "Exit", "Result", "P/L")
+        for col = 0 to 4
+            f_cell(recent, col, 0, heads.get(col), #22d3ee)
+        for row = 1 to 5
+            int j = strategy.closedtrades - row
+            if j >= 0
+                array<string> values = array.from(strategy.closedtrades.entry_id(j), str.tostring(strategy.closedtrades.entry_price(j), format.mintick), str.tostring(strategy.closedtrades.exit_price(j), format.mintick), strategy.closedtrades.exit_comment(j), str.tostring(strategy.closedtrades.profit(j), "#.##"))
+                for col = 0 to 4
+                    f_cell(recent, col, row, values.get(col), strategy.closedtrades.profit(j) >= 0 ? profitColor : lossColor)
+            else
+                for col = 0 to 4
+                    f_cell(recent, col, row, "", #e2e8f0)

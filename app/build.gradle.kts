@@ -1,0 +1,128 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+android {
+    namespace = "com.btcusdt.lab"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "com.aistudio.btcusdtlab.kxmzqr"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = "1.0"
+    }
+
+    signingConfigs {
+        create("debugConfig") {
+            storeFile = file("${rootDir}/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debugConfig")
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
+        debug {
+            signingConfig = signingConfigs.getByName("debugConfig")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        compose = true
+    }
+
+    sourceSets {
+        getByName("main") {
+            assets.directories.add("build/generated/repoAssets")
+        }
+    }
+}
+
+val copyRepoAssets by tasks.registering(Copy::class) {
+    into(file("build/generated/repoAssets"))
+
+    from(rootProject.file(".backups/candles-20261120T041826Z/dist/hourly.json")) {
+        into("data")
+    }
+    from(rootProject.file(".backups/candles-20261120T041826Z/dist/coverage.json")) {
+        into("data")
+    }
+    from(rootProject.file("reports/native-bounded-four-zone-partial-pine-2021-11-18-2026-11-18.json")) {
+        into("data")
+        rename { "selected_run.json" }
+    }
+    from(rootProject.file("reports/selected-preset-summary.json")) {
+        into("data")
+        rename { "selected_summary.json" }
+    }
+    from(rootProject.file("reports/confluence-study.json")) {
+        into("data")
+        rename { "confluence_study.json" }
+    }
+    from(rootProject.file("reports/pretrade-replay-comparison.json")) {
+        into("data")
+        rename { "pretrade_comparison.json" }
+    }
+    from(rootProject.file("reports/intrabar-summary.txt")) {
+        into("data")
+        rename { "intrabar_summary.json" }
+    }
+    from(rootProject.file("reports/applied-candle-corrections.json")) {
+        into("data")
+        rename { "candle_corrections.json" }
+    }
+    from(rootProject.file("reports/selected-all-trades-pretrade.csv")) {
+        into("data")
+        rename { "pretrade_trades.csv" }
+    }
+    from(rootProject.file("reports/no-wick-five-year-performance.json")) {
+        into("data")
+        rename { "no_wick_benchmark.json" }
+    }
+    from(rootProject.file("reports/market-coverage.json")) {
+        into("data")
+        rename { "market_coverage.json" }
+    }
+    from(rootProject.file("strategies")) {
+        include("*.pine")
+        into("strategies")
+    }
+}
+
+tasks.named("preBuild").configure {
+    dependsOn(copyRepoAssets)
+}
+
+dependencies {
+    val composeBom = platform("androidx.compose:compose-bom:2025.05.00")
+    implementation(composeBom)
+    implementation("androidx.core:core-ktx:1.16.0")
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.0")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-graphics")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("org.tukaani:xz:1.12")
+    testImplementation("junit:junit:4.13.2")
+}

@@ -1,0 +1,562 @@
+{
+  "appliedAt": "20261120T042819Z",
+  "authorization": "User approved correcting candles with an audit trail",
+  "backup": ".backups/candles-20261120T042819Z",
+  "files": [
+    {
+      "file": "dist/history/44640.dat",
+      "originalSha256": "2f8e55407b089db42619a7c008de3207d332853352142bf9a42f24f94b82590b",
+      "correctedSha256": "0e8444054a82042b7e634feeba7e58f547464452927039712b6f9aab48f1ca81"
+    },
+    {
+      "file": "dist/history/volume-sats.dat",
+      "originalSha256": "7238932298eea74c25c0fb9acba2361caabd0efdbee677994be542a03aaf1f56",
+      "correctedSha256": "6f82c43fb8e0d920bd8cf5361f669894b7ba37edb06c30add151f5b3406f092c"
+    },
+    {
+      "file": "dist/hourly.json",
+      "originalSha256": "01fae82fb57cf6a25d79c6ce416f04878ce5925f18c685b80696c6135033f530",
+      "correctedSha256": "2857a451af70e44f1434f3ae2fbb5b7060f4a95507f7da7ed7b010ac3cbc98d6"
+    },
+    {
+      "file": "dist/coverage.json",
+      "originalSha256": "8257b9432e8be82731009fe4dbb26e2f0cc2b37245f754cfc74776c7babb8e17",
+      "correctedSha256": "0448d73811f8d69e3805b67143bd4e8e4e37ae16324218204bad26c1864619f2"
+    }
+  ],
+  "corrections": [
+    {
+      "start": 1640316420000,
+      "utc": "2021-12-24T03:27:00+00:00",
+      "ist": "2021-12-24T08:57:00+05:30",
+      "originalOHLC": [
+        5112701,
+        5113952,
+        5112701,
+        5113852
+      ],
+      "originalVolumeSats": 212600000,
+      "applied": true,
+      "proposedOHLC": [
+        5112701,
+        5114374,
+        5112343,
+        5113613
+      ],
+      "proposedVolumeSats": 2210701000,
+      "sourceClose": 1640316479999,
+      "minuteSource": "https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&startTime=1640316420000&endTime=1640316479999&limit=1",
+      "minuteSha256": "942dae45425d7349c5601d0936ae933e8b8f0fd91479f36f2f5f494a02afadd1",
+      "tradeSource": {
+        "source": "https://data.binance.vision/data/spot/daily/aggTrades/BTCUSDT/BTCUSDT-aggTrades-2021-12-24.zip",
+        "sha256": "05b30873b350ac99ad7c5e5905d3cb4be0741b47e62d39c82ddced42137059c4"
+      },
+      "tradeOHLC": [
+        5112701,
+        5114374,
+        5112343,
+        5113613
+      ],
+      "agreement": true
+    },
+    {
+      "start": 1640316480000,
+      "utc": "2021-12-24T03:28:00+00:00",
+      "ist": "2021-12-24T08:58:00+05:30",
+      "originalOHLC": [
+        5111384,
+        5111384,
+        5100364,
+        5103992
+      ],
+      "originalVolumeSats": 2271720000,
+      "applied": true,
+      "proposedOHLC": [
+        5113614,
+        5113616,
+        5100364,
+        5103992
+      ],
+      "proposedVolumeSats": 2562942000,
+      "sourceClose": 1640316539999,
+      "minuteSource": "https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&startTime=1640316480000&endTime=1640316539999&limit=1",
+      "minuteSha256": "175cca863f1661ea8bd11deff83bd15cd058d3f339c000aeca23de0d019580f9",
+      "tradeSource": {
+        "source": "https://data.binance.vision/data/spot/daily/aggTrades/BTCUSDT/BTCUSDT-aggTrades-2021-12-24.zip",
+        "sha256": "05b30873b350ac99ad7c5e5905d3cb4be0741b47e62d39c82ddced42137059c4"
+      },
+      "tradeOHLC": [
+        5113614,
+        5113616,
+        5100364,
+        5103992
+      ],
+      "agreement": true
+    },
+    {
+      "start": 1640590740000,
+      "utc": "2021-12-27T07:39:00+00:00",
+      "ist": "2021-12-27T13:09:00+05:30",
+      "originalOHLC": [
+        5079342,
+        5079342,
+        5076897,
+        5078801
+      ],
+      "originalVolumeSats": 531970000,
+      "applied": true,
+      "proposedOHLC": [
+        5079342,
+        5080164,
+        5076897,
+        5078801
+      ],
+      "proposedVolumeSats": 1795324000,
+      "sourceClose": 1640590799999,
+      "minuteSource": "https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&startTime=1640590740000&endTime=1640590799999&limit=1",
+      "minuteSha256": "59f87745b3c409f0ab3bdb461ac55716358b9485345660e1929e6dac1cc1a49b",
+      "tradeSource": {
+        "source": "https://data.binance.vision/data/spot/daily/aggTrades/BTCUSDT/BTCUSDT-aggTrades-2021-12-27.zip",
+        "sha256": "791891ccc729b9eb81d96e94cfdff2d8513ca17703c5205addfdb4bb0923b028"
+      },
+      "tradeOHLC": [
+        5079342,
+        5080164,
+        5076897,
+        5078801
+      ],
+      "agreement": true
+    },
+    {
+      "start": 1640908800000,
+      "utc": "2021-12-31T00:00:00+00:00",
+      "ist": "2021-12-31T05:30:00+05:30",
+      "originalOHLC": [
+        4712088,
+        4712130,
+        4708000,
+        4709129
+      ],
+      "originalVolumeSats": 1437694000,
+      "applied": true,
+      "proposedOHLC": [
+        4712088,
+        4712130,
+        4708000,
+        4709252
+      ],
+      "proposedVolumeSats": 1590526000,
+      "sourceClose": 1640908859999,
+      "minuteSource": "https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&startTime=1640908800000&endTime=1640908859999&limit=1",
+      "minuteSha256": "601801d466fa8d729418ac75ddfe5a0fe470c98a9e7552ab5fe85aa128b540d1",
+      "tradeSource": {
+        "source": "https://data.binance.vision/data/spot/daily/aggTrades/BTCUSDT/BTCUSDT-aggTrades-2021-12-31.zip",
+        "sha256": "6719984e2fbbf12a26b16f5d4d613e6b8970aab5f7e97d2297a0cab8d9ffedc3"
+      },
+      "tradeOHLC": [
+        4712088,
+        4712130,
+        4708000,
+        4709252
+      ],
+      "agreement": true
+    },
+    {
+      "start": 1644040800000,
+      "utc": "2022-02-05T06:00:00+00:00",
+      "ist": "2022-02-05T11:30:00+05:30",
+      "originalOHLC": [
+        4152526,
+        4155504,
+        4152526,
+        4155011
+      ],
+      "originalVolumeSats": 1497761000,
+      "applied": true,
+      "proposedOHLC": [
+        4152526,
+        4155504,
+        4152526,
+        4155074
+      ],
+      "proposedVolumeSats": 1617975000,
+      "sourceClose": 1644040859999,
+      "minuteSource": "https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&startTime=1644040800000&endTime=1644040859999&limit=1",
+      "minuteSha256": "85218e5b54a0b6bd83ddc2e85d0888caa01c3128f2050324bb2cd84d12dacbd9",
+      "tradeSource": {
+        "source": "https://data.binance.vision/data/spot/daily/aggTrades/BTCUSDT/BTCUSDT-aggTrades-2022-02-05.zip",
+        "sha256": "5b854e0d2666754b1f100b8ad4777680e89a9d7c4909123bf2a7fb647c5559e6"
+      },
+      "tradeOHLC": [
+        4152526,
+        4155504,
+        4152526,
+        4155074
+      ],
+      "agreement": true
+    },
+    {
+      "start": 1645596000000,
+      "utc": "2022-02-23T06:00:00+00:00",
+      "ist": "2022-02-23T11:30:00+05:30",
+      "originalOHLC": [
+        3797610,
+        3800187,
+        3796406,
+        3800065
+      ],
+      "originalVolumeSats": 1598933000,
+      "applied": true,
+      "proposedOHLC": [
+        3797610,
+        3800187,
+        3796406,
+        3800064
+      ],
+      "proposedVolumeSats": 1846247000,
+      "sourceClose": 1645596059999,
+      "minuteSource": "https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&startTime=1645596000000&endTime=1645596059999&limit=1",
+      "minuteSha256": "31282a3d2416829fd711b1d9ddf5797bf4a75bf2176886343fb69a2eda77ac03",
+      "tradeSource": {
+        "source": "https://data.binance.vision/data/spot/daily/aggTrades/BTCUSDT/BTCUSDT-aggTrades-2022-02-23.zip",
+        "sha256": "fe5f247812893a1f9ac932d81958ef97a0d96499d172fed73aeedb7ea45e7d11"
+      },
+      "tradeOHLC": [
+        3797610,
+        3800187,
+        3796406,
+        3800064
+      ],
+      "agreement": true
+    },
+    {
+      "start": 1649829540000,
+      "utc": "2022-04-13T05:59:00+00:00",
+      "ist": "2022-04-13T11:29:00+05:30",
+      "originalOHLC": [
+        4016286,
+        4018790,
+        4016286,
+        4018789
+      ],
+      "originalVolumeSats": 843201000,
+      "applied": true,
+      "proposedOHLC": [
+        4016286,
+        4018790,
+        4016286,
+        4018790
+      ],
+      "proposedVolumeSats": 931278000,
+      "sourceClose": 1649829599999,
+      "minuteSource": "https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&startTime=1649829540000&endTime=1649829599999&limit=1",
+      "minuteSha256": "d0d4d472fec2e159f49f416cee2ef511dd801277938790f2b340c8952b9b6dbc",
+      "tradeSource": {
+        "source": "https://data.binance.vision/data/spot/daily/aggTrades/BTCUSDT/BTCUSDT-aggTrades-2022-04-13.zip",
+        "sha256": "567c3050d3c4a384b4b164998e7158f777f083e08d5ba252ff2398f3e93dad7d"
+      },
+      "tradeOHLC": [
+        4016286,
+        4018790,
+        4016286,
+        4018790
+      ],
+      "agreement": true
+    },
+    {
+      "start": 1649829600000,
+      "utc": "2022-04-13T06:00:00+00:00",
+      "ist": "2022-04-13T11:30:00+05:30",
+      "originalOHLC": [
+        4018789,
+        4018986,
+        4017584,
+        4018985
+      ],
+      "originalVolumeSats": 1329845000,
+      "applied": true,
+      "proposedOHLC": [
+        4018789,
+        4019598,
+        4017584,
+        4019396
+      ],
+      "proposedVolumeSats": 1453681000,
+      "sourceClose": 1649829659999,
+      "minuteSource": "https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&startTime=1649829600000&endTime=1649829659999&limit=1",
+      "minuteSha256": "4abe3b6cae6990b761d24b5a676c7a8a544ee5f007ee096b893bf91832719fc4",
+      "tradeSource": {
+        "source": "https://data.binance.vision/data/spot/daily/aggTrades/BTCUSDT/BTCUSDT-aggTrades-2022-04-13.zip",
+        "sha256": "567c3050d3c4a384b4b164998e7158f777f083e08d5ba252ff2398f3e93dad7d"
+      },
+      "tradeOHLC": [
+        4018789,
+        4019598,
+        4017584,
+        4019396
+      ],
+      "agreement": true
+    },
+    {
+      "start": 1651109700000,
+      "utc": "2022-04-28T01:35:00+00:00",
+      "ist": "2022-04-28T07:05:00+05:30",
+      "originalOHLC": [
+        3941769,
+        3943303,
+        3940930,
+        3940931
+      ],
+      "originalVolumeSats": 729735000,
+      "applied": true,
+      "proposedOHLC": [
+        3941769,
+        3943303,
+        3939541,
+        3939541
+      ],
+      "proposedVolumeSats": 1634366000,
+      "sourceClose": 1651109759999,
+      "minuteSource": "https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&startTime=1651109700000&endTime=1651109759999&limit=1",
+      "minuteSha256": "408f759132c43288d43c34de627db9755056572bde8bd2f9d1903df973a394aa",
+      "tradeSource": {
+        "source": "https://data.binance.vision/data/spot/daily/aggTrades/BTCUSDT/BTCUSDT-aggTrades-2022-04-28.zip",
+        "sha256": "292c1fe164651ebcc3628085f2b4f02bf24e312d9ef0457569de76f749287a3c"
+      },
+      "tradeOHLC": [
+        3941769,
+        3943303,
+        3939541,
+        3939541
+      ],
+      "agreement": true
+    },
+    {
+      "start": 1651394520000,
+      "utc": "2022-05-01T08:42:00+00:00",
+      "ist": "2022-05-01T14:12:00+05:30",
+      "originalOHLC": [
+        3799816,
+        3800685,
+        3799150,
+        3800684
+      ],
+      "originalVolumeSats": 702786000,
+      "applied": true,
+      "proposedOHLC": [
+        3799816,
+        3800685,
+        3799150,
+        3800685
+      ],
+      "proposedVolumeSats": 705232000,
+      "sourceClose": 1651394579999,
+      "minuteSource": "https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&startTime=1651394520000&endTime=1651394579999&limit=1",
+      "minuteSha256": "ac630ddc984106aebc1dde32da2a0260af89ff8935211da6e0c7f7ff0c123719",
+      "tradeSource": {
+        "source": "https://data.binance.vision/data/spot/daily/aggTrades/BTCUSDT/BTCUSDT-aggTrades-2022-05-01.zip",
+        "sha256": "46b602871ee79594c58ac7667e86d9797b11584a936ad5c9c3fef72ced699cad"
+      },
+      "tradeOHLC": [
+        3799816,
+        3800685,
+        3799150,
+        3800685
+      ],
+      "agreement": true
+    },
+    {
+      "start": 1640322000000,
+      "utc": "2021-12-24T05:00:00+00:00",
+      "ist": "2021-12-24T10:30:00+05:30",
+      "originalOHLC": [
+        5095141,
+        5095147,
+        5092062,
+        5093191
+      ],
+      "originalVolumeSats": 722049000,
+      "applied": true,
+      "proposedOHLC": [
+        5095145,
+        5095147,
+        5092062,
+        5093191
+      ],
+      "proposedVolumeSats": 725110000,
+      "sourceClose": 1640322059999,
+      "minuteSource": "https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&startTime=1640322000000&endTime=1640322059999&limit=1",
+      "minuteSha256": "0318eb87543298306a970840c12c348e0c1aaed7c213b6ae7b7d172ee24dd8cc",
+      "tradeSource": {
+        "source": "https://data.binance.vision/data/spot/daily/aggTrades/BTCUSDT/BTCUSDT-aggTrades-2021-12-24.zip",
+        "sha256": "05b30873b350ac99ad7c5e5905d3cb4be0741b47e62d39c82ddced42137059c4"
+      },
+      "tradeOHLC": [
+        5095145,
+        5095147,
+        5092062,
+        5093191
+      ],
+      "agreement": true,
+      "currentMinuteOHLC": [
+        5095141,
+        5095147,
+        5092062,
+        5093191
+      ],
+      "currentMinuteVolumeSats": 722049000,
+      "agreementBasis": "Raw and aggregate trade archives agree on every 10-second OHLC, trade count and volume",
+      "sourceDecision": "User explicitly selected both agreeing trade archives and requested recording the derived-candle disagreement",
+      "rawTradeSource": {
+        "url": "https://data.binance.vision/data/spot/daily/trades/BTCUSDT/BTCUSDT-trades-2021-12-24.zip",
+        "sha256": "9067f00391db73ac8f334230bb80af5f9c16a43d680350e69fae51d9daf7f237",
+        "tradeCount": 391,
+        "volumeSats": 725110000,
+        "ohlc": [
+          5095145,
+          5095147,
+          5092062,
+          5093191
+        ],
+        "bars": {
+          "1640322010000": [
+            5095145,
+            5095145,
+            5095141,
+            5095141
+          ],
+          "1640322030000": [
+            5095141,
+            5095147,
+            5095141,
+            5095141
+          ],
+          "1640322040000": [
+            5095141,
+            5095146,
+            5093205,
+            5093504
+          ],
+          "1640322050000": [
+            5094079,
+            5094079,
+            5092062,
+            5093191
+          ]
+        }
+      },
+      "aggregateTradeSource": {
+        "url": "https://data.binance.vision/data/spot/daily/aggTrades/BTCUSDT/BTCUSDT-aggTrades-2021-12-24.zip",
+        "sha256": "05b30873b350ac99ad7c5e5905d3cb4be0741b47e62d39c82ddced42137059c4",
+        "tradeCount": 391,
+        "volumeSats": 725110000,
+        "ohlc": [
+          5095145,
+          5095147,
+          5092062,
+          5093191
+        ],
+        "bars": {
+          "1640322010000": [
+            5095145,
+            5095145,
+            5095141,
+            5095141
+          ],
+          "1640322030000": [
+            5095141,
+            5095147,
+            5095141,
+            5095141
+          ],
+          "1640322040000": [
+            5095141,
+            5095146,
+            5093205,
+            5093504
+          ],
+          "1640322050000": [
+            5094079,
+            5094079,
+            5092062,
+            5093191
+          ]
+        }
+      }
+    }
+  ],
+  "revisions": [
+    {
+      "appliedAt": "20261120T041826Z",
+      "backup": ".backups/candles-20261120T041826Z",
+      "files": [
+        {
+          "file": "dist/history/44640.dat",
+          "originalSha256": "99921d5ce1a8aa95fa85288ee239e6be70dbe3a63fb93ba38617e722d3697b71",
+          "correctedSha256": "2f8e55407b089db42619a7c008de3207d332853352142bf9a42f24f94b82590b"
+        },
+        {
+          "file": "dist/history/89280.dat",
+          "originalSha256": "e861c398c04d26c7c8d81abdd2ac207ed850ae109263dd519ea3998889474543",
+          "correctedSha256": "f9a0d398225a9e67e5cde4b21a5657ab0ee6a2fe2ae3b6a9b1db223f7d13c647"
+        },
+        {
+          "file": "dist/history/133920.dat",
+          "originalSha256": "97d7f8fa39dda56a3d8a063a7ff5ae691e35c18c5ea9430b6b5037795fbfb703",
+          "correctedSha256": "386c7f74af728cfdecd40a824fb10d0a9038871263ea5657d9b94c27afac9fb7"
+        },
+        {
+          "file": "dist/history/178560.dat",
+          "originalSha256": "4edb0b668f07ad446cb3d58421c452ee60df7da1ba76b9aafb2c575be6098b78",
+          "correctedSha256": "ed4a255979bb74e70b8c133e048e9f81027bc0c5224014963100467c17357a02"
+        },
+        {
+          "file": "dist/history/223200.dat",
+          "originalSha256": "40e2ab2984ea5dfd70c75ce98276cf6f261080e191c100544bf3c65f330fbbdc",
+          "correctedSha256": "32deb8c9ee5d080c6d453fdc5bea4029e6ce1bd8eb4274192cfd04baaa70ae50"
+        },
+        {
+          "file": "dist/history/volume-sats.dat",
+          "originalSha256": "825372bd87d4621d1b560cc0362bd50cc9c97d24092345588de410842331bb9d",
+          "correctedSha256": "7238932298eea74c25c0fb9acba2361caabd0efdbee677994be542a03aaf1f56"
+        },
+        {
+          "file": "dist/hourly.json",
+          "originalSha256": "71436ab5b5db903b02067cf44193f75ca181404845268a3828ffbfdf5a04add7",
+          "correctedSha256": "01fae82fb57cf6a25d79c6ce416f04878ce5925f18c685b80696c6135033f530"
+        },
+        {
+          "file": "dist/coverage.json",
+          "originalSha256": "7878e14f94d1945a7d5c261fd2b715ffb711b85a36a61ffa48c6271f97030b65",
+          "correctedSha256": "8257b9432e8be82731009fe4dbb26e2f0cc2b37245f754cfc74776c7babb8e17"
+        }
+      ]
+    },
+    {
+      "appliedAt": "20261120T042819Z",
+      "backup": ".backups/candles-20261120T042819Z",
+      "files": [
+        {
+          "file": "dist/history/44640.dat",
+          "originalSha256": "2f8e55407b089db42619a7c008de3207d332853352142bf9a42f24f94b82590b",
+          "correctedSha256": "0e8444054a82042b7e634feeba7e58f547464452927039712b6f9aab48f1ca81"
+        },
+        {
+          "file": "dist/history/volume-sats.dat",
+          "originalSha256": "7238932298eea74c25c0fb9acba2361caabd0efdbee677994be542a03aaf1f56",
+          "correctedSha256": "6f82c43fb8e0d920bd8cf5361f669894b7ba37edb06c30add151f5b3406f092c"
+        },
+        {
+          "file": "dist/hourly.json",
+          "originalSha256": "01fae82fb57cf6a25d79c6ce416f04878ce5925f18c685b80696c6135033f530",
+          "correctedSha256": "2857a451af70e44f1434f3ae2fbb5b7060f4a95507f7da7ed7b010ac3cbc98d6"
+        },
+        {
+          "file": "dist/coverage.json",
+          "originalSha256": "8257b9432e8be82731009fe4dbb26e2f0cc2b37245f754cfc74776c7babb8e17",
+          "correctedSha256": "0448d73811f8d69e3805b67143bd4e8e4e37ae16324218204bad26c1864619f2"
+        }
+      ]
+    }
+  ]
+}

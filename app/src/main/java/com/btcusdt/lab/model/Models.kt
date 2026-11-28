@@ -1,0 +1,1251 @@
+package com.btcusdt.lab.model
+
+import androidx.compose.runtime.Immutable
+
+enum class WorkspaceDestination(val label: String, val shortLabel: String) {
+    MARKET("Market", "Market"),
+    STRATEGY_TESTER("Strategy Tester", "Strategy"),
+    MT5_LIVE("MT5 Live", "MT5"),
+    MATRIX("No-Wick Matrix", "Matrix"),
+    OPTIMIZER("Optimizer", "Optimizer"),
+    RESEARCH("Research Lab", "Research"),
+    JOURNAL("Journal", "Journal"),
+    TOKYO_ALERTS("Tokyo Alerts", "Alerts"),
+    VELA("Vela", "Vela"),
+    AUDIT("Strategy Audit", "Audit"),
+    PINE_VIEWER("Pine Code Viewer", "Pine Code")
+}
+
+enum class Timeframe(
+    val label: String,
+    val binanceInterval: String?,
+    val minutes: Int,
+    val isLiveIntraday: Boolean
+) {
+    AUTO("Auto", "1h", 60, false),
+    M1("1m", "1m", 1, true),
+    M2("2m", "1m", 2, true),
+    M3("3m", "3m", 3, true),
+    M5("5m", "5m", 5, true),
+    M10("10m", "5m", 10, true),
+    M15("15m", "15m", 15, true),
+    M30("30m", "30m", 30, true),
+    M45("45m", "15m", 45, true),
+    H1("1H", "1h", 60, false),
+    H2("2H", "2h", 120, false),
+    H3("3H", "1h", 180, false),
+    H4("4H", "4h", 240, false),
+    H6("6H", "6h", 360, false),
+    H8("8H", "8h", 480, false),
+    H12("12H", "12h", 720, false),
+    D1("1D", "1d", 1440, false);
+
+    val durationMs: Long get() = minutes * 60_000L
+
+    companion object {
+        val allSelectable: List<Timeframe> = entries.toList()
+        val minuteFrames: List<Timeframe> = listOf(M1, M2, M3, M5, M10, M15, M30, M45)
+        val hourDayFrames: List<Timeframe> = listOf(H1, H2, H3, H4, H6, H8, H12, D1)
+    }
+}
+
+enum class ChartType(val label: String) {
+    CANDLE("Candles"),
+    OHLC("OHLC Bars"),
+    LINE("Line")
+}
+
+enum class ThemeMode(val label: String, val shortLabel: String) {
+    DARK_NAVY("Dark Theme", "Dark"),
+    PURE_AMOLED("Pure AMOLED", "AMOLED"),
+    LIGHT("Light Theme", "Light");
+
+    fun next(): ThemeMode = when (this) {
+        DARK_NAVY -> PURE_AMOLED
+        PURE_AMOLED -> LIGHT
+        LIGHT -> DARK_NAVY
+    }
+}
+
+@Immutable
+data class CustomThemePalette(
+    val enabled: Boolean = false,
+    val bullishHex: Long = 0xFF10B981L,
+    val bearishHex: Long = 0xFFEF4444L,
+    val accentHex: Long = 0xFF38BDF8L,
+    val tokyoAlpha: Float = 0.14f,
+    val gapAlpha: Float = 0.14f,
+    val londonAlpha: Float = 0.12f,
+    val gridAlpha: Float = 0.16f
+)
+
+enum class TimezoneMode(val label: String, val offsetMs: Long) {
+    IST("IST", 19_800_000L),
+    UTC("UTC", 0L)
+}
+
+@Immutable
+data class Candle(
+    val openTimeMs: Long,
+    val open: Double,
+    val high: Double,
+    val low: Double,
+    val close: Double,
+    val volume: Double,
+    val minutesCovered: Int = 60,
+    val isPartial: Boolean = false
+)
+
+enum class BoxKind {
+    TOKYO, GAP, LONDON, ZONE_BUY, ZONE_SELL
+}
+
+@Immutable
+data class SessionBox(
+    val leftMs: Long,
+    val rightMs: Long,
+    val top: Double,
+    val bottom: Double,
+    val kind: BoxKind,
+    val label: String = ""
+)
+
+@Immutable
+data class ZonePlan(
+    val id: String,
+    val sessionMs: Long,
+    val zone: String,
+    val startMs: Long,
+    val endMs: Long,
+    val entryPrice: Double,
+    val stopPrice: Double,
+    val initialStopPrice: Double,
+    val targetPrice: Double,
+    val partialTargetPrice: Double? = null
+) {
+    val isBuy: Boolean get() = zone == "A" || zone == "B" || targetPrice > entryPrice
+    val riskPoints: Double get() = kotlin.math.abs(entryPrice - initialStopPrice)
+}
+
+@Immutable
+data class RawTradeLeg(
+    val id: String,
+    val entryMs: Long,
+    val entryPrice: Double,
+    val size: Double,
+    val exitMs: Long?,
+    val exitPrice: Double?,
+    val exitId: String?,
+    val exitComment: String?,
+    val brokerPnl: Double?,
+    val mfe: Double = 0.0,
+    val mae: Double = 0.0,
+    val highWhileOpen: Double? = null,
+    val lowWhileOpen: Double? = null,
+    val slPrice: Double? = null,
+    val tpPrice: Double? = null
+) {
+    val isClosed: Boolean get() = exitMs != null && exitPrice != null && brokerPnl != null
+    val isBuy: Boolean get() = size >= 0.0
+    val zone: String
+        get() {
+            val parts = id.split("-")
+            val last = parts.lastOrNull()?.uppercase() ?: ""
+            return when {
+                last in listOf("A", "B", "C", "D") -> last
+                id.contains("-A", ignoreCase = true) -> "A"
+                id.contains("-B", ignoreCase = true) -> "B"
+                id.contains("-C", ignoreCase = true) -> "C"
+                id.contains("-D", ignoreCase = true) -> "D"
+                else -> "A"
+            }
+        }
+}
+
+enum class PositionOutcome(val label: String) {
+    WIN("TP"),
+    PARTIAL_BE_WIN("TP+BE"),
+    LOSS("SL"),
+    PURE_BE("BE"),
+    TIME_EXIT("TIME"),
+    OPEN("OPEN")
+}
+
+@Immutable
+data class AccountedPosition(
+    val id: String,
+    val zone: String,
+    val side: String,
+    val entryMs: Long,
+    val exitMs: Long,
+    val entryPrice: Double,
+    val exitPrice: Double,
+    val originalSize: Double,
+    val reportedPnl: Double,
+    val brokerPnl: Double,
+    val outcome: PositionOutcome,
+    val rawComment: String,
+    val isCountedInWinRate: Boolean,
+    val isWin: Boolean,
+    val isLoss: Boolean,
+    val mfe: Double,
+    val mae: Double,
+    val legs: List<RawTradeLeg>,
+    val durationMinutes: Long,
+    val slPrice: Double? = null,
+    val tpPrice: Double? = null
+)
+
+@Immutable
+data class EquityPoint(
+    val timeMs: Long,
+    val reportedEquity: Double,
+    val brokerEquity: Double,
+    val drawdown: Double
+)
+
+@Immutable
+data class ZoneBreakdown(
+    val zone: String,
+    val side: String,
+    val trades: Int,
+    val wins: Int,
+    val losses: Int,
+    val excluded: Int,
+    val reportedNet: Double,
+    val brokerNet: Double,
+    val winRate: Double,
+    val profitFactor: Double,
+    val avgWin: Double,
+    val avgLoss: Double,
+    val payoff: Double,
+    val expectancy: Double,
+    val closedDrawdown: Double,
+    val avgMfe: Double,
+    val avgMae: Double,
+    val avgDurationMin: Double
+)
+
+@Immutable
+data class PeriodRow(
+    val key: String,
+    val trades: Int,
+    val wins: Int,
+    val losses: Int,
+    val excluded: Int,
+    val reportedNet: Double,
+    val brokerNet: Double,
+    val winRate: Double,
+    val profitFactor: Double,
+    val maxDrawdown: Double,
+    val maxWins: Int,
+    val maxLosses: Int
+)
+
+// --- Supporting data classes for advanced stats ---
+
+@Immutable
+data class DayOfWeekRow(
+    val day: String,
+    val dayIndex: Int,
+    val trades: Int,
+    val wins: Int,
+    val losses: Int,
+    val net: Double,
+    val winRate: Double,
+    val profitFactor: Double
+)
+
+@Immutable
+data class SessionRow(
+    val session: String,
+    val trades: Int,
+    val wins: Int,
+    val losses: Int,
+    val net: Double,
+    val winRate: Double,
+    val profitFactor: Double
+)
+
+@Immutable
+data class YearlyBreakdownRow(
+    val year: Int,
+    val trades: Int,
+    val net: Double,
+    val profitFactor: Double,
+    val winRate: Double,
+    val maxDd: Double
+)
+
+@Immutable
+data class AdvancedStats(
+    // Drawdown Duration & Recovery (8, 10, 11, 14)
+    val maxDdDurationMs: Long = 0L,
+    val avgRecoveryMs: Long = 0L,
+    val timeInDrawdownPct: Double = 0.0,
+    val longestFlatDays: Int = 0,
+
+    // Prop-Firm Compliance (15, 16, 17, 19, 20)
+    val worstDayPnl: Double = 0.0,
+    val worstDayPct: Double = 0.0,
+    val worstDayDate: String = "",
+    val worstIntradayFloat: Double = 0.0,
+    val bestDayPctOfTotal: Double = 0.0,
+    val estDaysPhase1: Double = 0.0,
+    val estDaysPhase2: Double = 0.0,
+
+    // Excursion & Efficiency (29-35)
+    val maeToSlRatio: Double = 0.0,
+    val zeroHeatWinRate: Double = 0.0,
+    val beSaveRate: Double = 0.0,
+    val beClippedWinnerRate: Double = 0.0,
+    val winnerLoserDurationRatio: Double = 0.0,
+    val loserMfeCapture: Double = 0.0,
+    val edgeRatio: Double = 0.0,
+
+    // Time & Session Breakdowns (36-39)
+    val dayOfWeekMatrix: List<DayOfWeekRow> = emptyList(),
+    val sessionBreakdown: List<SessionRow> = emptyList(),
+    val monthlyConsistencyPct: Double = 0.0,
+    val bestMonth: Pair<String, Double>? = null,
+    val worstMonth: Pair<String, Double>? = null,
+    val medianMonth: Double = 0.0,
+    val yearlyBreakdown: List<YearlyBreakdownRow> = emptyList(),
+
+    // Streaks & Clustering (42)
+    val lossClusteringZScore: Double = 0.0,
+
+    // Statistical Robustness & Monte Carlo (47, 48, 49)
+    val tStatistic: Double = 0.0,
+    val pValue: Double = 0.0,
+    val monteCarlo95Dd: Double = 0.0,
+    val riskOfRuinPct: Double = 0.0
+)
+
+@Immutable
+data class StrategyStats(
+    val reportedNet: Double,
+    val brokerNet: Double,
+    val closedPositions: Int,
+    val openPositions: Int,
+    val wins: Int,
+    val losses: Int,
+    val excluded: Int,
+    val decisiveCount: Int,
+    val winRate: Double,
+    val profitFactor: Double,
+    val closedDrawdown: Double,
+    val brokerEngineDrawdown: Double?,
+    val grossProfit: Double,
+    val grossLoss: Double,
+    val avgWin: Double,
+    val avgLoss: Double,
+    val payoffRatio: Double,
+    val expectancy: Double,
+    val tradeSharpe: Double,
+    val maxWinStreak: Int,
+    val maxLossStreak: Int,
+    val bestTrade: AccountedPosition?,
+    val worstTrade: AccountedPosition?,
+    val avgMfe: Double,
+    val avgMae: Double,
+    val captureEfficiency: Double,
+    val avgDurationMinutes: Double,
+    val longTrades: Int,
+    val longNet: Double,
+    val longWinRate: Double,
+    val shortTrades: Int,
+    val shortNet: Double,
+    val shortWinRate: Double,
+    val equityCurve: List<EquityPoint>,
+    val zoneBreakdowns: List<ZoneBreakdown>,
+    val yearlyRows: List<PeriodRow>,
+    val monthlyRows: List<PeriodRow>,
+    val advanced: AdvancedStats = AdvancedStats()
+)
+
+@Immutable
+data class LayerVisibility(
+    val showTokyo: Boolean = true,
+    val showGap: Boolean = true,
+    val showLondon: Boolean = true,
+    val showFibonacci: Boolean = true,
+    val showZoneA: Boolean = false,
+    val showZoneB: Boolean = true,
+    val showZoneC: Boolean = true,
+    val showZoneD: Boolean = false,
+    val showLabels: Boolean = true,
+    val showFills: Boolean = true,
+    val showTradeMarkers: Boolean = true,
+    val showVolume: Boolean = true,
+    val showEmas: Boolean = true,
+    val showAtr: Boolean = true,
+    val atrLength: Int = 14,
+    val showUserDrawings: Boolean = true,
+    val showRiskRewardBoxes: Boolean = true
+)
+
+@Immutable
+data class Mt5MetaApiConfig(
+    val useLocalBridge: Boolean = true,
+    val localBridgeUrl: String = "http://192.168.1.18:8095",
+    val token: String = "",
+    val accountId: String = "",
+    val region: String = "london",
+    val brokerSymbol: String = "BTCUSD",
+    val allowTrading: Boolean = false,
+    val autoRefreshSec: Int = 2,
+    val ntfyTopic: String = "btclab-mt5-f87f00e0d4ac"
+)
+
+@Immutable
+data class Mt5AccountInfo(
+    val broker: String = "",
+    val server: String = "",
+    val name: String = "",
+    val login: String = "",
+    val currency: String = "USD",
+    val balance: Double = 0.0,
+    val equity: Double = 0.0,
+    val margin: Double = 0.0,
+    val freeMargin: Double = 0.0,
+    val leverage: Int = 0,
+    val tradeAllowed: Boolean = false
+)
+
+@Immutable
+data class Mt5Position(
+    val id: String,
+    val symbol: String,
+    val type: String,
+    val volume: Double,
+    val openPrice: Double,
+    val currentPrice: Double,
+    val stopLoss: Double?,
+    val takeProfit: Double?,
+    val profit: Double,
+    val swap: Double,
+    val commission: Double,
+    val time: String
+)
+
+@Immutable
+data class Mt5PendingOrder(
+    val id: String,
+    val symbol: String,
+    val type: String,
+    val volume: Double,
+    val openPrice: Double,
+    val stopLoss: Double?,
+    val takeProfit: Double?,
+    val time: String
+)
+
+@Immutable
+data class Mt5DealHistory(
+    val id: String,
+    val positionId: String,
+    val symbol: String,
+    val type: String,
+    val entryType: String,
+    val volume: Double,
+    val price: Double,
+    val profit: Double,
+    val commission: Double,
+    val swap: Double,
+    val time: String
+)
+
+@Immutable
+data class Mt5Snapshot(
+    val account: Mt5AccountInfo? = null,
+    val positions: List<Mt5Position> = emptyList(),
+    val orders: List<Mt5PendingOrder> = emptyList(),
+    val deals: List<Mt5DealHistory> = emptyList(),
+    val lastSyncMs: Long = 0L,
+    val error: String? = null
+)
+
+@Immutable
+data class Mt5AutoPlan(
+    val zone: String,
+    val side: String,
+    val orderType: String,
+    val entry: Double,
+    val sl: Double,
+    val tp: Double,
+    val lots: Double,
+    val estRiskUsd: Double,
+    val comment: String
+)
+
+@Immutable
+data class Mt5AutoEvent(
+    val timeIst: String,
+    val kind: String,
+    val message: String
+)
+
+@Immutable
+data class Mt5AutoRunner(
+    val id: String,
+    val name: String,
+    val strategyType: String,
+    val enabled: Boolean = true,
+    val dryRun: Boolean = true,
+    val riskUsd: Double = 10.0,
+    val schedule: String = ""
+)
+
+@Immutable
+data class Mt5AutoStatus(
+    val armed: Boolean = true,
+    val dryRun: Boolean = true,
+    val riskUsd: Double = 10.0,
+    val strategyName: String = "P05 Four-Zone (B & C)",
+    val sessionId: String = "",
+    val phase: String = "",
+    val tokyoHigh: Double? = null,
+    val tokyoLow: Double? = null,
+    val tokyoRange: Double? = null,
+    val runners: List<Mt5AutoRunner> = emptyList(),
+    val plans: List<Mt5AutoPlan> = emptyList(),
+    val placedZones: List<String> = emptyList(),
+    val events: List<Mt5AutoEvent> = emptyList(),
+    val lastUpdateUtc: String = "",
+    val lastError: String? = null
+)
+
+enum class StrategyPresetTemplate(
+    val id: String,
+    val title: String,
+    val assetFile: String,
+    val subtitle: String
+) {
+    SELECTED_PARTIAL(
+        "selected_partial",
+        "Selected Partial (Active)",
+        "strategies/Tokyo-London-Four-Zone-Partial.pine",
+        "A 50% @ 1R, B BE 1R, A/C/D BE 1.5R, 0 buf"
+    ),
+    P05(
+        "p05",
+        "P05 Four-Zone",
+        "strategies/Tokyo-London-Four-Zone.pine",
+        "Uniform 1.5R BE, no partial, 0 buf"
+    ),
+    BASELINE(
+        "baseline",
+        "Four-Zone Baseline",
+        "strategies/Tokyo-London-Four-Zone-Baseline.pine",
+        "Earlier four-zone geometry, 20pt buffer"
+    ),
+    ORIGINAL_FIB(
+        "original_fib",
+        "Original Fibonacci",
+        "strategies/Tokyo-London-Fibonacci.pine",
+        "Original 3-zone Tokyo-London Fibonacci"
+    ),
+    XAU_1400_FIB(
+        "xau_1400_fib",
+        "XAUUSD 14:00 IST Fib",
+        "strategies/XAUUSD-1400-IST-Fib.pine",
+        "Gold 5Y 1m • 14:00 IST Fib (-0.5/-1.5, +1.5/+2.5) • 1:1"
+    )
+}
+
+enum class CarryPolicy(val label: String) {
+    NEW_ZONE_1230("Close at 12:30 IST"),
+    END_WINDOW_0430("Close at 04:30 IST"),
+    CONDITIONAL_PROFIT("Hold if > 0.5R at 04:30")
+}
+
+@Immutable
+data class ZoneParamConfig(
+    val zone: String,
+    val isBuy: Boolean,
+    val enabled: Boolean = true,
+    val entryRatio: Double,
+    val stopRatio: Double,
+    val targetRatio: Double,
+    val breakEvenR: Double,
+    val expiryMinutes: Int = 960,
+    val partialPercent: Int = 0,
+    val partialR: Double = 1.0,
+    val maxGapPct: Double = 0.0
+)
+
+@Immutable
+data class FourZoneConfig(
+    val name: String = "Selected Partial",
+    val riskUsdt: Double = 100.0,
+    val bufferPoints: Double = 0.0,
+    val carryPolicy: CarryPolicy = CarryPolicy.NEW_ZONE_1230,
+    val startDateIso: String = "2021-11-18",
+    val endDateIso: String = "2026-11-18",
+    val zones: List<ZoneParamConfig> = defaultSelectedZones()
+) {
+    companion object {
+        fun defaultSelectedZones(): List<ZoneParamConfig> = listOf(
+            ZoneParamConfig("A", true, true, 0.3, 0.0, 1.9, 1.5, 960, 50, 1.0, 0.0),
+            ZoneParamConfig("B", true, true, -2.2, -2.5, -0.5, 1.0, 960, 0, 1.0, 0.0),
+            ZoneParamConfig("C", false, true, 2.1, 2.6, -0.5, 1.5, 960, 0, 1.0, 0.0),
+            ZoneParamConfig("D", false, true, 2.8, 3.4, 0.3, 1.5, 960, 0, 1.0, 0.0)
+        )
+
+        fun p05Zones(): List<ZoneParamConfig> = listOf(
+            ZoneParamConfig("A", true, true, 0.3, 0.0, 1.9, 1.5, 960, 0, 1.0, 0.0),
+            ZoneParamConfig("B", true, true, -2.2, -2.5, -0.5, 1.5, 960, 0, 1.0, 0.0),
+            ZoneParamConfig("C", false, true, 2.1, 2.6, -0.5, 1.5, 960, 0, 1.0, 0.0),
+            ZoneParamConfig("D", false, true, 2.8, 3.4, 0.3, 1.5, 960, 0, 1.0, 0.0)
+        )
+
+        fun baselineZones(): List<ZoneParamConfig> = listOf(
+            ZoneParamConfig("A", true, true, -0.1, -0.5, 1.9, 0.0, 960, 0, 1.0, 0.0),
+            ZoneParamConfig("B", true, true, -1.9, -2.35, -0.5, 0.0, 960, 0, 1.0, 0.0),
+            ZoneParamConfig("C", false, true, 1.9, 2.35, -0.1, 0.0, 960, 0, 1.0, 0.0),
+            ZoneParamConfig("D", false, true, 2.7, 3.2, -0.1, 0.0, 960, 0, 1.0, 0.0)
+        )
+    }
+}
+
+@Immutable
+data class PresetComparisonResult(
+    val template: StrategyPresetTemplate,
+    val name: String,
+    val netPnl: Double,
+    val winRatePct: Double,
+    val profitFactor: Double,
+    val maxDrawdown: Double,
+    val closedPositions: Int
+)
+
+@Immutable
+data class PeriodMetricSnapshot(
+    val trades: Int,
+    val pnl: Double,
+    val wins: Int,
+    val losses: Int,
+    val flat: Int,
+    val maxWins: Int,
+    val maxLosses: Int,
+    val dd: Double,
+    val pf: Double,
+    val winRate: Double
+)
+
+@Immutable
+data class OptimizerCandidate(
+    val rank: Int,
+    val name: String,
+    val buffer: Double,
+    val breakEvenR: Double,
+    val carryMode: String,
+    val all: PeriodMetricSnapshot,
+    val train: PeriodMetricSnapshot,
+    val validation: PeriodMetricSnapshot,
+    val holdout: PeriodMetricSnapshot,
+    val exitCounts: Map<String, Int>,
+    val extraBpsPnl: Double?,
+    val zones: List<ZoneParamConfig>
+)
+
+@Immutable
+data class HeatmapCell(
+    val xLabel: String,
+    val yLabel: String,
+    val netPnl: Double,
+    val profitFactor: Double,
+    val maxDd: Double,
+    val winRate: Double
+)
+
+@Immutable
+data class HeatmapData(
+    val xParamName: String,
+    val yParamName: String,
+    val xLabels: List<String>,
+    val yLabels: List<String>,
+    val cells: List<HeatmapCell>
+)
+
+enum class MarketSymbol(
+    val symbol: String,
+    val displayPair: String,
+    val sourceLabel: String,
+    val dukascopyCode: String?,
+    val decimals: Int,
+    val badgeIcon: String
+) {
+    BTCUSDT("BTCUSDT", "BTC / USDT", "Binance Spot", null, 2, "₿"),
+    XAUUSD("XAUUSD", "XAU / USD", "Dukascopy BID", "XAUUSD", 2, "Au"),
+    XAGUSD("XAGUSD", "XAG / USD", "Dukascopy BID", "XAGUSD", 3, "Ag"),
+    NAS100("NAS100", "NAS100", "Dukascopy BID", "USATECHIDXUSD", 2, "NQ"),
+    US500("US500", "US500", "Dukascopy BID", "USA500IDXUSD", 2, "SP")
+}
+
+enum class VelaDrawingTool(val label: String, val pointsNeeded: Int) {
+    CURSOR("Cursor", 0),
+    TRENDLINE("Trendline", 2),
+    HORIZONTAL("Horiz Line", 1),
+    FIBONACCI("Fib Retrace", 2),
+    LONG_BOX("Long R:R", 2),
+    SHORT_BOX("Short R:R", 2),
+    MEASURE("Measure", 2)
+}
+
+@Immutable
+data class VelaDrawing(
+    val id: String,
+    val symbol: String,
+    val tool: VelaDrawingTool,
+    val t1Ms: Long,
+    val p1: Double,
+    val t2Ms: Long,
+    val p2: Double,
+    val label: String = "",
+    val createdMs: Long = System.currentTimeMillis(),
+    val tpPrice: Double? = null,
+    val riskUsd: Double = 100.0
+)
+
+@Immutable
+data class TokyoAlertsConfig(
+    val enabled: Boolean = false,
+    val fridayFlat: Boolean = true,
+    val brokerSymbol: String = "BTCUSD",
+    val riskUsdt: Double = 10.0,
+    val bufferPoints: Double = 0.0,
+    val lateMinutes: Int = 60,
+    val bEnabled: Boolean = true,
+    val bEntryFib: Double = -2.2,
+    val bStopFib: Double = -2.5,
+    val bTargetFib: Double = -0.5,
+    val bBreakEvenR: Double = 1.0,
+    val bExpiryMinutes: Int = 960,
+    val bGapMin: Double = 0.0,
+    val bGapMax: Double = 1.0,
+    val cEnabled: Boolean = true,
+    val cEntryFib: Double = 2.1,
+    val cStopFib: Double = 2.6,
+    val cTargetFib: Double = -0.5,
+    val cBreakEvenR: Double = 1.5,
+    val cExpiryMinutes: Int = 960,
+    val cGapMin: Double = 0.0,
+    val cGapMax: Double = 1.0
+)
+
+@Immutable
+data class TokyoZoneAlertOrder(
+    val zone: String,
+    val side: String,
+    val entryPrice: Double,
+    val stopPrice: Double,
+    val targetPrice: Double,
+    val riskUsdt: Double,
+    val breakEvenR: Double,
+    val expiresMs: Long
+)
+
+@Immutable
+data class TokyoAlertSnapshot(
+    val formedMs: Long,
+    val receivedMs: Long,
+    val source: String,
+    val brokerSymbol: String,
+    val gapLow: Double,
+    val gapHigh: Double,
+    val gapLocation: Double,
+    val orders: List<TokyoZoneAlertOrder>
+)
+
+@Immutable
+data class JournalNote(
+    val id: String,
+    val dateKey: String,
+    val title: String,
+    val body: String,
+    val tag: String = "Execution",
+    val updatedMs: Long = System.currentTimeMillis()
+)
+
+@Immutable
+data class NoWickBenchmarkRecord(
+    val runLabel: String,
+    val stepMinutes: Int,
+    val bars: Int,
+    val closedTrades: Int,
+    val openTrades: Int,
+    val netPnl: Double,
+    val maxDrawdown: Double,
+    val elapsedMs: Long,
+    val sourceHash: String,
+    val ledgerHash: String
+)
+
+@Immutable
+data class NoWickSearchConfig(
+    // Legacy compatibility fields
+    val riskUsdt: Double = 100.0,
+    val dailyLossLimit: Double = 1000.0,
+    val overallLossLimit: Double = 3000.0,
+    val entryMode: String = "Tap level",
+    val fastEma: Int = 20,
+    val slowEma: Int = 50,
+    val directionEma: Int = 200,
+    val tpAtr: Double = 3.0,
+    val slAtr: Double = 1.0,
+    val breakEvenR: Double = 1.5,
+    // 13 Account & Campaign Limit fields (matching DEFAULT_SEARCH in no-wick-matrix-core.mjs)
+    val capital: Double = 100_000.0,
+    val allowedFrom: Int = 8,
+    val allowedTo: Int = 23,
+    val exactHoursOnly: Boolean = false,
+    val tradingSlots: String = "",
+    val budget: Int = 3000,
+    val finalists: Int = 12,
+    val holdoutCount: Int = 5,
+    val seed: Int = 73129,
+    val minTradesPerMonth: Int = 8,
+    val commissionPercent: Double = 0.0,
+    val slippageTicks: Int = 0,
+    // 16 Multi-Parameter Comma-Separated Range fields
+    val timeframesRange: String = "3,5,15,30",
+    val capsRange: String = "3,4,5",
+    val rrRange: String = "1,1.5,2,2.5,3",
+    val stopsRange: String = "0.75,1,1.5,2",
+    val atrRange: String = "7,14,21",
+    val beRange: String = "0,1,1.5,2",
+    val windowsRange: String = "2,3,4,6,9,15",
+    val modesRange: String = "Tap level,Retest candle close",
+    val filtersRange: String = "both,chart,minute,none",
+    val directionRange: String = "100,200,300",
+    val emaPairsRange: String = "9/21,20/50,50/100",
+    val levelsRange: String = "1,3,5",
+    val wickTicksRange: String = "0,1,3",
+    val daysRange: String = "23456",
+    val levelsInSessionRange: String = "false,true",
+    val priceSideRange: String = "false,true"
+) {
+    fun parsedTradingSlots(): List<Pair<Int, Int>> {
+        if (tradingSlots.isBlank()) return emptyList()
+        return tradingSlots.split(',').mapNotNull { token ->
+            val parts = token.trim().split('-')
+            if (parts.size != 2) return@mapNotNull null
+            val f = parts[0].trim().toIntOrNull()?.coerceIn(0, 23) ?: return@mapNotNull null
+            val t = parts[1].trim().toIntOrNull()?.coerceIn(0, 24) ?: return@mapNotNull null
+            if (f == t) null else f to t
+        }.distinct()
+    }
+
+    fun theoreticalCombinations(): Long {
+        fun count(s: String) = s.split(',').map { it.trim() }.filter { it.isNotEmpty() }.size.coerceAtLeast(1).toLong()
+        val slots = parsedTradingSlots()
+        val winCount = when {
+            slots.isNotEmpty() && exactHoursOnly -> slots.size.toLong()
+            slots.isNotEmpty() -> slots.size.toLong() * count(windowsRange)
+            exactHoursOnly -> 1L
+            else -> count(windowsRange)
+        }
+        return count(timeframesRange) * count(capsRange) * count(rrRange) * count(stopsRange) *
+            count(atrRange) * count(beRange) * winCount * count(modesRange) *
+            count(filtersRange) * count(directionRange) * count(emaPairsRange) * count(levelsRange) *
+            count(wickTicksRange) * count(daysRange) * count(levelsInSessionRange) * count(priceSideRange)
+    }
+}
+
+@Immutable
+data class ForwardCalendarDay(
+    val date: String,
+    val trades: Int,
+    val wins: Int,
+    val losses: Int,
+    val beCount: Int,
+    val netPnl: Double,
+    val brokerPnl: Double
+)
+
+@Immutable
+data class ForwardCalendarMonth(
+    val ym: String,
+    val trades: Int,
+    val wins: Int,
+    val losses: Int,
+    val beCount: Int,
+    val winRate: Double,
+    val netPnl: Double,
+    val brokerPnl: Double,
+    val maxDayLoss: Double,
+    val days: List<ForwardCalendarDay>
+)
+
+@Immutable
+data class ForwardStrategyReport(
+    val id: String,
+    val label: String,
+    val params: NoWickPresetParams,
+    val metrics: NoWickPeriodMetrics,
+    val months: List<ForwardCalendarMonth>
+)
+
+@Immutable
+data class ForwardTestResult(
+    val startDate: String,
+    val endDate: String,
+    val mode: String,
+    val strategies: List<ForwardStrategyReport>,
+    val combinedMetrics: NoWickPeriodMetrics?,
+    val combinedMonths: List<ForwardCalendarMonth>
+)
+
+@Immutable
+data class NoWickPresetParams(
+    val id: String,
+    val step: Int,
+    val mode: String,
+    val startHour: Int,
+    val endHour: Int,
+    val cap: Int,
+    val rr: Double,
+    val stopAtr: Double,
+    val atrLen: Int,
+    val beR: Double,
+    val filter: String,
+    val directionEma: Int,
+    val fastEma: Int,
+    val slowEma: Int,
+    val levels: Int,
+    val wickTicks: Int,
+    val days: String,
+    val levelsOnly: Boolean,
+    val priceSide: Boolean
+) {
+    val label: String
+        get() = "${step}m · %02d:00–%02d:00 IST · $mode · $cap/d · ${rr}R · SL ${stopAtr}ATR · BE ${if (beR > 0) "${beR}R" else "off"} · $filter · EMA $directionEma/$fastEma/$slowEma".format(startHour, endHour)
+}
+
+@Immutable
+data class JournalEdgeComponents(
+    val winRate: Double,
+    val profitFactor: Double,
+    val avgWinLoss: Double,
+    val drawdown: Double,
+    val recovery: Double,
+    val consistency: Double
+)
+
+@Immutable
+data class JournalEdgeScore(
+    val score: Double,
+    val components: JournalEdgeComponents
+)
+
+@Immutable
+data class MatrixMonthRow(
+    val month: String,
+    val pnl: Double,
+    val brokerPnl: Double,
+    val trades: Int,
+    val wins: Int,
+    val losses: Int,
+    val be: Int
+)
+
+@Immutable
+data class MatrixHourRow(
+    val hourIst: Int,
+    val trades: Int,
+    val wins: Int,
+    val losses: Int,
+    val net: Double
+)
+
+@Immutable
+data class NoWickPeriodMetrics(
+    val periodName: String,
+    val positiveMonths: Int,
+    val completeMonths: Int,
+    val positiveFraction: Double,
+    val net: Double,
+    val brokerNet: Double,
+    val brokerDrawdown: Double,
+    val winRate: Double,
+    val profitFactor: Double,
+    val losingStreak: Int,
+    val trades: Int,
+    val beCount: Int,
+    val maxEntriesPerDay: Int,
+    val averagePerActiveDay: Double,
+    val feasible: Boolean,
+    val reasons: List<String>,
+    val edge: JournalEdgeScore,
+    val curve: List<EquityPoint>,
+    val monthlyRows: List<MatrixMonthRow>,
+    val hourlyRows: List<MatrixHourRow>
+)
+
+enum class MatrixPeriodFilter(val label: String) {
+    SCREEN("Screening (1Y)"),
+    TRAIN("Training (3Y)"),
+    VALIDATION("Validation (1Y)"),
+    HOLDOUT("Holdout (1Y)"),
+    FULL("Full (5Y)")
+}
+
+enum class MatrixStatusFilter(val label: String) {
+    ALL("All sampled"),
+    VALIDATION("Validated finalists"),
+    FROZEN("Frozen holdout"),
+    PASS("Passed all checks"),
+    FAIL("Failed checks")
+}
+
+@Immutable
+data class NoWickRiskAudit(
+    val worstDailyLoss: Double,
+    val overallBreach: Boolean,
+    val dailyBreaches: Int,
+    val maxEntriesInDay: Int,
+    val feasible: Boolean
+)
+
+@Immutable
+data class NoWickCandidateResult(
+    val rank: Int,
+    val timeframeMinutes: Int,
+    val startHourIst: Int,
+    val endHourIst: Int,
+    val dailyCap: Int,
+    val trades: Int,
+    val wins: Int,
+    val losses: Int,
+    val beCount: Int,
+    val winRate: Double,
+    val netPnl: Double,
+    val profitFactor: Double,
+    val maxDrawdown: Double,
+    val positiveMonths: Int,
+    val completeMonths: Int,
+    val positiveFraction: Double,
+    val audit: NoWickRiskAudit,
+    val preset: NoWickPresetParams? = null,
+    val screen: NoWickPeriodMetrics? = null,
+    val train: NoWickPeriodMetrics? = null,
+    val validation: NoWickPeriodMetrics? = null,
+    val holdout: NoWickPeriodMetrics? = null,
+    val full: NoWickPeriodMetrics? = null,
+    val isFrozen: Boolean = false,
+    val sampleTrades: List<RawTradeLeg> = emptyList()
+)
+
+@Immutable
+data class ParameterStabilityRow(
+    val parameter: String,
+    val value: String,
+    val samples: Int,
+    val feasibleCount: Int,
+    val positiveFraction: Double,
+    val avgEdgeScore: Double
+)
+
+@Immutable
+data class CombinedPresetResult(
+    val id: String,
+    val presets: List<String>,
+    val presetParams: List<NoWickPresetParams>,
+    val mode: String,
+    /** Full 5Y combined metrics (for equity curve and overall stats) */
+    val metrics: NoWickPeriodMetrics,
+    /** Training period metrics (first ~4Y used to select the combination) */
+    val trainMetrics: NoWickPeriodMetrics? = null,
+    /** Forward-test holdout metrics (final ~1Y, never seen during selection) */
+    val holdoutMetrics: NoWickPeriodMetrics? = null,
+    val sampleTrades: List<RawTradeLeg>
+)
+
+@Immutable
+data class SavedMatrixPreset(
+    val id: String,
+    val name: String,
+    val isCombined: Boolean,
+    val summary: String,
+    val pineCode: String,
+    val savedAtMs: Long
+)
+
+@Immutable
+data class SavedPineScript(
+    val id: String,
+    val name: String,
+    val kind: String,
+    val code: String,
+    val subtitle: String,
+    val createdAtMs: Long
+)
+
+@Immutable
+data class PendingApplyPreset(
+    val name: String,
+    val subtitle: String,
+    val pineCode: String,
+    val rawLegs: List<RawTradeLeg>,
+    val isCombined: Boolean,
+    val presetParams: List<NoWickPresetParams> = emptyList()
+)
+
+@Immutable
+data class ChartScriptAttachment(
+    val id: String,
+    val name: String,
+    val subtitle: String,
+    val kind: String = "strategy", // "strategy" or "indicator"
+    val pineCode: String = "",
+    val visible: Boolean = true,
+    val showStats: Boolean = true,
+    val showBoxes: Boolean = true,
+    val positions: List<AccountedPosition> = emptyList(),
+    val openLegs: List<RawTradeLeg> = emptyList(),
+    val boxes: List<SessionBox> = emptyList(),
+    val plans: List<ZonePlan> = emptyList(),
+    val stats: StrategyStats? = null,
+    val template: StrategyPresetTemplate? = null,
+    val customScriptId: String? = null,
+    val isMatrixPreset: Boolean = false,
+    val matrixParams: List<NoWickPresetParams> = emptyList()
+)
+
+@Immutable
+data class MarketCoverageRecord(
+    val symbol: String,
+    val complete: Boolean,
+    val status: String,
+    val activeCandles: Int,
+    val inactiveSourceRecords: Int,
+    val downloadedDays: Int,
+    val requestedDays: Int,
+    val firstUtc: String,
+    val lastUtc: String,
+    val unknownMinutes: Int,
+    val note: String
+)
+
+@Immutable
+data class CandleCorrectionRecord(
+    val startMs: Long,
+    val utc: String,
+    val ist: String,
+    val originalOhlc: List<Double>,
+    val correctedOhlc: List<Double>,
+    val agreement: Boolean,
+    val sourceUrl: String
+)
+
+@Immutable
+data class DataProvenance(
+    val exchange: String,
+    val symbol: String,
+    val startUtc: String,
+    val endUtc: String,
+    val totalMinutes: Int,
+    val verifiedIntrabarMinutes: Int,
+    val intrabarDays: Int,
+    val missingMinutes: Int,
+    val gapDescription: String,
+    val earlyCloses: List<String>,
+    val corrections: List<CandleCorrectionRecord>
+)
+
+@Immutable
+data class PreservedAuditRecord(
+    val title: String,
+    val presetId: String,
+    val scriptSha256: String,
+    val dateRange: String,
+    val reportedNet: Double,
+    val brokerNet: Double,
+    val closedTrades: Int,
+    val winRate: Double,
+    val winRateConvention: String,
+    val profitFactor: Double,
+    val drawdown: Double,
+    val reconciliationDiff: String,
+    val notes: String
+)
+
+@Immutable
+data class PreTradeFilterSummary(
+    val which: String,
+    val rule: String,
+    val before: PeriodMetricSnapshot,
+    val after: PeriodMetricSnapshot,
+    val actualBrokerNet: Double,
+    val removedPositions: Int,
+    val removedLosses: Int,
+    val removedWins: Int,
+    val lossDollarsAvoided: Double,
+    val profitDollarsMissed: Double,
+    val newPositions: Int,
+    val newPositionPnl: Double,
+    val trainBefore: PeriodMetricSnapshot?,
+    val trainAfter: PeriodMetricSnapshot?,
+    val valBefore: PeriodMetricSnapshot?,
+    val valAfter: PeriodMetricSnapshot?,
+    val finalBefore: PeriodMetricSnapshot?,
+    val finalAfter: PeriodMetricSnapshot?
+)
+
+@Immutable
+data class PreTradeCase(
+    val orderId: String,
+    val entryUtc: String,
+    val entryIst: String,
+    val zone: String,
+    val outcome: String,
+    val reportedPnl: Double,
+    val brokerPnl: Double,
+    val category: String,
+    val wideGapWouldSkip: Boolean,
+    val gapRangePct: Double,
+    val entryAgeMin: Int,
+    val atrPct: Double,
+    val momentum15Atr: Double
+)
+
+@Immutable
+data class StrategyRunPayload(
+    val label: String,
+    val scriptSha256: String,
+    val fromUtc: String,
+    val toUtc: String,
+    val boxes: List<SessionBox>,
+    val plans: List<ZonePlan>,
+    val rawLegs: List<RawTradeLeg>,
+    val brokerEngineDrawdown: Double?
+)
+
+@Immutable
+data class PineAssetFile(
+    val fileName: String,
+    val assetPath: String,
+    val title: String,
+    val version: String,
+    val lineCount: Int,
+    val byteSize: Int
+)
+
+/**
+ * Compact primitive column store for the full 5-year 1-minute BTCUSDT archive (~2.63M bars).
+ * Prices are stored as integer cents (1 USD = 100 cents), avoiding millions of heap Candle objects.
+ */
+class PackedMinuteArchive(
+    val openMs: LongArray,
+    val openCents: IntArray,
+    val highCents: IntArray,
+    val lowCents: IntArray,
+    val closeCents: IntArray
+) {
+    val size: Int get() = openMs.size
+    val firstMs: Long get() = if (openMs.isNotEmpty()) openMs[0] else 0L
+    val lastMs: Long get() = if (openMs.isNotEmpty()) openMs[openMs.lastIndex] else 0L
+}
+

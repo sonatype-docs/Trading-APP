@@ -1,0 +1,10 @@
+{
+  "checkedChunks": 1827,
+  "verifiedMinutes": 2629864,
+  "missingChartMinutes": 80,
+  "excludedPartialCandles": 2,
+  "unverifiedExcludedPartials": 1,
+  "invalidChartMinutes": 0,
+  "failures": [],
+  "passed": true
+}
