@@ -70,10 +70,13 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         )
         setContent {
-            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            val chrome by viewModel.chromeState.collectAsStateWithLifecycle()
+            val themeMode = chrome.first
+            val customPalette = chrome.second
+            val isFullscreen = chrome.third
 
-            LaunchedEffect(state.themeMode, state.isChartFullscreen) {
-                if (state.themeMode != ThemeMode.LIGHT) {
+            LaunchedEffect(themeMode, isFullscreen) {
+                if (themeMode != ThemeMode.LIGHT) {
                     enableEdgeToEdge(
                         statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
                         navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -86,14 +89,14 @@ class MainActivity : ComponentActivity() {
                 }
                 val controller = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
                 controller.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                if (state.isChartFullscreen) {
+                if (isFullscreen) {
                     controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
                 } else {
                     controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
                 }
             }
 
-            BtcLabTheme(themeMode = state.themeMode, customPalette = state.customThemePalette) {
+            BtcLabTheme(themeMode = themeMode, customPalette = customPalette) {
                 BtcLabRoot(viewModel = viewModel)
             }
         }

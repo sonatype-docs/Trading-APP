@@ -73,8 +73,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -265,6 +269,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     )
     val uiState: StateFlow<LabUiState> = _uiState.asStateFlow()
+
+    val chromeState: StateFlow<Triple<ThemeMode, CustomThemePalette, Boolean>> = _uiState
+        .map { Triple(it.themeMode, it.customThemePalette, it.isChartFullscreen) }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = Triple(ThemeMode.DARK_NAVY, CustomThemePalette(), false)
+        )
 
     private var strategyRunJob: Job? = null
     private var researchRunJob: Job? = null
