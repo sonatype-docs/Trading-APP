@@ -1,8 +1,15 @@
 package com.btcusdt.lab.ui.screens
 
+import android.app.Activity
+import android.content.Intent
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.media.RingtoneManager
+import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -63,7 +70,9 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
@@ -77,6 +86,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
@@ -140,6 +150,7 @@ import com.btcusdt.lab.engine.PineInputParser
 import com.btcusdt.lab.engine.StrategySimulator
 import com.btcusdt.lab.model.AccountedPosition
 import com.btcusdt.lab.model.BoxKind
+import com.btcusdt.lab.alerts.PriceTouchNotifier
 import com.btcusdt.lab.model.Candle
 import com.btcusdt.lab.model.ChartScriptAttachment
 import com.btcusdt.lab.model.ChartType
@@ -3174,7 +3185,25 @@ fun MarketChartScreen(
     }
 
     if (showAlertsManager) {
+        val alertCtx = LocalContext.current
         val symAlerts = state.priceAlerts.filter { it.symbol == state.activeSymbol.symbol }
+        var alertSoundLabel by remember { mutableStateOf(PriceTouchNotifier.getSelectedSoundLabel(alertCtx)) }
+        var usingDefaultBell by remember { mutableStateOf(PriceTouchNotifier.isUsingDefaultBell(alertCtx)) }
+        val soundPickerLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.StartActivityForResult()
+        ) { result ->
+            if (result.resultCode == Activity.RESULT_OK) {
+                val pickedUri: Uri? = if (Build.VERSION.SDK_INT >= 33) {
+                    result.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    result.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+                }
+                PriceTouchNotifier.setCustomSystemSound(alertCtx, pickedUri)
+                alertSoundLabel = PriceTouchNotifier.getSelectedSoundLabel(alertCtx)
+                usingDefaultBell = PriceTouchNotifier.isUsingDefaultBell(alertCtx)
+            }
+        }
         ModalBottomSheet(onDismissRequest = { showAlertsManager = false }, containerColor = lab.panelBg) {
             Column(
                 modifier = Modifier
@@ -3198,6 +3227,92 @@ fun MarketChartScreen(
                             showAlertsManager = false
                         }) {
                             Text("Clear All", color = lab.bearish, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = lab.panelElevated,
+                    border = BorderStroke(1.dp, lab.subtleBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.MusicNote, contentDescription = null, tint = lab.accentCyan, modifier = Modifier.size(16.dp))
+                                Column {
+                                    Text("Notification Sound", fontSize = 11.sp, color = lab.textSecondary)
+                                    Text(
+                                        alertSoundLabel,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = lab.textPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            TextButton(
+                                onClick = { PriceTouchNotifier.sendTestAlertNotification(alertCtx) },
+                                modifier = Modifier.testTag("test_alert_sound_button")
+                            ) {
+                                Icon(Icons.Default.VolumeUp, contentDescription = null, tint = lab.accentCyan, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Test", color = lab.accentCyan, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    PriceTouchNotifier.resetToDefaultBell(alertCtx)
+                                    alertSoundLabel = PriceTouchNotifier.getSelectedSoundLabel(alertCtx)
+                                    usingDefaultBell = PriceTouchNotifier.isUsingDefaultBell(alertCtx)
+                                },
+                                border = BorderStroke(1.dp, if (usingDefaultBell) lab.warningAmber else lab.subtleBorder),
+                                modifier = Modifier.weight(1f).testTag("use_unique_bell_button")
+                            ) {
+                                Text(
+                                    "Unique Bell",
+                                    fontSize = 12.sp,
+                                    color = if (usingDefaultBell) lab.warningAmber else lab.textPrimary
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val pickerIntent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                                        putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_NOTIFICATION)
+                                        putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Choose Price Alert Sound")
+                                        putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                                        putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
+                                        putExtra(
+                                            RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,
+                                            if (usingDefaultBell) null else PriceTouchNotifier.getSelectedSoundUri(alertCtx)
+                                        )
+                                    }
+                                    soundPickerLauncher.launch(pickerIntent)
+                                },
+                                border = BorderStroke(1.dp, if (!usingDefaultBell) lab.accentCyan else lab.subtleBorder),
+                                modifier = Modifier.weight(1f).testTag("pick_system_sound_button")
+                            ) {
+                                Text(
+                                    "System Sound",
+                                    fontSize = 12.sp,
+                                    color = if (!usingDefaultBell) lab.accentCyan else lab.textPrimary
+                                )
+                            }
                         }
                     }
                 }

@@ -8,8 +8,12 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import com.btcusdt.lab.MainActivity
+import com.btcusdt.lab.R
 import com.btcusdt.lab.model.PriceAlert
 import com.btcusdt.lab.model.TokyoAlertSnapshot
 import com.btcusdt.lab.model.VelaDrawing
@@ -25,7 +29,13 @@ import kotlin.math.min
  */
 object PriceTouchNotifier {
     const val CHANNEL_ID = "price-touch-alerts"
+    private const val CHANNEL_BELL_DEFAULT = "price-touch-bell-v1"
+    private const val CHANNEL_SILENT = "price-touch-silent-v1"
     private const val PREFS_NAME = "btc_lab_price_touch_v1"
+    private const val KEY_SOUND_URI = "alert_sound_uri"
+    private const val KEY_SOUND_LABEL = "alert_sound_label"
+    private const val SOUND_SILENT = "silent"
+    private const val DEFAULT_BELL_LABEL = "Unique Trading Bell"
     private const val COOLDOWN_MS = 15 * 60_000L
 
     private var prevPrice: Double? = null
@@ -63,17 +73,107 @@ object PriceTouchNotifier {
         return triggered
     }
 
+    fun defaultBellUri(context: Context): Uri =
+        Uri.parse("android.resource://${context.packageName}/${R.raw.price_alert_bell}")
+
+    fun getSelectedSoundUri(context: Context): Uri? {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_SOUND_URI, null)
+        return when {
+            raw.isNullOrBlank() -> defaultBellUri(context)
+            raw == SOUND_SILENT -> null
+            else -> Uri.parse(raw)
+        }
+    }
+
+    fun getSelectedSoundLabel(context: Context): String {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_SOUND_URI, null)
+        if (raw.isNullOrBlank()) return DEFAULT_BELL_LABEL
+        if (raw == SOUND_SILENT) return "Silent"
+        return prefs.getString(KEY_SOUND_LABEL, null)?.takeIf { it.isNotBlank() } ?: "System Notification"
+    }
+
+    fun isUsingDefaultBell(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_SOUND_URI, null).isNullOrBlank()
+
+    fun resetToDefaultBell(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_SOUND_URI)
+            .putString(KEY_SOUND_LABEL, DEFAULT_BELL_LABEL)
+            .apply()
+        ensureChannel(context)
+    }
+
+    fun setCustomSystemSound(context: Context, uri: Uri?) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (uri == null) {
+            prefs.edit()
+                .putString(KEY_SOUND_URI, SOUND_SILENT)
+                .putString(KEY_SOUND_LABEL, "Silent")
+                .apply()
+        } else {
+            val label = runCatching {
+                RingtoneManager.getRingtone(context, uri)?.getTitle(context)
+            }.getOrNull()?.takeIf { it.isNotBlank() } ?: "System Notification"
+            prefs.edit()
+                .putString(KEY_SOUND_URI, uri.toString())
+                .putString(KEY_SOUND_LABEL, label)
+                .apply()
+        }
+        ensureChannel(context)
+    }
+
+    fun activeChannelId(context: Context): String {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_SOUND_URI, null)
+        return when {
+            raw.isNullOrBlank() -> CHANNEL_BELL_DEFAULT
+            raw == SOUND_SILENT -> CHANNEL_SILENT
+            else -> "price-touch-snd-${raw.hashCode().toUInt().toString(16)}"
+        }
+    }
+
     fun ensureChannel(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-            nm.createNotificationChannel(
-                NotificationChannel(
-                    CHANNEL_ID,
-                    "Price & Zone Touch Alerts",
-                    NotificationManager.IMPORTANCE_HIGH
-                )
-            )
+        val targetId = activeChannelId(context)
+        nm.notificationChannels
+            .filter { it.id != targetId && (it.id == CHANNEL_ID || it.id.startsWith("price-touch-")) }
+            .forEach { nm.deleteNotificationChannel(it.id) }
+        if (nm.getNotificationChannel(targetId) == null) {
+            val channel = NotificationChannel(
+                targetId,
+                "Price & Zone Touch Alerts",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                setSound(getSelectedSoundUri(context), attrs)
+                enableVibration(true)
+            }
+            nm.createNotificationChannel(channel)
         }
+    }
+
+    fun sendTestAlertNotification(context: Context): Boolean {
+        if (canPost(context)) {
+            postNotification(
+                context = context,
+                notifId = 41999,
+                title = "Price Alert Sound Test",
+                body = "Active sound: ${getSelectedSoundLabel(context)}"
+            )
+            return true
+        }
+        val uri = getSelectedSoundUri(context) ?: return false
+        return runCatching {
+            RingtoneManager.getRingtone(context, uri)?.play()
+            true
+        }.getOrDefault(false)
     }
 
     fun checkPriceCrosses(
@@ -191,7 +291,7 @@ object PriceTouchNotifier {
             context, notifId, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val notif = Notification.Builder(context, CHANNEL_ID)
+        val notif = Notification.Builder(context, activeChannelId(context))
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
             .setContentText(body)
