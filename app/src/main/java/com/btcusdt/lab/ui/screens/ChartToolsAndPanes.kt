@@ -49,6 +49,8 @@ import kotlin.math.abs
 import kotlin.math.max
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -493,6 +495,9 @@ fun ReplayPaperTradingBar(
     onSetRr: (Double) -> Unit,
     onExitReplay: () -> Unit,
     onPlaceOrder: (String, PaperOrderType, Double?, Double, Double) -> Unit,
+    onConfirmDraftOrder: () -> Unit = {},
+    onDiscardDraftOrder: () -> Unit = {},
+    onCancelAllOrders: () -> Unit = {},
     onPlaceP05Bc: () -> Unit,
     onToggleFibTool: () -> Unit = {},
     fibActive: Boolean = false,
@@ -501,7 +506,9 @@ fun ReplayPaperTradingBar(
     val lab = LocalLabColors.current
     var riskUsd by remember(replay.defaultRiskUsd) { mutableDoubleStateOf(replay.defaultRiskUsd) }
     var rrRatio by remember(replay.defaultRr) { mutableDoubleStateOf(replay.defaultRr) }
-    var orderType by remember { mutableStateOf(PaperOrderType.MARKET) }
+    var orderType by remember { mutableStateOf(PaperOrderType.LIMIT) }
+    var showSpeedMenu by remember { mutableStateOf(false) }
+    var showOrderTypeMenu by remember { mutableStateOf(false) }
 
     Surface(
         shape = RoundedCornerShape(10.dp),
@@ -512,7 +519,7 @@ fun ReplayPaperTradingBar(
             .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
         Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            // Row 1: Playback & Locked Next Day Navigation
+            // Row 1: Playback, Compact Speed Dropdown, Locked Time & Next Day
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -527,8 +534,16 @@ fun ReplayPaperTradingBar(
                 IconButton(onClick = onStepForward, modifier = Modifier.size(28.dp)) {
                     Icon(Icons.Default.SkipNext, contentDescription = "Step Forward", tint = lab.textPrimary)
                 }
-                listOf(1, 2, 5, 10, 20).forEach { sp ->
-                    SelectablePill("${sp}x", replay.speedMultiplier == sp, onClick = { onSetSpeed(sp) })
+                Box {
+                    SelectablePill("${replay.speedMultiplier}x ▾", true, accentColor = lab.accentCyan, onClick = { showSpeedMenu = true })
+                    DropdownMenu(expanded = showSpeedMenu, onDismissRequest = { showSpeedMenu = false }, containerColor = lab.panelBg) {
+                        listOf(1, 2, 5, 10, 20).forEach { sp ->
+                            DropdownMenuItem(
+                                text = { Text("${sp}x", fontFamily = MonoFont, color = if (replay.speedMultiplier == sp) lab.accentCyan else lab.textPrimary) },
+                                onClick = { showSpeedMenu = false; onSetSpeed(sp) }
+                            )
+                        }
+                    }
                 }
                 SelectablePill(
                     "${"%02d:%02d".format(replay.targetHourIst, replay.targetMinIst)} IST",
@@ -542,27 +557,25 @@ fun ReplayPaperTradingBar(
                 }
             }
 
-            // Row 2: Risk/R:R + Order Entry + P05 B&C + Ledger
+            // Row 2: Order Type Dropdown, Fib, Risk/R:R
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                PaperOrderType.entries.forEach { ot ->
-                    SelectablePill(ot.name, orderType == ot && !tapToPlaceActive, onClick = { orderType = ot })
+                Box {
+                    SelectablePill("${orderType.name} ▾", !tapToPlaceActive, accentColor = lab.accentCyan, onClick = { showOrderTypeMenu = true })
+                    DropdownMenu(expanded = showOrderTypeMenu, onDismissRequest = { showOrderTypeMenu = false }, containerColor = lab.panelBg) {
+                        PaperOrderType.entries.forEach { ot ->
+                            DropdownMenuItem(
+                                text = { Text(ot.name, fontFamily = MonoFont, color = if (orderType == ot) lab.accentCyan else lab.textPrimary) },
+                                onClick = { showOrderTypeMenu = false; orderType = ot }
+                            )
+                        }
+                    }
                 }
-                SelectablePill(
-                    "Fib",
-                    fibActive,
-                    accentColor = Color(0xFFF23645),
-                    onClick = onToggleFibTool
-                )
-                SelectablePill(
-                    "Tap Place",
-                    tapToPlaceActive,
-                    accentColor = lab.warningAmber,
-                    onClick = onToggleTapToPlace
-                )
+                SelectablePill("Fib", fibActive, accentColor = Color(0xFFF23645), onClick = onToggleFibTool)
+                SelectablePill("Tap Place", tapToPlaceActive, accentColor = lab.warningAmber, onClick = onToggleTapToPlace)
                 listOf(10.0, 25.0, 50.0, 100.0).forEach { rk ->
                     SelectablePill("$${rk.toInt()}", abs(riskUsd - rk) < 0.01, accentColor = lab.warningAmber, onClick = {
                         riskUsd = rk
@@ -577,52 +590,72 @@ fun ReplayPaperTradingBar(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(
-                    onClick = {
-                        val px = when (orderType) {
-                            PaperOrderType.MARKET -> null
-                            PaperOrderType.LIMIT -> currentPrice * 0.997
-                            PaperOrderType.STOP -> currentPrice * 1.003
+            // Row 3: Draft Confirm OR Buy/Sell + Cancel Orders + Ledger
+            if (replay.draftOrder != null) {
+                val d = replay.draftOrder
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(
+                        onClick = onConfirmDraftOrder,
+                        colors = ButtonDefaults.buttonColors(containerColor = lab.bullish, contentColor = Color.Black),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier.weight(1f).height(34.dp)
+                    ) {
+                        Text("✓ Confirm ${d.type.name} ${d.side} (${"%.4f".format(d.qtyBtc)})", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onDiscardDraftOrder,
+                        border = BorderStroke(1.dp, lab.bearish),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Text("Discard", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = lab.bearish)
+                    }
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(
+                        onClick = { onPlaceOrder("BUY", orderType, null, riskUsd, rrRatio) },
+                        colors = ButtonDefaults.buttonColors(containerColor = lab.bullish, contentColor = Color.Black),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.weight(1f).height(32.dp)
+                    ) {
+                        Text("Buy ${orderType.name.lowercase().replaceFirstChar { it.uppercase() }}", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    Button(
+                        onClick = { onPlaceOrder("SELL", orderType, null, riskUsd, rrRatio) },
+                        colors = ButtonDefaults.buttonColors(containerColor = lab.bearish, contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.weight(1f).height(32.dp)
+                    ) {
+                        Text("Sell ${orderType.name.lowercase().replaceFirstChar { it.uppercase() }}", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    if (replay.pendingOrders.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = onCancelAllOrders,
+                            border = BorderStroke(1.dp, lab.bearish.copy(alpha = 0.7f)),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Text("Cancel (${replay.pendingOrders.size})", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = lab.bearish, maxLines = 1)
                         }
-                        onPlaceOrder("BUY", orderType, px, riskUsd, rrRatio)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = lab.bullish, contentColor = Color.Black),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.weight(1f).height(32.dp)
-                ) {
-                    Text("${if (orderType == PaperOrderType.MARKET) "Buy Mkt" else "${orderType.name} BUY"}", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                }
-                Button(
-                    onClick = {
-                        val px = when (orderType) {
-                            PaperOrderType.MARKET -> null
-                            PaperOrderType.LIMIT -> currentPrice * 1.003
-                            PaperOrderType.STOP -> currentPrice * 0.997
+                    } else {
+                        OutlinedButton(
+                            onClick = onPlaceP05Bc,
+                            border = BorderStroke(1.dp, lab.londonCyan.copy(alpha = 0.7f)),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Text("P05 B&C", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = lab.londonCyan, maxLines = 1)
                         }
-                        onPlaceOrder("SELL", orderType, px, riskUsd, rrRatio)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = lab.bearish, contentColor = Color.White),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.weight(1f).height(32.dp)
-                ) {
-                    Text("${if (orderType == PaperOrderType.MARKET) "Sell Mkt" else "${orderType.name} SELL"}", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                }
-                OutlinedButton(
-                    onClick = onPlaceP05Bc,
-                    border = BorderStroke(1.dp, lab.londonCyan.copy(alpha = 0.7f)),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.height(32.dp)
-                ) {
-                    Text("P05 B&C", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = lab.londonCyan, maxLines = 1)
-                }
-                OutlinedButton(
-                    onClick = onOpenLedger,
-                    border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.7f)),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.height(32.dp)
-                ) {
-                    Text("Trades (${replay.closedTrades.size})", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = lab.accentCyan, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenLedger,
+                        border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.7f)),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Text("Trades (${replay.closedTrades.size})", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = lab.accentCyan, maxLines = 1)
+                    }
                 }
             }
         }

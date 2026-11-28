@@ -227,10 +227,14 @@ fun MarketChartScreen(
     onSetReplayRisk: (Double) -> Unit = {},
     onSetReplayRr: (Double) -> Unit = {},
     onPlacePaperOrder: (String, PaperOrderType, Double?, Double, Double) -> Unit = { _, _, _, _, _ -> },
+    onConfirmDraftOrder: () -> Unit = {},
+    onDiscardDraftOrder: () -> Unit = {},
+    onDragDraftOrder: (Double?, Double?, Double?) -> Unit = { _, _, _ -> },
     onPlaceReplayP05Bc: () -> Unit = {},
     onUpdatePaperSlTp: (Double?, Double?) -> Unit = { _, _ -> },
     onDragReplayOrder: (String, Double?, Double?, Double?) -> Unit = { _, _, _, _ -> },
     onCancelReplayOrder: (String) -> Unit = {},
+    onCancelAllReplayOrders: () -> Unit = {},
     onClosePaperPosition: () -> Unit = {},
     onCloseReplayHalf: () -> Unit = {},
     onMoveReplayBe: () -> Unit = {},
@@ -428,8 +432,18 @@ fun MarketChartScreen(
             }
     }
 
+    LaunchedEffect(state.replayState.active) {
+        if (!state.replayState.active) {
+            tapToPlaceOrder = false
+            showReplayLedger = false
+            crosshairBarIndex = null
+            crosshairPrice = null
+            radialWheelCenter = null
+        }
+    }
+
     LaunchedEffect(state.latestNonce) {
-        if (state.latestNonce > 0 && candles.isNotEmpty()) {
+        if (state.latestNonce > 0 && candles.isNotEmpty() && !state.replayState.active) {
             val targetVis = 130f.coerceAtMost(candles.size.toFloat().coerceAtLeast(35f))
             val targetRight = candles.size.toFloat() + 6f
             crosshairBarIndex = null
@@ -873,16 +887,32 @@ fun MarketChartScreen(
                                         else if (abs(downPos.y - pyFor(rPos.stopLoss)) < hitTolPx) activeDragPaperLine = "SL"
                                     }
                                     if (replayRef.value.active && activeDragPaperLine == null) {
-                                        for (ord in replayRef.value.pendingOrders) {
+                                        val draft = replayRef.value.draftOrder
+                                        if (draft != null) {
                                             when {
-                                                abs(downPos.y - pyFor(ord.entryPrice)) < hitTolPx -> {
-                                                    activeDragPaperOrderId = ord.id; activeDragPaperOrderPart = "ENTRY"; break
+                                                abs(downPos.y - pyFor(draft.entryPrice)) < hitTolPx -> {
+                                                    activeDragPaperOrderId = "__DRAFT__"; activeDragPaperOrderPart = "ENTRY"
                                                 }
-                                                abs(downPos.y - pyFor(ord.stopLoss)) < hitTolPx -> {
-                                                    activeDragPaperOrderId = ord.id; activeDragPaperOrderPart = "SL"; break
+                                                abs(downPos.y - pyFor(draft.stopLoss)) < hitTolPx -> {
+                                                    activeDragPaperOrderId = "__DRAFT__"; activeDragPaperOrderPart = "SL"
                                                 }
-                                                abs(downPos.y - pyFor(ord.takeProfit)) < hitTolPx -> {
-                                                    activeDragPaperOrderId = ord.id; activeDragPaperOrderPart = "TP"; break
+                                                abs(downPos.y - pyFor(draft.takeProfit)) < hitTolPx -> {
+                                                    activeDragPaperOrderId = "__DRAFT__"; activeDragPaperOrderPart = "TP"
+                                                }
+                                            }
+                                        }
+                                        if (activeDragPaperOrderId == null) {
+                                            for (ord in replayRef.value.pendingOrders) {
+                                                when {
+                                                    abs(downPos.y - pyFor(ord.entryPrice)) < hitTolPx -> {
+                                                        activeDragPaperOrderId = ord.id; activeDragPaperOrderPart = "ENTRY"; break
+                                                    }
+                                                    abs(downPos.y - pyFor(ord.stopLoss)) < hitTolPx -> {
+                                                        activeDragPaperOrderId = ord.id; activeDragPaperOrderPart = "SL"; break
+                                                    }
+                                                    abs(downPos.y - pyFor(ord.takeProfit)) < hitTolPx -> {
+                                                        activeDragPaperOrderId = ord.id; activeDragPaperOrderPart = "TP"; break
+                                                    }
                                                 }
                                             }
                                         }
@@ -1001,18 +1031,19 @@ fun MarketChartScreen(
                                     if (!moved && !multiTouch && !longPressTriggered) {
                                         val activeTool = activeToolRef.value
                                         if (activeTool == VelaDrawingTool.FIBONACCI && !onPriceAxis && downPos.y < plotH && curCandles.isNotEmpty()) {
-                                            val snapped = fibSnappedPoint ?: run {
-                                                val (curMinP, curMaxP) = currentPriceBounds(curCandles)
-                                                val curLeftIdxF = rightBarFloat - visibleBars
-                                                val elevY = (downPos.y - with(density) { 72.dp.toPx() }).coerceIn(0f, plotH)
-                                                val rawP = curMaxP - (elevY / plotH).coerceIn(0f, 1f) * (curMaxP - curMinP)
-                                                val barFloat = curLeftIdxF + (downPos.x / plotW) * visibleBars
-                                                snapHighLow(curCandles, barFloat, rawP)
-                                            }
                                             val anchor1 = pendingAnchorRef.value
+                                            val (curMinP, curMaxP) = currentPriceBounds(curCandles)
+                                            val curLeftIdxF = rightBarFloat - visibleBars
+                                            val elevY = (downPos.y - with(density) { 72.dp.toPx() }).coerceIn(0f, plotH)
+                                            val rawP = curMaxP - (elevY / plotH).coerceIn(0f, 1f) * (curMaxP - curMinP)
+                                            val barFloat = curLeftIdxF + (downPos.x / plotW) * visibleBars
+                                            val tapT = timeForInterpolatedIndex(curCandles, barFloat, barStepMsRef.value)
                                             if (anchor1 == null) {
+                                                val snapped = fibSnappedPoint ?: snapHighLow(curCandles, barFloat, rawP)
                                                 pendingDrawingAnchor = snapped
+                                                fibSnappedPoint = tapT to rawP
                                             } else {
+                                                val freePt = fibSnappedPoint ?: (tapT to rawP)
                                                 onAddDrawing(
                                                     VelaDrawing(
                                                         id = UUID.randomUUID().toString(),
@@ -1020,8 +1051,8 @@ fun MarketChartScreen(
                                                         tool = VelaDrawingTool.FIBONACCI,
                                                         t1Ms = anchor1.first,
                                                         p1 = anchor1.second,
-                                                        t2Ms = snapped.first,
-                                                        p2 = snapped.second
+                                                        t2Ms = freePt.first,
+                                                        p2 = freePt.second
                                                     )
                                                 )
                                                 pendingDrawingAnchor = null
@@ -1209,10 +1240,18 @@ fun MarketChartScreen(
                                         moved = true
                                         val (curMinP, curMaxP) = currentPriceBounds(curCandles)
                                         val dragP = curMaxP - (curPos.y / plotH).coerceIn(0f, 1f) * (curMaxP - curMinP)
-                                        when (activeDragPaperOrderPart) {
-                                            "ENTRY" -> onDragReplayOrder(activeDragPaperOrderId!!, dragP, null, null)
-                                            "SL" -> onDragReplayOrder(activeDragPaperOrderId!!, null, dragP, null)
-                                            "TP" -> onDragReplayOrder(activeDragPaperOrderId!!, null, null, dragP)
+                                        if (activeDragPaperOrderId == "__DRAFT__") {
+                                            when (activeDragPaperOrderPart) {
+                                                "ENTRY" -> onDragDraftOrder(dragP, null, null)
+                                                "SL" -> onDragDraftOrder(null, dragP, null)
+                                                "TP" -> onDragDraftOrder(null, null, dragP)
+                                            }
+                                        } else {
+                                            when (activeDragPaperOrderPart) {
+                                                "ENTRY" -> onDragReplayOrder(activeDragPaperOrderId!!, dragP, null, null)
+                                                "SL" -> onDragReplayOrder(activeDragPaperOrderId!!, null, dragP, null)
+                                                "TP" -> onDragReplayOrder(activeDragPaperOrderId!!, null, null, dragP)
+                                            }
                                         }
                                         ch.consume()
                                     } else if (activeDragMt5Kind != null && curCandles.isNotEmpty()) {
@@ -1252,8 +1291,12 @@ fun MarketChartScreen(
                                         val curLeftIdxF = rightBarFloat - visibleBars
                                         val barFloat = curLeftIdxF + (cx / plotW) * visibleBars
                                         val rawP = curMaxP - (cy / plotH).coerceIn(0f, 1f) * (curMaxP - curMinP)
-                                        val snapped = snapHighLow(curCandles, barFloat, rawP)
-                                        fibSnappedPoint = snapped
+                                        val pt = if (pendingAnchorRef.value == null) {
+                                            snapHighLow(curCandles, barFloat, rawP)
+                                        } else {
+                                            timeForInterpolatedIndex(curCandles, barFloat, barStepMsRef.value) to rawP
+                                        }
+                                        fibSnappedPoint = pt
                                         fibCursorPos = Offset(cx, cy)
                                         ch.consume()
                                     } else if (longPressTriggered && curCandles.isNotEmpty()) {
@@ -1767,6 +1810,17 @@ fun MarketChartScreen(
                         drawVelaPill("PAPER ${rPos.side} ${pFmt.format(rPos.entryPrice)}", 12f, yE - 12f, lab.accentCyan, Color.Black, plotW, plotH)
                         drawVelaPill("SL ${pFmt.format(rPos.stopLoss)} (${"%+.2f".format(slUsd)} / ${"%+.2f".format(slR)}R)", plotW - 220f, yS - 12f, lab.bearish, Color.White, plotW, plotH)
                         drawVelaPill("TP ${pFmt.format(rPos.takeProfit)} (${"%+.2f".format(tpUsd)} / ${"%+.2f".format(tpR)}R)", plotW - 220f, yT - 12f, lab.bullish, Color.Black, plotW, plotH)
+                    }
+                    state.replayState.draftOrder?.let { dOrd ->
+                        val yo = yForPrice(dOrd.entryPrice).coerceIn(0f, plotH)
+                        val yOs = yForPrice(dOrd.stopLoss).coerceIn(0f, plotH)
+                        val yOt = yForPrice(dOrd.takeProfit).coerceIn(0f, plotH)
+                        drawLine(lab.accentCyan, Offset(0f, yo), Offset(plotW, yo), strokeWidth = 2.0f)
+                        drawLine(lab.bearish, Offset(0f, yOs), Offset(plotW, yOs), strokeWidth = 1.8f, pathEffect = dashEffect)
+                        drawLine(lab.bullish, Offset(0f, yOt), Offset(plotW, yOt), strokeWidth = 1.8f, pathEffect = dashEffect)
+                        drawVelaPill("DRAFT ${dOrd.type.name} ${dOrd.side} ${pFmt.format(dOrd.entryPrice)} (Drag)", 14f, yo - 12f, lab.accentCyan, Color.Black, plotW, plotH)
+                        drawVelaPill("SL ${pFmt.format(dOrd.stopLoss)} (Drag)", plotW - 150f, yOs - 12f, lab.bearish, Color.White, plotW, plotH)
+                        drawVelaPill("TP ${pFmt.format(dOrd.takeProfit)} (Drag)", plotW - 150f, yOt - 12f, lab.bullish, Color.Black, plotW, plotH)
                     }
                     for (ord in state.replayState.pendingOrders) {
                         val yo = yForPrice(ord.entryPrice).coerceIn(0f, plotH)
@@ -3136,6 +3190,9 @@ fun MarketChartScreen(
                 onSetRr = onSetReplayRr,
                 onExitReplay = onExitReplay,
                 onPlaceOrder = onPlacePaperOrder,
+                onConfirmDraftOrder = onConfirmDraftOrder,
+                onDiscardDraftOrder = onDiscardDraftOrder,
+                onCancelAllOrders = onCancelAllReplayOrders,
                 onPlaceP05Bc = onPlaceReplayP05Bc,
                 onToggleFibTool = {
                     val next = if (state.activeDrawingTool == VelaDrawingTool.FIBONACCI) VelaDrawingTool.CURSOR else VelaDrawingTool.FIBONACCI

@@ -844,18 +844,19 @@ class RepoDataLoader(private val context: Context) {
      */
     suspend fun fetchDukascopyRecentCandles(
         symbol: MarketSymbol,
-        daysBack: Int = 5
+        daysBack: Int = 3
     ): Result<List<Candle>> = withContext(Dispatchers.IO) {
         runCatching {
             val code = symbol.dukascopyCode ?: error("Not a Dukascopy market")
             val cacheFile = File(context.filesDir, "dukascopy_cache_${symbol.symbol}.json")
             val today = LocalDate.now(ZoneOffset.UTC)
+            val days = (daysBack downTo 0)
+                .map { today.minusDays(it.toLong()) }
+                .filter { it.dayOfWeek != java.time.DayOfWeek.SATURDAY }
             val allCandles = ArrayList<Candle>()
-
-            for (offset in daysBack downTo 0) {
-                val d = today.minusDays(offset.toLong())
-                if (d.dayOfWeek == java.time.DayOfWeek.SATURDAY) continue
-                allCandles.addAll(fetchSingleDukascopyDay(code, d))
+            coroutineScope {
+                val deferred = days.map { d -> async { fetchSingleDukascopyDay(code, d) } }
+                deferred.forEach { allCandles.addAll(it.await()) }
             }
 
             if (allCandles.isNotEmpty()) {
@@ -2743,7 +2744,7 @@ class RepoDataLoader(private val context: Context) {
         out.distinctBy { it.openTimeMs }.sortedBy { it.openTimeMs }
     }
 
-    suspend fun loadXauReplayWindow(targetStartMs: Long, windowDays: Int = 21): List<Candle> = withContext(Dispatchers.IO) {
+    suspend fun loadXauReplayWindow(targetStartMs: Long, windowDays: Int = 10): List<Candle> = withContext(Dispatchers.IO) {
         val mem = xau5yPackedArchive?.takeIf { it.size >= 500_000 }
         val disk = mem ?: loadPackedMinuteBinary(xau5yPackedFile())?.takeIf { it.size >= 500_000 }
         val preMs = targetStartMs - 120L * 60_000L

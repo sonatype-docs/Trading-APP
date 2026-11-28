@@ -90,6 +90,7 @@ data class ReplayState(
     val speedMultiplier: Int = 1,
     val startingBalanceUsd: Double = 10_000.0,
     val feeRate: Double = 0.0002,
+    val draftOrder: PaperOrder? = null,
     val pendingOrders: List<PaperOrder> = emptyList(),
     val openPosition: PaperPosition? = null,
     val closedTrades: List<PaperClosedTrade> = emptyList(),
@@ -479,5 +480,48 @@ object ReplayPaperEngine {
             )
         }
         return state.copy(pendingOrders = updated)
+    }
+
+    fun updateDraftOrder(
+        state: ReplayState,
+        newEntry: Double? = null,
+        newSl: Double? = null,
+        newTp: Double? = null,
+        shiftSlTpWithEntry: Boolean = true
+    ): ReplayState {
+        val ord = state.draftOrder ?: return state
+        val entry = newEntry ?: ord.entryPrice
+        val delta = entry - ord.entryPrice
+        val sl = newSl ?: if (newEntry != null && shiftSlTpWithEntry) ord.stopLoss + delta else ord.stopLoss
+        val tp = newTp ?: if (newEntry != null && shiftSlTpWithEntry) ord.takeProfit + delta else ord.takeProfit
+        val isBuy = ord.side == "BUY"
+        val validSl = if (isBuy) sl.coerceAtMost(entry - 1e-4) else sl.coerceAtLeast(entry + 1e-4)
+        val validTp = if (isBuy) tp.coerceAtLeast(entry + 1e-4) else tp.coerceAtMost(entry - 1e-4)
+        val riskPts = abs(entry - validSl).coerceAtLeast(1e-6)
+        val qty = ord.riskUsd / riskPts
+        return state.copy(
+            draftOrder = ord.copy(entryPrice = entry, stopLoss = validSl, takeProfit = validTp, qtyBtc = qty)
+        )
+    }
+
+    fun confirmDraftOrder(state: ReplayState, currentCandle: Candle): ReplayState {
+        val ord = state.draftOrder ?: return state
+        if (ord.type == PaperOrderType.MARKET && state.openPosition == null) {
+            val pos = PaperPosition(
+                id = ord.id,
+                side = ord.side,
+                entryPrice = ord.entryPrice,
+                stopLoss = ord.stopLoss,
+                initialStopLoss = ord.stopLoss,
+                takeProfit = ord.takeProfit,
+                riskUsd = ord.riskUsd,
+                qtyBtc = ord.qtyBtc,
+                entryBarIndex = state.cursorIndex,
+                entryTimeMs = currentCandle.openTimeMs,
+                label = ord.label
+            )
+            return state.copy(draftOrder = null, openPosition = pos)
+        }
+        return state.copy(draftOrder = null, pendingOrders = state.pendingOrders + ord)
     }
 }

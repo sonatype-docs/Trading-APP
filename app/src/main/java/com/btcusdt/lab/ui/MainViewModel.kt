@@ -946,7 +946,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 displayCandles = restored ?: it.displayCandles,
-                replayState = ReplayState()
+                replayState = ReplayState(),
+                activeDrawingTool = VelaDrawingTool.CURSOR,
+                focusedPosition = null
             )
         }
     }
@@ -1056,9 +1058,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val st = _uiState.value
         val rs = st.replayState
         if (!rs.active) return
-        val curBar = st.displayCandles.getOrNull(rs.cursorIndex) ?: return
-        val entryPrice = priceOverride ?: curBar.close
-        val slDist = ((curBar.high - curBar.low) * 2.0).coerceAtLeast(entryPrice * 0.004)
+        val candles = st.displayCandles
+        val curBar = candles.getOrNull(rs.cursorIndex) ?: return
+        // Compute visible 20-bar range so Entry, SL, and TP always appear inside the chart view!
+        val startI = (rs.cursorIndex - 19).coerceAtLeast(0)
+        var avgBarRange = 0.0
+        for (i in startI..rs.cursorIndex) {
+            avgBarRange += (candles[i].high - candles[i].low)
+        }
+        avgBarRange = (avgBarRange / (rs.cursorIndex - startI + 1).coerceAtLeast(1)).coerceAtLeast(curBar.close * 0.0003)
+        val slDist = (avgBarRange * 2.0).coerceIn(curBar.close * 0.0004, curBar.close * 0.003)
+        val defaultEntry = when (type) {
+            PaperOrderType.MARKET -> curBar.close
+            PaperOrderType.LIMIT -> if (side == "BUY") curBar.close - slDist * 0.9 else curBar.close + slDist * 0.9
+            PaperOrderType.STOP -> if (side == "BUY") curBar.close + slDist * 0.9 else curBar.close - slDist * 0.9
+        }
+        val entryPrice = priceOverride ?: defaultEntry
         val order = ReplayPaperEngine.createOrder(
             side = side,
             type = type,
@@ -1069,31 +1084,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             barIndex = rs.cursorIndex,
             timeMs = curBar.openTimeMs
         )
-        if (type == PaperOrderType.MARKET && rs.openPosition == null) {
-            val pos = com.btcusdt.lab.engine.PaperPosition(
-                id = order.id,
-                side = order.side,
-                entryPrice = order.entryPrice,
-                stopLoss = order.stopLoss,
-                takeProfit = order.takeProfit,
-                riskUsd = order.riskUsd,
-                qtyBtc = order.qtyBtc,
-                entryBarIndex = rs.cursorIndex,
-                entryTimeMs = curBar.openTimeMs
+        _uiState.update {
+            it.copy(
+                replayState = rs.copy(draftOrder = order, defaultRiskUsd = riskUsd, defaultRr = rrRatio),
+                snackbarMessage = "Adjust Entry/SL/TP lines, then tap Confirm Order"
             )
-            _uiState.update {
-                it.copy(
-                    replayState = rs.copy(openPosition = pos, defaultRiskUsd = riskUsd, defaultRr = rrRatio),
-                    snackbarMessage = "Market $side @ ${"%.2f".format(entryPrice)}"
-                )
-            }
-        } else {
-            _uiState.update {
-                it.copy(
-                    replayState = rs.copy(pendingOrders = rs.pendingOrders + order, defaultRiskUsd = riskUsd, defaultRr = rrRatio),
-                    snackbarMessage = "${type.name} $side placed @ ${"%.2f".format(entryPrice)}"
-                )
-            }
+        }
+    }
+
+    fun dragDraftOrder(newEntry: Double? = null, newSl: Double? = null, newTp: Double? = null) {
+        _uiState.update { st ->
+            st.copy(replayState = ReplayPaperEngine.updateDraftOrder(st.replayState, newEntry, newSl, newTp))
+        }
+    }
+
+    fun confirmDraftOrder() {
+        val st = _uiState.value
+        val curBar = st.displayCandles.getOrNull(st.replayState.cursorIndex) ?: return
+        val draft = st.replayState.draftOrder ?: return
+        val next = ReplayPaperEngine.confirmDraftOrder(st.replayState, curBar)
+        _uiState.update {
+            it.copy(
+                replayState = next,
+                snackbarMessage = "Confirmed ${draft.type.name} ${draft.side} @ ${"%.2f".format(draft.entryPrice)}"
+            )
+        }
+    }
+
+    fun discardDraftOrder() {
+        _uiState.update { st ->
+            st.copy(replayState = st.replayState.copy(draftOrder = null))
         }
     }
 
@@ -1400,10 +1420,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val result = if (!forceNetwork && cached != null && cached.isNotEmpty()) {
                 Result.success(cached)
             } else {
-                loader.fetchDukascopyRecentCandles(symbol, daysBack = 5)
+                loader.fetchDukascopyRecentCandles(symbol, daysBack = 3)
             }
             result.onSuccess { m1Bars ->
                 dukascopyM1Cache[symbol] = m1Bars
+                if (_uiState.value.replayState.active) {
+                    _uiState.update { it.copy(isLiveSyncing = false) }
+                    return@onSuccess
+                }
                 val tf = _uiState.value.activeTimeframe
                 val targetMins = max(1, tf.minutes)
                 val agg = if (targetMins == 1) m1Bars else loader.aggregateCandles(m1Bars, targetMins)
@@ -1446,6 +1470,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loader.saveTimeframe(tf)
         _uiState.update { it.copy(activeTimeframe = tf) }
         val sym = _uiState.value.activeSymbol
+        if (_uiState.value.replayState.active) return
         if (sym != MarketSymbol.BTCUSDT) {
             syncDukascopyMarket(sym, silent = true)
             return
@@ -1533,6 +1558,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun syncLiveBinance(silent: Boolean = false) {
         val sym = _uiState.value.activeSymbol
+        if (_uiState.value.replayState.active) return
         if (sym != MarketSymbol.BTCUSDT) {
             syncDukascopyMarket(sym, silent, forceNetwork = true)
             return
