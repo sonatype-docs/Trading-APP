@@ -1,6 +1,6 @@
 // This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/ MPL-2.0
 //@version=6
-strategy("IST Gold Fib Strategy (2 PM & SBM 5/7 PM)", overlay=true, initial_capital=1000000, pyramiding=2, close_entries_rule="ANY", default_qty_type=strategy.fixed, default_qty_value=1, process_orders_on_close=true, calc_on_every_tick=true, calc_on_order_fills=true)
+strategy("IST Gold Fib Strategy (2 PM & SBM 5/7 PM)", overlay=true, initial_capital=1000000, pyramiding=2, close_entries_rule="ANY", default_qty_type=strategy.fixed, default_qty_value=1, process_orders_on_close=true, calc_on_every_tick=false, calc_on_order_fills=false)
 
 // --- Constants ---
 string TIME_ZONE = "Asia/Kolkata"
@@ -39,11 +39,10 @@ float rewardRiskInput = input.float(3, "Target reward:risk", minval=0.1, maxval=
 float fixedRiskUsdInput = input.float(10, "Fixed risk per entry · USD", minval=0.01, group=GROUP_TRADE)
 float quantityMinInput = input.float(0.001, "Minimum order quantity · base units", minval=0.000001, group=GROUP_TRADE)
 float quantityStepInput = input.float(0.001, "Quantity increment · base units", minval=0.000001, group=GROUP_TRADE)
-float pointValueInput = input.float(1, "USD per price point per base unit", minval=0.000001, group=GROUP_TRADE)
 
 // Orders fill on this candle's close. Size and freeze the bracket from that price.
 riskQuantity(float stopPrice) =>
-    float unitRisk = math.abs(close - stopPrice) * pointValueInput
+    float unitRisk = math.abs(close - stopPrice) * syminfo.pointvalue
     float minimum = math.ceil(quantityMinInput / quantityStepInput) * quantityStepInput
     float rounded = math.floor(fixedRiskUsdInput / unitRisk / quantityStepInput + 0.000000001) * quantityStepInput
     math.max(minimum, rounded)
@@ -65,7 +64,7 @@ int curHour = hour(time, TIME_ZONE)
 int curMin = minute(time, TIME_ZONE)
 int dayKey = curYear * 10000 + curMonth * 100 + curDay
 bool isNewDay = na(dayKey[1]) or dayKey != dayKey[1]
-bool isCutoffBar = isOneMinute and curHour == cutoffHourInput and curMin == cutoffMinuteInput
+bool isCutoffBar = isOneMinute and curHour * 60 + curMin >= cutoffHourInput * 60 + cutoffMinuteInput
 
 // Global state variables
 var bool dayDone = false
@@ -299,8 +298,8 @@ if strategyModeInput == MODE_2PM and is2pmRefBar and barstate.isconfirmed
 
 if strategyModeInput == MODE_2PM
     bool after2pmRef = isOneMinute and setupReady2pm and not is2pmRefBar
-    bool upperTouched2pm = after2pmRef and high >= upperEntry2pm
-    bool lowerTouched2pm = after2pmRef and low <= lowerEntry2pm
+    bool upperTouched2pm = after2pmRef and high >= upperEntry2pm and low <= upperEntry2pm
+    bool lowerTouched2pm = after2pmRef and low <= lowerEntry2pm and high >= lowerEntry2pm
     bool bothTouched2pm = upperTouched2pm and lowerTouched2pm
     bool canEnterFirst2pm = after2pmRef and trades2pmToday == 0 and strategy.position_size == 0 and not dayDone and not cutoffReached and not isCutoffBar and not closedTradeThisBar
     bool canEnterSecond2pm = after2pmRef and trades2pmToday == 1 and secondAllowed2pm and strategy.position_size == 0 and not dayDone and not cutoffReached and not isCutoffBar and not closedTradeThisBar
@@ -400,10 +399,10 @@ if strategyModeInput == MODE_SBM
             sbm7SetupReady := r7 > 0 and sbm7UpperStop > sbm7UpperEntry and sbm7LowerEntry > sbm7LowerStop
 
     // 3. 5 PM Trading Window (starts at 17:00, before 18:56)
-    bool in5pmWindow = isOneMinute and sbm5SetupReady and not dayDone and not cutoffReached and not isCutoffBar and not closedTradeThisBar and ((curHour == sbm5TradeHourInput) or (curHour == sbm7CandleHourInput and curMin < sbm7StartMinInput))
+    bool in5pmWindow = isOneMinute and sbm5SetupReady and not dayDone and not cutoffReached and not isCutoffBar and not closedTradeThisBar and curHour * 60 + curMin >= sbm5TradeHourInput * 60 and curHour * 60 + curMin < sbm7CandleHourInput * 60 + sbm7StartMinInput
     if in5pmWindow and trades5pmToday == 0 and strategy.position_size == 0
-        bool upperTouched5 = high >= sbm5UpperEntry
-        bool lowerTouched5 = low <= sbm5LowerEntry
+        bool upperTouched5 = high >= sbm5UpperEntry and low <= sbm5UpperEntry
+        bool lowerTouched5 = low <= sbm5LowerEntry and high >= sbm5LowerEntry
         if upperTouched5 and lowerTouched5
             sbm5Ambiguous := true
             trades5pmToday := 1
@@ -441,8 +440,8 @@ if strategyModeInput == MODE_SBM
     bool canEnter7pm2 = in7pmWindow and trades7pmToday == 1 and sbm7pmSecondAllowed and strategy.position_size == 0
 
     if canEnter7pm1
-        bool upperTouched7 = high >= sbm7UpperEntry
-        bool lowerTouched7 = low <= sbm7LowerEntry
+        bool upperTouched7 = high >= sbm7UpperEntry and low <= sbm7UpperEntry
+        bool lowerTouched7 = low <= sbm7LowerEntry and high >= sbm7LowerEntry
         if upperTouched7 and lowerTouched7
             sbm7Ambiguous := true
             trades7pmToday := 1
@@ -507,8 +506,8 @@ if strategyModeInput == MODE_SBM
                     boxTarget7pm1 := box.new(left=bar_index, top=target7pm1, right=bar_index + 1, bottom=close, xloc=xloc.bar_index, bgcolor=color.new(targetZoneColorInput, zoneTransparencyInput), border_color=color.new(targetZoneColorInput, 100))
 
     if canEnter7pm2
-        bool upperTouched7 = high >= sbm7UpperEntry
-        bool lowerTouched7 = low <= sbm7LowerEntry
+        bool upperTouched7 = high >= sbm7UpperEntry and low <= sbm7UpperEntry
+        bool lowerTouched7 = low <= sbm7LowerEntry and high >= sbm7LowerEntry
         if dir7pm1 == -1 and lowerTouched7
             float riskDist7 = close - sbm7LowerStop
             if riskDist7 > 0

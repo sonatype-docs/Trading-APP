@@ -254,7 +254,7 @@ object IstGoldFibSbmEngine {
             val minOfDay = Math.floorMod(istMs, DAY_MS).toInt() / 60_000
             val curHour = minOfDay / 60
             val curMin = minOfDay % 60
-            val isCutoffBar = curHour == p.cutoffHour && curMin == p.cutoffMinute
+            val isCutoffBar = curHour * 60 + curMin >= p.cutoffHour * 60 + p.cutoffMinute
 
             var closedTradeThisBar = false
 
@@ -375,8 +375,8 @@ object IstGoldFibSbmEngine {
 
                 if (!setupReady2pm || dayDone || cutoffReached || closedTradeThisBar || openTrades.isNotEmpty()) continue
 
-                val upperTouched = h >= upperEntry2pm
-                val lowerTouched = l <= lowerEntry2pm
+                val upperTouched = h >= upperEntry2pm && l <= upperEntry2pm
+                val lowerTouched = l <= lowerEntry2pm && h >= lowerEntry2pm
                 val bothTouched = upperTouched && lowerTouched
 
                 val canEnterFirst = trades2pmToday == 0
@@ -531,11 +531,12 @@ object IstGoldFibSbmEngine {
                 }
 
                 // 5 PM trading window
+                val curTotalMin = curHour * 60 + curMin
                 val in5pmWindow = sbm5SetupReady && !dayDone && !cutoffReached && !closedTradeThisBar &&
-                    (curHour == p.sbm5TradeHour || (curHour == p.sbm7CandleHour && curMin < p.sbm7StartMin))
+                    curTotalMin >= p.sbm5TradeHour * 60 && curTotalMin < p.sbm7CandleHour * 60 + p.sbm7StartMin
                 if (in5pmWindow && trades5pmToday == 0 && openTrades.isEmpty()) {
-                    val upperTouched5 = h >= sbm5UpperEntry
-                    val lowerTouched5 = l <= sbm5LowerEntry
+                    val upperTouched5 = h >= sbm5UpperEntry && l <= sbm5UpperEntry
+                    val lowerTouched5 = l <= sbm5LowerEntry && h >= sbm5LowerEntry
                     if (upperTouched5 && lowerTouched5) {
                         trades5pmToday = 1
                         sbm7pmAllowed = true
@@ -596,8 +597,8 @@ object IstGoldFibSbmEngine {
                 val canEnter7pm2 = in7pmWindow && trades7pmToday == 1 && sbm7pmSecondAllowed && openTrades.isEmpty()
 
                 if (canEnter7pm1) {
-                    val upperTouched7 = h >= sbm7UpperEntry
-                    val lowerTouched7 = l <= sbm7LowerEntry
+                    val upperTouched7 = h >= sbm7UpperEntry && l <= sbm7UpperEntry
+                    val lowerTouched7 = l <= sbm7LowerEntry && h >= sbm7LowerEntry
                     if (upperTouched7 && lowerTouched7) {
                         trades7pmToday = 1
                         dayDone = true
@@ -695,8 +696,8 @@ object IstGoldFibSbmEngine {
                         }
                     }
                 } else if (canEnter7pm2) {
-                    val upperTouched7 = h >= sbm7UpperEntry
-                    val lowerTouched7 = l <= sbm7LowerEntry
+                    val upperTouched7 = h >= sbm7UpperEntry && l <= sbm7UpperEntry
+                    val lowerTouched7 = l <= sbm7LowerEntry && h >= sbm7LowerEntry
                     if (dir7pm1 == -1 && lowerTouched7) {
                         val riskDist7 = c - sbm7LowerStop
                         if (riskDist7 > 0.0) {
