@@ -870,11 +870,113 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (candles.size < 20) return
         val target = barIndex ?: (candles.size - 32).coerceAtLeast(15)
         val safeIdx = target.coerceIn(15, candles.lastIndex - 1)
+        val (th, tm) = loader.loadReplayTargetTime()
         replayPlayJob?.cancel()
         _uiState.update {
             it.copy(
-                replayState = ReplayState(active = true, isPlaying = false, cursorIndex = safeIdx),
-                snackbarMessage = "Replay started at bar #$safeIdx (place Market/Limit/Stop orders)"
+                replayState = ReplayState(
+                    active = true,
+                    isPlaying = false,
+                    cursorIndex = safeIdx,
+                    targetHourIst = th,
+                    targetMinIst = tm
+                ),
+                snackbarMessage = "Replay started at bar #$safeIdx (daily candle ${"%02d:%02d".format(th, tm)} IST)"
+            )
+        }
+    }
+
+    fun startReplayAtDateTime(startMs: Long?, targetHourIst: Int, targetMinIst: Int) {
+        loader.saveReplayTargetTime(targetHourIst, targetMinIst)
+        replayPlayJob?.cancel()
+        viewModelScope.launch {
+            val st = _uiState.value
+            val desiredMs = startMs ?: st.displayCandles.getOrNull((st.displayCandles.size - 32).coerceAtLeast(15))?.openTimeMs
+                ?: System.currentTimeMillis()
+            var candles = st.displayCandles
+            if (st.activeSymbol == MarketSymbol.XAUUSD && (candles.isEmpty() || desiredMs < candles.first().openTimeMs || desiredMs > candles.last().openTimeMs)) {
+                _uiState.update { it.copy(snackbarMessage = "Loading XAUUSD 1m candles for selected date...") }
+                val window = loader.loadXauReplayWindow(desiredMs, windowDays = 60)
+                if (window.isNotEmpty()) {
+                    candles = window
+                    dukascopyM1Cache[MarketSymbol.XAUUSD] = window
+                }
+            }
+            if (candles.size < 20) {
+                _uiState.update { it.copy(snackbarMessage = "Not enough candles loaded for Replay") }
+                return@launch
+            }
+            val foundIdx = candles.indexOfFirst { it.openTimeMs >= desiredMs }.takeIf { it >= 0 } ?: (candles.size - 2)
+            val safeIdx = foundIdx.coerceIn(15.coerceAtMost(candles.lastIndex), (candles.lastIndex - 1).coerceAtLeast(0))
+            _uiState.update {
+                it.copy(
+                    displayCandles = candles,
+                    replayState = ReplayState(
+                        active = true,
+                        isPlaying = false,
+                        cursorIndex = safeIdx,
+                        targetHourIst = targetHourIst.coerceIn(0, 23),
+                        targetMinIst = targetMinIst.coerceIn(0, 59)
+                    ),
+                    snackbarMessage = "Replay started • Daily candle locked at ${"%02d:%02d".format(targetHourIst, targetMinIst)} IST"
+                )
+            }
+        }
+    }
+
+    fun setReplayTargetTime(hour: Int, minute: Int) {
+        val h = hour.coerceIn(0, 23)
+        val m = minute.coerceIn(0, 59)
+        loader.saveReplayTargetTime(h, m)
+        _uiState.update {
+            it.copy(
+                replayState = it.replayState.copy(targetHourIst = h, targetMinIst = m),
+                snackbarMessage = "Locked daily candle time: ${"%02d:%02d".format(h, m)} IST"
+            )
+        }
+    }
+
+    fun jumpReplayToNextDay() {
+        val st = _uiState.value
+        val candles = st.displayCandles
+        var rs = st.replayState
+        if (!rs.active || rs.cursorIndex >= candles.lastIndex) return
+        replayPlayJob?.cancel()
+        rs = rs.copy(isPlaying = false)
+
+        val curBar = candles.getOrNull(rs.cursorIndex) ?: return
+        // Settle open position & clear intraday pending orders for the day
+        if (rs.openPosition != null) {
+            rs = ReplayPaperEngine.closePositionMarket(rs, curBar)
+        }
+        if (rs.pendingOrders.isNotEmpty()) {
+            rs = rs.copy(pendingOrders = emptyList())
+        }
+
+        val istOffsetMs = 19_800_000L
+        val dayMs = 86_400_000L
+        val curDayKey = Math.floorDiv(curBar.openTimeMs + istOffsetMs, dayMs)
+        val targetMinOfDay = rs.targetHourIst * 60 + rs.targetMinIst
+
+        var nextIdx = -1
+        for (i in (rs.cursorIndex + 1) until candles.size) {
+            val bar = candles[i]
+            val istMs = bar.openTimeMs + istOffsetMs
+            val dKey = Math.floorDiv(istMs, dayMs)
+            val minOfDay = Math.floorMod(istMs, dayMs).toInt() / 60_000
+            if (dKey > curDayKey && minOfDay >= targetMinOfDay) {
+                nextIdx = i
+                break
+            }
+        }
+        if (nextIdx < 0) {
+            _uiState.update { it.copy(replayState = rs, snackbarMessage = "End of loaded candles reached") }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                replayState = rs.copy(cursorIndex = nextIdx),
+                snackbarMessage = "Jumped to next day ${"%02d:%02d".format(rs.targetHourIst, rs.targetMinIst)} IST (bar #$nextIdx)"
             )
         }
     }
@@ -3593,6 +3695,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val targetId = when {
                 rawOption.startsWith("tpl:") -> "tpl_${rawOption.removePrefix("tpl:")}"
                 rawOption.startsWith("chart:") -> rawOption.removePrefix("chart:")
+                rawOption.startsWith("asset:") -> "asset_${rawOption.removePrefix("asset:")}"
                 rawOption.startsWith("custom:") -> {
                     val cid = rawOption.removePrefix("custom:")
                     val saved = stCur.customPineScripts.firstOrNull { it.id == cid }
@@ -3962,6 +4065,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         } else {
                             activateCustomPineVm(target.id, target.name, target.subtitle, target.pineCode, target.customScriptId)
                         }
+                    }
+                }
+                rawOption.startsWith("asset:") -> {
+                    val fileName = rawOption.removePrefix("asset:")
+                    val asset = _uiState.value.pineAssets.firstOrNull { it.fileName == fileName } ?: return@launch
+                    val code = loader.loadPineAssetContent(asset.assetPath)
+                    val attId = "asset_${asset.fileName}"
+                    val mParams = NoWickMatrixEngine.parsePresetParamsFromPine(code)
+                    if (mParams.isNotEmpty()) {
+                        activateMatrixScript(attId, asset.title, code, mParams, null)
+                    } else {
+                        activateCustomPineVm(attId, asset.title, "${asset.fileName} • ${asset.version}", code, null)
                     }
                 }
                 rawOption.startsWith("custom:") -> {

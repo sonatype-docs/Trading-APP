@@ -2711,6 +2711,46 @@ class RepoDataLoader(private val context: Context) {
         )
     }
 
+    fun loadReplayTargetTime(): Pair<Int, Int> {
+        val h = prefs.getInt("replay_target_hour_ist", 14).coerceIn(0, 23)
+        val m = prefs.getInt("replay_target_min_ist", 0).coerceIn(0, 59)
+        return h to m
+    }
+
+    fun saveReplayTargetTime(hour: Int, minute: Int) {
+        prefs.edit()
+            .putInt("replay_target_hour_ist", hour.coerceIn(0, 23))
+            .putInt("replay_target_min_ist", minute.coerceIn(0, 59))
+            .apply()
+    }
+
+    suspend fun loadXauReplayWindow(targetStartMs: Long, windowDays: Int = 60): List<Candle> = withContext(Dispatchers.IO) {
+        val archive = loadOrFetchXauUsd5YearArchive(yearsBack = 5)
+        if (archive.size == 0) return@withContext emptyList()
+        val preMs = targetStartMs - 120L * 60_000L
+        val endMs = targetStartMs + windowDays.toLong() * 86_400_000L
+        val startIdx = archive.openMs.indexOfFirst { it >= preMs }.takeIf { it >= 0 } ?: maxOf(0, archive.size - 7200)
+        val out = ArrayList<Candle>(minOf(65_000, archive.size - startIdx))
+        for (i in startIdx until archive.size) {
+            val ms = archive.openMs[i]
+            if (ms > endMs) break
+            out.add(
+                Candle(
+                    openTimeMs = ms,
+                    open = archive.openCents[i] / 100.0,
+                    high = archive.highCents[i] / 100.0,
+                    low = archive.lowCents[i] / 100.0,
+                    close = archive.closeCents[i] / 100.0,
+                    volume = 0.0,
+                    minutesCovered = 1,
+                    isPartial = false
+                )
+            )
+            if (out.size >= 65_000) break
+        }
+        out
+    }
+
     companion object {
         private val fmtUtc: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneOffset.UTC)
         private val fmtIst: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneOffset.ofHoursMinutes(5, 30))

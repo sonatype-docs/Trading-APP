@@ -330,6 +330,33 @@ fun StrategyTesterScreen(
                                 }
                             )
                         }
+                        val bundledTemplatePaths = StrategyPresetTemplate.entries.map { it.assetFile }.toSet()
+                        val extraBundled = state.pineAssets.filter { it.assetPath !in bundledTemplatePaths }
+                        if (extraBundled.isNotEmpty()) {
+                            HorizontalDivider(color = lab.subtleBorder)
+                            Text(
+                                "Bundled .pine Scripts",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = lab.textMuted,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                            extraBundled.forEach { asset ->
+                                val isCurAsset = state.chartScripts.any { it.id == "asset_${asset.fileName}" && it.visible }
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(asset.title, color = if (isCurAsset) lab.accentCyan else lab.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("${asset.fileName} • ${asset.version} • ${asset.lineCount} lines", color = lab.textSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    },
+                                    onClick = {
+                                        showScriptMenu = false
+                                        onSelectScriptDropdown("asset:${asset.fileName}")
+                                    }
+                                )
+                            }
+                        }
                         val attachedMatrix = state.chartScripts.filter { it.kind == "strategy" && it.template == null }
                         if (attachedMatrix.isNotEmpty() || state.customPineScripts.isNotEmpty()) {
                             HorizontalDivider(color = lab.subtleBorder)

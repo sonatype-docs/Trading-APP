@@ -95,6 +95,8 @@ data class ReplayState(
     val closedTrades: List<PaperClosedTrade> = emptyList(),
     val defaultRiskUsd: Double = 10.0,
     val defaultRr: Double = 2.0,
+    val targetHourIst: Int = 14,
+    val targetMinIst: Int = 0,
     val autoBeAtR: Double? = null,
     val historyStack: List<ReplaySnapshot> = emptyList()
 ) {

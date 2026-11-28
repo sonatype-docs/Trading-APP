@@ -215,6 +215,9 @@ fun MarketChartScreen(
     onBackToTrades: () -> Unit = {},
     onUpdateIndicatorSettings: ((IndicatorSettings) -> IndicatorSettings) -> Unit = {},
     onStartReplay: (Int?) -> Unit = {},
+    onStartReplayAtDateTime: (Long?, Int, Int) -> Unit = { _, _, _ -> },
+    onSetReplayTargetTime: (Int, Int) -> Unit = { _, _ -> },
+    onJumpReplayNextDay: () -> Unit = {},
     onExitReplay: () -> Unit = {},
     onToggleReplayPlay: () -> Unit = {},
     onStepReplay: () -> Unit = {},
@@ -266,6 +269,8 @@ fun MarketChartScreen(
     }
     var tapToPlaceOrder by remember { mutableStateOf(false) }
     var showReplayLedger by remember { mutableStateOf(false) }
+    var showStartReplaySheet by remember { mutableStateOf(false) }
+    var showEditReplayTimeDialog by remember { mutableStateOf(false) }
     val tapToPlaceRef = rememberUpdatedState(tapToPlaceOrder)
 
     // Chart viewport state: rightBarFloat can go up to candles.size + 100 (100 bars future space)
@@ -3012,7 +3017,8 @@ fun MarketChartScreen(
                 onTogglePlay = onToggleReplayPlay,
                 onStepBack = onStepReplayBack,
                 onStepForward = onStepReplay,
-                onJumpNextSession = onJumpReplayNextSession,
+                onJumpNextDay = onJumpReplayNextDay,
+                onEditTargetTime = { showEditReplayTimeDialog = true },
                 onSetSpeed = onSetReplaySpeed,
                 onSetRisk = onSetReplayRisk,
                 onSetRr = onSetReplayRr,
@@ -3051,7 +3057,33 @@ fun MarketChartScreen(
             onSelectRangeDays = onSelectTimelineRange,
             onOpenSessionPicker = { showSessionPicker = true },
             onOpenAlerts = { showAlertsManager = true },
-            onToggleReplay = { if (state.replayState.active) onExitReplay() else onStartReplay(null) }
+            onToggleReplay = { if (state.replayState.active) onExitReplay() else showStartReplaySheet = true }
+        )
+    }
+
+    if (showStartReplaySheet) {
+        val defMs = fullCandles.getOrNull((fullCandles.size - 32).coerceAtLeast(0))?.openTimeMs ?: System.currentTimeMillis()
+        StartReplaySheet(
+            initialHourIst = state.replayState.targetHourIst,
+            initialMinIst = state.replayState.targetMinIst,
+            defaultStartMs = defMs,
+            onDismiss = { showStartReplaySheet = false },
+            onStartReplay = { startMs, h, m ->
+                showStartReplaySheet = false
+                onStartReplayAtDateTime(startMs, h, m)
+            }
+        )
+    }
+
+    if (showEditReplayTimeDialog) {
+        EditReplayTargetTimeDialog(
+            currentHour = state.replayState.targetHourIst,
+            currentMin = state.replayState.targetMinIst,
+            onDismiss = { showEditReplayTimeDialog = false },
+            onSave = { h, m ->
+                showEditReplayTimeDialog = false
+                onSetReplayTargetTime(h, m)
+            }
         )
     }
 
