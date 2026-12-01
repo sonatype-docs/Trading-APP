@@ -198,7 +198,7 @@ class RepoDataLoader(private val context: Context) {
             accountId = prefs.getString("mt5_account_id", "") ?: "",
             region = prefs.getString("mt5_region", "london") ?: "london",
             brokerSymbol = prefs.getString("mt5_symbol", "BTCUSD") ?: "BTCUSD",
-            allowTrading = prefs.getBoolean("mt5_allow_trading", false),
+            allowTrading = prefs.getBoolean("mt5_allow_trading", true),
             autoRefreshSec = prefs.getInt("mt5_refresh_sec", 5)
         )
     }

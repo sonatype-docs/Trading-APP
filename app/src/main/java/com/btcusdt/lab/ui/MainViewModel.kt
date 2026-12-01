@@ -3111,7 +3111,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeMt5Position(positionId: String, volume: Double) {
         val cfg = _uiState.value.mt5Config
-        if (!cfg.allowTrading) return
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmittingMt5Order = true, mt5OrderStatus = null) }
             val res = metaApiClient.closePosition(cfg, positionId, volume)
@@ -3138,7 +3137,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cancelMt5Order(orderId: String) {
         val cfg = _uiState.value.mt5Config
-        if (!cfg.allowTrading) return
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmittingMt5Order = true, mt5OrderStatus = null) }
             val res = metaApiClient.cancelOrder(cfg, orderId)
@@ -3165,10 +3163,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun modifyMt5Position(positionId: String, sl: Double?, tp: Double?) {
         val cfg = _uiState.value.mt5Config
-        if (!cfg.allowTrading) {
-            _uiState.update { it.copy(snackbarMessage = "Enable 'Allow Direct Trading' in MT5 tab first.") }
-            return
-        }
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmittingMt5Order = true, mt5OrderStatus = null) }
             val res = metaApiClient.modifyPosition(cfg, positionId, sl, tp)
@@ -3196,10 +3190,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun modifyMt5Order(orderId: String, openPrice: Double, sl: Double?, tp: Double?) {
         val cfg = _uiState.value.mt5Config
-        if (!cfg.allowTrading) {
-            _uiState.update { it.copy(snackbarMessage = "Enable 'Allow Direct Trading' in MT5 tab first.") }
-            return
-        }
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmittingMt5Order = true, mt5OrderStatus = null) }
             val res = metaApiClient.modifyOrder(cfg, orderId, openPrice, sl, tp)

@@ -919,7 +919,7 @@ fun MarketChartScreen(
                                     }
                                     // 1b. Check Live MT5 Positions / Pending Orders SL/TP/Entry drag or tap-to-edit
                                     if (activeDragPaperLine == null) {
-                                        val allowMt5Drag = mt5ConfigRef.value.allowTrading
+                                        val allowMt5Drag = true
                                         for (pos in mt5SnapshotRef.value.positions) {
                                             val sl = pos.stopLoss?.takeIf { it > 0.0 }
                                             val tp = pos.takeProfit?.takeIf { it > 0.0 }
@@ -3331,22 +3331,18 @@ fun MarketChartScreen(
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont)
                         )
-                        if (state.mt5Config.allowTrading) {
-                            OutlinedButton(
-                                onClick = {
-                                    onCloseMt5Position(pos.id, pos.volume)
-                                    mt5EditPosId = null
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text("Close Position Now", color = lab.bearish, fontWeight = FontWeight.Bold) }
-                        } else {
-                            Text("Enable 'Allow Direct Trading' in MT5 tab to save edits.", fontSize = 10.sp, color = lab.warningAmber)
-                        }
+                        OutlinedButton(
+                            onClick = {
+                                onCloseMt5Position(pos.id, pos.volume)
+                                mt5EditPosId = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Close Position Now", color = lab.bearish, fontWeight = FontWeight.Bold) }
                     }
                 },
                 confirmButton = {
                     Button(
-                        enabled = state.mt5Config.allowTrading,
+                        enabled = true,
                         onClick = {
                             onModifyMt5Position(pos.id, slText.toDoubleOrNull(), tpText.toDoubleOrNull())
                             mt5EditPosId = null
@@ -3397,20 +3393,18 @@ fun MarketChartScreen(
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont)
                         )
-                        if (state.mt5Config.allowTrading) {
-                            OutlinedButton(
-                                onClick = {
-                                    onCancelMt5Order(ord.id)
-                                    mt5EditOrdId = null
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text("Cancel Pending Order", color = lab.bearish, fontWeight = FontWeight.Bold) }
-                        }
+                        OutlinedButton(
+                            onClick = {
+                                onCancelMt5Order(ord.id)
+                                mt5EditOrdId = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Cancel Pending Order", color = lab.bearish, fontWeight = FontWeight.Bold) }
                     }
                 },
                 confirmButton = {
                     Button(
-                        enabled = state.mt5Config.allowTrading,
+                        enabled = true,
                         onClick = {
                             onModifyMt5Order(ord.id, entryText.toDoubleOrNull() ?: ord.openPrice, slText.toDoubleOrNull(), tpText.toDoubleOrNull())
                             mt5EditOrdId = null

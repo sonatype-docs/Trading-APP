@@ -292,7 +292,11 @@ object TokyoBackgroundScheduler {
             BtcLabWidgetProvider.updateAllWidgets(appCtx)
         }
 
-        val ticketText = if (alertSnap != null && alertSnap.orders.isNotEmpty()) {
+        val m5 = loader.fetchBinanceKlines("5m", limit = 500).getOrDefault(emptyList())
+        val nwSignal = NoWickWatchdogEngine.evaluateLatest(m5, nowMs)
+        val nwSummary = nwSignal?.formatSummary(macOffline = true)
+
+        val bcText = if (alertSnap != null && alertSnap.orders.isNotEmpty()) {
             alertSnap.orders.joinToString("\n") { o ->
                 val dist = kotlin.math.abs(o.entryPrice - o.stopPrice).coerceAtLeast(1e-6)
                 val lots = kotlin.math.max(0.01, kotlin.math.round((o.riskUsdt / dist) * 100.0) / 100.0)
@@ -301,6 +305,7 @@ object TokyoBackgroundScheduler {
         } else {
             "Open Tokyo Alerts or MT5 Live to inspect today's 10:30–12:30 IST Gap."
         }
+        val ticketText = listOfNotNull(bcText, nwSummary).joinToString("\n\n")
 
         val reason = when {
             !mt5Cfg.useLocalBridge || mt5Cfg.localBridgeUrl.isBlank() -> "Mac bridge URL not set"
@@ -328,6 +333,44 @@ object TokyoBackgroundScheduler {
             appCtx.getSystemService(NotificationManager::class.java)?.notify(41806, notif)
         }
         return statusMsg to alertSnap
+    }
+
+    suspend fun checkNoWickPossibilityBg(context: Context, loader: RepoDataLoader) {
+        val appCtx = context.applicationContext
+        if (!PriceTouchNotifier.isEnabled(appCtx)) return
+        val nowMs = System.currentTimeMillis()
+        val m5 = loader.fetchBinanceKlines("5m", limit = 500).getOrDefault(emptyList())
+        val sig = NoWickWatchdogEngine.evaluateLatest(m5, nowMs) ?: return
+
+        val prefs = appCtx.getSharedPreferences(WATCHDOG_PREFS, Context.MODE_PRIVATE)
+        if (prefs.getString("last_nw_alert_key", null) == sig.key) return
+
+        val mt5Cfg = loader.loadMt5Config()
+        val macOnline = if (mt5Cfg.useLocalBridge && mt5Cfg.localBridgeUrl.isNotBlank()) {
+            runCatching { MetaApiClient().fetchAutoStatus(mt5Cfg) }.getOrNull() != null
+        } else false
+
+        prefs.edit().putString("last_nw_alert_key", sig.key).apply()
+        PriceTouchNotifier.ensureChannel(appCtx)
+        val verdict = if (sig.take) "TAKE" else "SKIP"
+        val title = if (macOnline) {
+            "NW5320 ${sig.side} (${sig.kind}) — $verdict"
+        } else {
+            "⚠️ Mac Offline • NW5320 ${sig.side} (${sig.kind}) — $verdict"
+        }
+        val body = sig.formatSummary(macOffline = !macOnline)
+        val intent = Intent(appCtx, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val pi = PendingIntent.getActivity(appCtx, 41807, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val notif = Notification.Builder(appCtx, PriceTouchNotifier.activeChannelId(appCtx))
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText(body.replace("\n", " • "))
+            .setStyle(Notification.BigTextStyle().bigText(body))
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        appCtx.getSystemService(NotificationManager::class.java)?.notify(41807, notif)
     }
 
     fun postWeekendReminder(context: Context) {
@@ -425,6 +468,7 @@ class BackgroundTokyoAlertJob : JobService() {
                         }
                     }
                 }
+                TokyoBackgroundScheduler.checkNoWickPossibilityBg(applicationContext, loader)
                 BtcLabWidgetProvider.updateAllWidgets(applicationContext)
             } finally {
                 TokyoBackgroundScheduler.scheduleAll(applicationContext)
@@ -455,6 +499,7 @@ class BackgroundCandleSyncJob : JobService() {
                         PriceTouchNotifier.checkPriceCrosses(applicationContext, lastPrice, drawings, snap)
                     }
                 }
+                TokyoBackgroundScheduler.checkNoWickPossibilityBg(applicationContext, loader)
                 BtcLabWidgetProvider.updateAllWidgets(applicationContext)
             } finally {
                 jobFinished(params, false)

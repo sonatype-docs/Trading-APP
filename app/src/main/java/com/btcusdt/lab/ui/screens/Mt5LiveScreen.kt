@@ -869,20 +869,18 @@ fun Mt5LiveScreen(
                                         fontSize = 9.5.sp,
                                         color = lab.textSecondary
                                     )
-                                    if (cfg.allowTrading) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedButton(
-                                                onClick = { modifyTarget = pos },
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                                modifier = Modifier.weight(1f)
-                                            ) { Text("Modify SL/TP", fontSize = 10.5.sp, color = lab.accentCyan) }
-                                            Button(
-                                                onClick = { onClosePosition(pos.id, pos.volume) },
-                                                colors = ButtonDefaults.buttonColors(containerColor = lab.bearish, contentColor = Color.White),
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                                modifier = Modifier.weight(1f)
-                                            ) { Text("Close", fontSize = 10.5.sp, fontWeight = FontWeight.Bold) }
-                                        }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = { modifyTarget = pos },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) { Text("Modify SL/TP", fontSize = 10.5.sp, color = lab.accentCyan) }
+                                        Button(
+                                            onClick = { onClosePosition(pos.id, pos.volume) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = lab.bearish, contentColor = Color.White),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) { Text("Close", fontSize = 10.5.sp, fontWeight = FontWeight.Bold) }
                                     }
                                 }
                             }
@@ -919,19 +917,17 @@ fun Mt5LiveScreen(
                                         fontSize = 9.5.sp,
                                         color = lab.textSecondary
                                     )
-                                    if (cfg.allowTrading) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedButton(
-                                                onClick = { modifyOrderTarget = ord },
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                                modifier = Modifier.weight(1f)
-                                            ) { Text("Edit Order", fontSize = 10.5.sp, color = lab.accentCyan) }
-                                            OutlinedButton(
-                                                onClick = { onCancelOrder(ord.id) },
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                                modifier = Modifier.weight(1f)
-                                            ) { Text("Cancel", fontSize = 10.5.sp, color = lab.bearish) }
-                                        }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = { modifyOrderTarget = ord },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) { Text("Edit Order", fontSize = 10.5.sp, color = lab.accentCyan) }
+                                        OutlinedButton(
+                                            onClick = { onCancelOrder(ord.id) },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) { Text("Cancel", fontSize = 10.5.sp, color = lab.bearish) }
                                     }
                                 }
                             }

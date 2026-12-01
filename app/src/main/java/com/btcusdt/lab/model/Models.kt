@@ -393,7 +393,7 @@ data class Mt5MetaApiConfig(
     val accountId: String = "",
     val region: String = "london",
     val brokerSymbol: String = "BTCUSD",
-    val allowTrading: Boolean = false,
+    val allowTrading: Boolean = true,
     val autoRefreshSec: Int = 2,
     val ntfyTopic: String = "btclab-mt5-f87f00e0d4ac"
 )
