@@ -444,7 +444,7 @@ fun MarketChartScreen(
 
     LaunchedEffect(state.latestNonce) {
         if (state.latestNonce > 0 && candles.isNotEmpty() && !state.replayState.active) {
-            val targetVis = 130f.coerceAtMost(candles.size.toFloat().coerceAtLeast(35f))
+            val targetVis = 60f.coerceAtMost(candles.size.toFloat().coerceAtLeast(24f))
             val targetRight = candles.size.toFloat() + 6f
             crosshairBarIndex = null
             crosshairPrice = null
@@ -3087,7 +3087,7 @@ fun MarketChartScreen(
                                         val vis = visibleBars.coerceIn(24f, 120f)
                                         rightBarFloat = (state.replayState.cursorIndex + vis * 0.5f).coerceIn(1f, candles.size + 100f)
                                     } else {
-                                        visibleBars = 130f.coerceAtMost(candles.size.toFloat().coerceAtLeast(35f))
+                                        visibleBars = 60f.coerceAtMost(candles.size.toFloat().coerceAtLeast(24f))
                                         rightBarFloat = candles.size.toFloat() + 6f
                                         onJumpLatest()
                                     }
