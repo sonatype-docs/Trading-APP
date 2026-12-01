@@ -111,6 +111,7 @@ fun Mt5LiveScreen(
     onUpdateAutoConfig: (armed: Boolean?, dryRun: Boolean?, riskUsd: Double?, triggerSync: Boolean) -> Unit = { _, _, _, _ -> },
     onToggleAutoRunner: (id: String, enabled: Boolean?, dryRun: Boolean?, remove: Boolean) -> Unit = { _, _, _, _ -> },
     onToggleMacWatchdog: (Boolean) -> Unit = {},
+    onUpdateMacWatchdogTimes: (String) -> Unit = {},
     onRunMacWatchdogNow: () -> Unit = {}
 ) {
     val lab = LocalLabColors.current
@@ -669,10 +670,11 @@ fun Mt5LiveScreen(
                 }
             }
 
-            // 1c. Phone Mac-Offline Safety Watchdog (12:31 IST)
+            // 1c. Phone Mac-Offline Safety Watchdog (Custom IST Timings)
             item {
                 val clipboard = LocalClipboardManager.current
                 var copiedTicket by remember { mutableStateOf(false) }
+                var watchTimesInput by remember(state.macWatchdogTimes) { mutableStateOf(state.macWatchdogTimes) }
                 val tokyoSnap = state.tokyoSnapshot
                 val isOffline = state.macWatchdogStatus.contains("OFFLINE", ignoreCase = true)
                 val borderCol = if (isOffline) lab.bearish.copy(alpha = 0.7f) else lab.subtleBorder
@@ -692,7 +694,7 @@ fun Mt5LiveScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    "Mac-Offline Watchdog (12:31 IST)",
+                                    "Mac-Offline Watchdog (${state.macWatchdogTimes} IST)",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = lab.textPrimary
@@ -708,6 +710,30 @@ fun Mt5LiveScreen(
                                 onCheckedChange = onToggleMacWatchdog
                             )
                         }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = watchTimesInput,
+                                onValueChange = { watchTimesInput = it },
+                                label = { Text("Watch Times (IST, HH:MM)", fontSize = 11.sp) },
+                                placeholder = { Text("12:31, 14:00, 16:30", fontSize = 11.sp) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(
+                                onClick = { onUpdateMacWatchdogTimes(watchTimesInput) }
+                            ) {
+                                Text("Save", fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
+                            }
+                        }
+                        Text(
+                            "Mon–Fri • Comma-separated 24h IST times (e.g. 12:31, 14:00)",
+                            fontSize = 10.sp,
+                            color = lab.textSecondary
+                        )
                         Text(
                             state.macWatchdogStatus,
                             fontFamily = MonoFont,

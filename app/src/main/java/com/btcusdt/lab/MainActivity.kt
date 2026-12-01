@@ -437,6 +437,7 @@ private fun BtcLabRoot(viewModel: MainViewModel) {
                         onUpdateAutoConfig = viewModel::updateMt5AutoConfig,
                         onToggleAutoRunner = viewModel::toggleAutoRunner,
                         onToggleMacWatchdog = viewModel::toggleMacWatchdog,
+                        onUpdateMacWatchdogTimes = viewModel::updateMacWatchdogTimes,
                         onRunMacWatchdogNow = viewModel::runMacWatchdogNow
                     )
                 }

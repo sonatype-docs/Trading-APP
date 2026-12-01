@@ -239,6 +239,7 @@ data class LabUiState(
     val mt5Snapshot: Mt5Snapshot = Mt5Snapshot(),
     val mt5AutoStatus: Mt5AutoStatus? = null,
     val macWatchdogEnabled: Boolean = true,
+    val macWatchdogTimes: String = "12:31",
     val macWatchdogStatus: String = "Scheduled for 12:31 IST weekdays",
     val macWatchdogChecking: Boolean = false,
     val isSyncingMt5: Boolean = false,
@@ -264,6 +265,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             chartType = loader.loadChartType(),
             layers = loader.loadLayers(),
             mt5Config = loader.loadMt5Config(),
+            macWatchdogEnabled = TokyoBackgroundScheduler.isWatchdogEnabled(application.applicationContext),
+            macWatchdogTimes = TokyoBackgroundScheduler.getWatchdogTimesLabel(application.applicationContext),
+            macWatchdogStatus = TokyoBackgroundScheduler.getLastWatchdogStatus(application.applicationContext),
             userDrawings = loader.loadUserDrawings(MarketSymbol.BTCUSDT.symbol),
             priceAlerts = loader.loadPriceAlerts(MarketSymbol.BTCUSDT.symbol),
             tokyoConfig = loader.loadTokyoAlertsConfig(),
@@ -4374,10 +4378,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleMacWatchdog(enabled: Boolean) {
         TokyoBackgroundScheduler.setWatchdogEnabled(getApplication(), enabled)
+        val times = _uiState.value.macWatchdogTimes
         _uiState.update {
             it.copy(
                 macWatchdogEnabled = enabled,
-                snackbarMessage = if (enabled) "Mac-Offline Watchdog armed for 12:31 IST" else "Mac-Offline Watchdog paused"
+                snackbarMessage = if (enabled) "Mac-Offline Watchdog armed for $times IST" else "Mac-Offline Watchdog paused"
+            )
+        }
+    }
+
+    fun updateMacWatchdogTimes(raw: String) {
+        val canonical = TokyoBackgroundScheduler.setWatchdogTimesIst(getApplication(), raw)
+        _uiState.update {
+            it.copy(
+                macWatchdogTimes = canonical,
+                macWatchdogStatus = "Scheduled for $canonical IST weekdays",
+                snackbarMessage = "Watchdog times saved: $canonical IST"
             )
         }
     }

@@ -101,20 +101,62 @@ object TokyoBackgroundScheduler {
         scheduleAll(context)
     }
 
-    fun getLastWatchdogStatus(context: Context): String =
-        context.getSharedPreferences(WATCHDOG_PREFS, Context.MODE_PRIVATE)
-            .getString("last_status", "Scheduled for 12:31 IST weekdays") ?: "Scheduled for 12:31 IST weekdays"
+    fun getLastWatchdogStatus(context: Context): String {
+        val defaultMsg = "Scheduled for ${getWatchdogTimesLabel(context)} IST weekdays"
+        return context.getSharedPreferences(WATCHDOG_PREFS, Context.MODE_PRIVATE)
+            .getString("last_status", defaultMsg) ?: defaultMsg
+    }
 
-    fun nextWatchdogMs(nowMs: Long): Long {
-        var z = Instant.ofEpochMilli(nowMs).atZone(IST)
-            .withHour(12).withMinute(31).withSecond(15).withNano(0)
-        if (z.toInstant().toEpochMilli() <= nowMs) {
-            z = z.plusDays(1)
+    fun parseWatchdogTimes(raw: String): List<Pair<Int, Int>> {
+        val parsed = raw.split(",", ";", " ")
+            .mapNotNull { token ->
+                val t = token.trim()
+                if (t.isEmpty()) return@mapNotNull null
+                val parts = t.split(":")
+                if (parts.size != 2) return@mapNotNull null
+                val h = parts[0].toIntOrNull() ?: return@mapNotNull null
+                val m = parts[1].toIntOrNull() ?: return@mapNotNull null
+                if (h in 0..23 && m in 0..59) h to m else null
+            }
+            .distinct()
+            .sortedWith(compareBy<Pair<Int, Int>> { it.first }.thenBy { it.second })
+        return parsed.ifEmpty { listOf(12 to 31) }
+    }
+
+    fun formatWatchdogTimes(times: List<Pair<Int, Int>>): String =
+        times.joinToString(", ") { (h, m) -> "%02d:%02d".format(h, m) }
+
+    fun getWatchdogTimesIst(context: Context): List<Pair<Int, Int>> {
+        val raw = context.getSharedPreferences(WATCHDOG_PREFS, Context.MODE_PRIVATE)
+            .getString("watchdog_times_ist", "12:31") ?: "12:31"
+        return parseWatchdogTimes(raw)
+    }
+
+    fun getWatchdogTimesLabel(context: Context): String =
+        formatWatchdogTimes(getWatchdogTimesIst(context))
+
+    fun setWatchdogTimesIst(context: Context, raw: String): String {
+        val canonical = formatWatchdogTimes(parseWatchdogTimes(raw))
+        context.getSharedPreferences(WATCHDOG_PREFS, Context.MODE_PRIVATE)
+            .edit().putString("watchdog_times_ist", canonical).apply()
+        scheduleAll(context)
+        return canonical
+    }
+
+    fun nextWatchdogMs(nowMs: Long, times: List<Pair<Int, Int>> = listOf(12 to 31)): Long {
+        val list = times.ifEmpty { listOf(12 to 31) }
+        return list.minOf { (h, m) ->
+            val sec = if (h == 12 && m == 31) 15 else 0
+            var z = Instant.ofEpochMilli(nowMs).atZone(IST)
+                .withHour(h).withMinute(m).withSecond(sec).withNano(0)
+            if (z.toInstant().toEpochMilli() <= nowMs) {
+                z = z.plusDays(1)
+            }
+            while (z.dayOfWeek == DayOfWeek.SATURDAY || z.dayOfWeek == DayOfWeek.SUNDAY) {
+                z = z.plusDays(1)
+            }
+            z.toInstant().toEpochMilli()
         }
-        while (z.dayOfWeek == DayOfWeek.SATURDAY || z.dayOfWeek == DayOfWeek.SUNDAY) {
-            z = z.plusDays(1)
-        }
-        return z.toInstant().toEpochMilli()
     }
 
     fun scheduleAll(context: Context) {
@@ -145,7 +187,7 @@ object TokyoBackgroundScheduler {
         val canExact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
 
         if (isWatchdogEnabled(appCtx)) {
-            val nextWd = nextWatchdogMs(now)
+            val nextWd = nextWatchdogMs(now, getWatchdogTimesIst(appCtx))
             if (canExact) {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextWd, watchdogIntent)
             } else {
