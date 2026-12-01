@@ -14,11 +14,13 @@ import android.net.Uri
 import android.os.Build
 import com.btcusdt.lab.MainActivity
 import com.btcusdt.lab.R
+import com.btcusdt.lab.model.Mt5Snapshot
 import com.btcusdt.lab.model.PriceAlert
 import com.btcusdt.lab.model.TokyoAlertSnapshot
 import com.btcusdt.lab.model.VelaDrawing
 import com.btcusdt.lab.model.VelaDrawingTool
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -274,6 +276,83 @@ object PriceTouchNotifier {
         prefs.edit().putBoolean(seenKey, true).apply()
         ensureChannel(context)
         postNotification(context, 9000 + (eventKey.hashCode() and 0x0FFF), title, body)
+    }
+
+    /**
+     * Checks live MT5 open positions and recently closed deals for +1.0R, +1.5R (BE trigger),
+     * SL-moved-to-BE, TP hit, or SL hit milestones and fires deduplicated notifications.
+     */
+    fun checkMt5Milestones(context: Context, snap: Mt5Snapshot) {
+        if (snap.account == null || snap.error != null || !isEnabled(context)) return
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prevOpen = prefs.getStringSet("mt5_prev_open_ids", emptySet())?.toSet() ?: emptySet()
+        val currentIds = snap.positions.map { it.id }.toSet()
+
+        fun fmtUsd(v: Double): String = if (v >= 0) "+$${"%.2f".format(v)}" else "-$${"%.2f".format(abs(v))}"
+
+        // 1. Open positions: +1.0R, +1.5R (BE Trigger), and SL moved to BE
+        for (pos in snap.positions) {
+            val isBuy = pos.type.contains("BUY", ignoreCase = true)
+            val sl = pos.stopLoss ?: 0.0
+            val rKey = "mt5_init_r_${pos.id}"
+            var initR = prefs.getFloat(rKey, 0f).toDouble()
+            val curDist = if (sl > 0.0) abs(pos.openPrice - sl) else 0.0
+            if (initR <= 1.0 && curDist > 1.0) {
+                initR = curDist
+                prefs.edit().putFloat(rKey, initR.toFloat()).apply()
+            }
+            val netUsd = pos.profit + pos.swap + pos.commission
+            if (initR > 1.0) {
+                val move = if (isBuy) pos.currentPrice - pos.openPrice else pos.openPrice - pos.currentPrice
+                val rMult = move / initR
+                if (rMult >= 1.5) {
+                    notifyAutoEvent(
+                        context,
+                        "mt5_${pos.id}_1_5R",
+                        "🛡️ ${pos.symbol} #${pos.id} hit +1.5R (BE Trigger)",
+                        "${if (isBuy) "BUY" else "SELL"} ${pos.volume} lots • Net ${fmtUsd(netUsd)} (${"%.2f".format(rMult)}R)"
+                    )
+                } else if (rMult >= 1.0) {
+                    notifyAutoEvent(
+                        context,
+                        "mt5_${pos.id}_1_0R",
+                        "📈 ${pos.symbol} #${pos.id} hit +1.0R",
+                        "${if (isBuy) "BUY" else "SELL"} ${pos.volume} lots • Net ${fmtUsd(netUsd)} (${"%.2f".format(rMult)}R)"
+                    )
+                }
+                val atBe = sl > 0.0 && ((isBuy && sl >= pos.openPrice - 0.5) || (!isBuy && sl <= pos.openPrice + 0.5))
+                if (atBe) {
+                    notifyAutoEvent(
+                        context,
+                        "mt5_${pos.id}_be_moved",
+                        "🔒 ${pos.symbol} #${pos.id} moved to Breakeven",
+                        "Entry ${"%.2f".format(pos.openPrice)} • SL ${"%.2f".format(sl)} • Net ${fmtUsd(netUsd)}"
+                    )
+                }
+            }
+        }
+
+        // 2. Positions that just closed since last poll -> TP / SL / BE exit alert
+        val closedIds = prevOpen - currentIds
+        for (pid in closedIds) {
+            val outDeal = snap.deals.firstOrNull {
+                it.positionId == pid && it.entryType.contains("OUT", ignoreCase = true)
+            } ?: continue
+            val netUsd = outDeal.profit + outDeal.commission + outDeal.swap
+            val title = when {
+                netUsd > 1.0 -> "🎯 ${outDeal.symbol} #$pid Closed in Profit (${fmtUsd(netUsd)})"
+                netUsd < -1.0 -> "🛑 ${outDeal.symbol} #$pid Hit SL (${fmtUsd(netUsd)})"
+                else -> "⚖️ ${outDeal.symbol} #$pid Closed at BE (${fmtUsd(netUsd)})"
+            }
+            notifyAutoEvent(
+                context,
+                "mt5_${pid}_closed_${outDeal.id}",
+                title,
+                "Exit @ ${"%.2f".format(outDeal.price)} • ${outDeal.volume} lots • Net ${fmtUsd(netUsd)}"
+            )
+        }
+
+        prefs.edit().putStringSet("mt5_prev_open_ids", currentIds).apply()
     }
 
     private fun canPost(context: Context): Boolean {

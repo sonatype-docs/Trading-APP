@@ -2982,6 +2982,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }
+            PriceTouchNotifier.checkMt5Milestones(getApplication(), snap)
             _uiState.update { it.copy(isSyncingMt5 = false, mt5Snapshot = snap, mt5AutoStatus = autoSt ?: it.mt5AutoStatus) }
         }
     }

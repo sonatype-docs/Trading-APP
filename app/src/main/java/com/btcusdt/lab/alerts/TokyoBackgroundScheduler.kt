@@ -424,6 +424,12 @@ object TokyoBackgroundScheduler {
             }
         }
         checkNoWickPossibilityBg(appCtx, loader)
+        val mt5Cfg = loader.loadMt5Config()
+        if (mt5Cfg.useLocalBridge && mt5Cfg.localBridgeUrl.isNotBlank()) {
+            runCatching { MetaApiClient().fetchSnapshot(mt5Cfg, historyDays = 2) }.getOrNull()?.let { snap ->
+                PriceTouchNotifier.checkMt5Milestones(appCtx, snap)
+            }
+        }
         BtcLabWidgetProvider.updateAllWidgets(appCtx)
     }
 
@@ -444,6 +450,12 @@ object TokyoBackgroundScheduler {
             }
         }
         checkNoWickPossibilityBg(appCtx, loader)
+        val mt5Cfg = loader.loadMt5Config()
+        if (mt5Cfg.useLocalBridge && mt5Cfg.localBridgeUrl.isNotBlank()) {
+            runCatching { MetaApiClient().fetchSnapshot(mt5Cfg, historyDays = 2) }.getOrNull()?.let { snap ->
+                PriceTouchNotifier.checkMt5Milestones(appCtx, snap)
+            }
+        }
         BtcLabWidgetProvider.updateAllWidgets(appCtx)
     }
 
