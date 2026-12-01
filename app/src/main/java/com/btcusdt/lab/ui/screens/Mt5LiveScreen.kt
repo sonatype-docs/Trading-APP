@@ -112,7 +112,13 @@ fun Mt5LiveScreen(
     onToggleAutoRunner: (id: String, enabled: Boolean?, dryRun: Boolean?, remove: Boolean) -> Unit = { _, _, _, _ -> },
     onToggleMacWatchdog: (Boolean) -> Unit = {},
     onUpdateMacWatchdogTimes: (String) -> Unit = {},
-    onRunMacWatchdogNow: () -> Unit = {}
+    onRunMacWatchdogNow: () -> Unit = {},
+    onUpdatePreSessionTimes: (String) -> Unit = {},
+    onTogglePreSessionNotifyHealthy: (Boolean) -> Unit = {},
+    onRunPreSessionHealthNow: () -> Unit = {},
+    onPanicFlatAndPauseAll: () -> Unit = {},
+    onClearPanicReport: () -> Unit = {},
+    onToggleBrokerBasisOffset: (Boolean) -> Unit = {}
 ) {
     val lab = LocalLabColors.current
     val cfg = state.mt5Config
@@ -120,6 +126,10 @@ fun Mt5LiveScreen(
     val isConnected = snap.account != null
 
     var showSetup by rememberSaveable { mutableStateOf(false) }
+    var showPanicConfirm by remember { mutableStateOf(false) }
+    LaunchedEffect(state.openPanicDialogNonce) {
+        if (state.openPanicDialogNonce > 0) showPanicConfirm = true
+    }
     var activeTab by rememberSaveable { mutableStateOf("POSITIONS") } // POSITIONS | ORDERS | HISTORY | TRADE
     var showToken by remember { mutableStateOf(false) }
     var modifyTarget by remember { mutableStateOf<Mt5Position?>(null) }
@@ -290,6 +300,15 @@ fun Mt5LiveScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                Button(
+                    onClick = { showPanicConfirm = true },
+                    enabled = !state.isRunningPanicFlat,
+                    colors = ButtonDefaults.buttonColors(containerColor = lab.bearish, contentColor = Color.White),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Text(if (state.isRunningPanicFlat) "FLATTENING..." else "PANIC FLAT", fontFamily = MonoFont, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
                 IconButton(onClick = onSyncNow, enabled = !state.isSyncingMt5, modifier = Modifier.size(44.dp)) {
                     Icon(Icons.Default.Refresh, contentDescription = "Sync MT5", tint = lab.accentCyan)
                 }
@@ -306,6 +325,62 @@ fun Mt5LiveScreen(
                 DisclaimerBanner(
                     text = "MetaApi Cloud Bridge: view live MT5 positions, pending orders, floating P&L & 30-day deal history. Enable 'Allow Direct Trading' only when you want to place/close/modify orders."
                 )
+            }
+            if (showPanicConfirm) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = lab.bearish.copy(alpha = 0.14f)),
+                        border = BorderStroke(1.5.dp, lab.bearish),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "EMERGENCY PANIC FLAT & PAUSE ALL",
+                                fontFamily = MonoFont,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = lab.bearish
+                            )
+                            Text(
+                                "This will PAUSE Mac Auto-Trader, CLOSE ${snap.positions.size} open position(s), and CANCEL ${snap.orders.size} pending order(s).",
+                                fontSize = 11.5.sp,
+                                color = lab.textPrimary
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { showPanicConfirm = false },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Cancel", fontSize = 11.sp, color = lab.textSecondary) }
+                                Button(
+                                    onClick = {
+                                        showPanicConfirm = false
+                                        onPanicFlatAndPauseAll()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = lab.bearish, contentColor = Color.White),
+                                    modifier = Modifier.weight(1.4f)
+                                ) { Text("CONFIRM FLATTEN & PAUSE", fontFamily = MonoFont, fontSize = 10.5.sp, fontWeight = FontWeight.Bold) }
+                            }
+                        }
+                    }
+                }
+            }
+            state.panicFlatReport?.let { rep ->
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                        border = BorderStroke(1.dp, if (rep.contains("Failed", ignoreCase = true)) lab.bearish else lab.bullish),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(rep, fontFamily = MonoFont, fontSize = 10.5.sp, color = lab.textPrimary, modifier = Modifier.weight(1f))
+                            TextButton(onClick = onClearPanicReport) { Text("Dismiss", fontSize = 10.sp) }
+                        }
+                    }
+                }
             }
 
             // 1. MetaApi Connection & Safety Settings
@@ -459,6 +534,27 @@ fun Mt5LiveScreen(
                                 ) {
                                     Text(if (state.isSyncingMt5) "Syncing MT5…" else "Connect & Sync MT5", fontWeight = FontWeight.Bold)
                                 }
+                                HorizontalDivider(color = lab.subtleBorder)
+                                val basis = state.brokerBasis
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "Basis (MT5 − Feed): ${if (basis.medianOffset >= 0) "+" else ""}${"%.2f".format(basis.medianOffset)} • Spread: $${"%.2f".format(basis.lastSpread)}",
+                                            fontFamily = MonoFont,
+                                            fontSize = 10.sp,
+                                            color = lab.accentCyan
+                                        )
+                                        Text("Apply Broker Offset to Alerts & Tickets", fontSize = 10.sp, color = lab.textSecondary)
+                                    }
+                                    Switch(
+                                        checked = basis.applyOffset,
+                                        onCheckedChange = onToggleBrokerBasisOffset
+                                    )
+                                }
                             }
                         }
 
@@ -559,15 +655,29 @@ fun Mt5LiveScreen(
                                                             onCheckedChange = { checked -> onToggleAutoRunner(r.id, checked, null, false) }
                                                         )
                                                         Column(modifier = Modifier.weight(1f)) {
-                                                            Text(
-                                                                r.name,
-                                                                fontFamily = MonoFont,
-                                                                fontSize = 11.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = if (r.enabled) lab.textPrimary else lab.textMuted,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
+                                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                                val eh = state.runnerEdgeHealth[r.id]
+                                                                if (eh != null && eh.status != com.btcusdt.lab.model.EdgeHealthStatus.INSUFFICIENT_DATA) {
+                                                                    val dotCol = when (eh.status) {
+                                                                        com.btcusdt.lab.model.EdgeHealthStatus.HEALTHY -> lab.bullish
+                                                                        com.btcusdt.lab.model.EdgeHealthStatus.WATCH -> lab.warningAmber
+                                                                        com.btcusdt.lab.model.EdgeHealthStatus.DECAY_WARNING -> lab.bearish
+                                                                        else -> lab.textMuted
+                                                                    }
+                                                                    androidx.compose.foundation.Canvas(modifier = Modifier.size(7.dp)) {
+                                                                        drawCircle(color = dotCol)
+                                                                    }
+                                                                }
+                                                                Text(
+                                                                    r.name,
+                                                                    fontFamily = MonoFont,
+                                                                    fontSize = 11.sp,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = if (r.enabled) lab.textPrimary else lab.textMuted,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            }
                                                             Text(
                                                                 "${r.strategyType} • Risk $${r.riskUsd.toInt()}",
                                                                 fontFamily = MonoFont,
@@ -751,6 +861,42 @@ fun Mt5LiveScreen(
                             fontSize = 11.sp,
                             color = if (isOffline) lab.bearish else lab.accentCyan
                         )
+                        HorizontalDivider(color = lab.subtleBorder)
+                        var preTimesInput by remember(state.preSessionTimes) { mutableStateOf(state.preSessionTimes) }
+                        Text("Pre-Session Health Check (15m Before Formation)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = lab.textPrimary)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = preTimesInput,
+                                onValueChange = { preTimesInput = it },
+                                label = { Text("Pre-Check IST Times", fontSize = 10.5.sp) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(onClick = { onUpdatePreSessionTimes(preTimesInput) }) {
+                                Text("Save", fontFamily = MonoFont, fontSize = 10.5.sp, color = lab.accentCyan)
+                            }
+                            OutlinedButton(onClick = onRunPreSessionHealthNow) {
+                                Text("Test", fontFamily = MonoFont, fontSize = 10.5.sp, color = lab.bullish)
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Notify even when healthy", fontSize = 10.5.sp, color = lab.textSecondary)
+                            Switch(checked = state.preSessionNotifyHealthy, onCheckedChange = onTogglePreSessionNotifyHealthy)
+                        }
+                        Text(
+                            state.preSessionStatus,
+                            fontFamily = MonoFont,
+                            fontSize = 10.5.sp,
+                            color = if (state.preSessionStatus.contains("⚠️")) lab.bearish else lab.bullish
+                        )
                         if (state.macWatchdogChecking) {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
@@ -793,8 +939,18 @@ fun Mt5LiveScreen(
                             }
                             Button(
                                 onClick = {
-                                    tokyoSnap?.let {
-                                        clipboard.setText(AnnotatedString(TokyoPlanEngine.formatTicket(it)))
+                                    tokyoSnap?.let { s ->
+                                        val off = if (state.brokerBasis.applyOffset) state.brokerBasis.medianOffset else 0.0
+                                        val adj = if (off == 0.0) s else s.copy(
+                                            orders = s.orders.map {
+                                                it.copy(
+                                                    entryPrice = it.entryPrice + off,
+                                                    stopPrice = it.stopPrice + off,
+                                                    targetPrice = it.targetPrice + off
+                                                )
+                                            }
+                                        )
+                                        clipboard.setText(AnnotatedString(TokyoPlanEngine.formatTicket(adj)))
                                         copiedTicket = true
                                     }
                                 },
@@ -968,6 +1124,54 @@ fun Mt5LiveScreen(
                 }
                 "HISTORY" -> {
                     val realizedNet = snap.deals.sumOf { it.profit + it.commission + it.swap }
+                    if (state.shadowInterventions.isNotEmpty()) {
+                        item {
+                            val sc = remember(state.shadowInterventions) {
+                                com.btcusdt.lab.engine.ShadowRulesTracker.summarize(state.shadowInterventions)
+                            }
+                            var showShadowRows by rememberSaveable { mutableStateOf(false) }
+                            Card(
+                                shape = RoundedCornerShape(10.dp),
+                                colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                                border = BorderStroke(1.dp, if (sc.netDeltaUsd >= 0) lab.bullish.copy(alpha = 0.5f) else lab.bearish.copy(alpha = 0.5f))
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().clickable { showShadowRows = !showShadowRows },
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "Manual Interventions (${sc.resolvedCount}): ${fmtUsd(sc.netDeltaUsd)} vs Pure Rules",
+                                            fontFamily = MonoFont,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.5.sp,
+                                            color = if (sc.netDeltaUsd >= 0) lab.bullish else lab.bearish,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(if (showShadowRows) "Hide" else "Show", fontSize = 10.sp, color = lab.accentCyan)
+                                    }
+                                    Text(
+                                        "Actual ${fmtUsd(sc.totalActualPnl)} • Pure Rules ${fmtUsd(sc.totalShadowPnl)} • Helped ${sc.helpedCount} / Hurt ${sc.hurtCount}",
+                                        fontFamily = MonoFont,
+                                        fontSize = 9.5.sp,
+                                        color = lab.textSecondary
+                                    )
+                                    if (showShadowRows) {
+                                        state.shadowInterventions.takeLast(10).reversed().forEach { rec ->
+                                            val d = rec.deltaUsd
+                                            Text(
+                                                "${rec.strategyTag} (${rec.interventionType}) • Act ${rec.actualPnlUsd?.let { fmtUsd(it) } ?: "Open"} vs Shadow ${rec.shadowPnlUsd?.let { fmtUsd(it) } ?: "—"} (${rec.shadowExitReason ?: "—"})${d?.let { " • Δ ${fmtUsd(it)}" } ?: ""}",
+                                                fontFamily = MonoFont,
+                                                fontSize = 9.5.sp,
+                                                color = if ((d ?: 0.0) >= 0) lab.bullish else lab.bearish
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     item {
                         Card(
                             shape = RoundedCornerShape(10.dp),

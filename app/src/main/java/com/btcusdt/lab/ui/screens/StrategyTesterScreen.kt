@@ -88,6 +88,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.btcusdt.lab.data.TradeAccounting
 import com.btcusdt.lab.data.RepoDataLoader
 import com.btcusdt.lab.engine.HourBucketsEngine
 import com.btcusdt.lab.model.AccountedPosition
@@ -479,7 +480,7 @@ fun StrategyTesterScreen(
         ) { page ->
             when (TesterTab.entries[page]) {
                 TesterTab.OVERVIEW -> OverviewTab(state, onToggleZone, onSetZones)
-                TesterTab.PERFORMANCE -> PerformanceTab(state)
+                TesterTab.PERFORMANCE -> PerformanceTab(state, onFocusTrade)
                 TesterTab.ZONES -> ZonesTab(state, onToggleZone)
                 TesterTab.HOUR_BUCKETS -> HourBucketsTab(
                     state = state,
@@ -533,6 +534,102 @@ private fun OverviewTab(
             DisclaimerBanner(
                 text = "Reporting convention: BE portions = $0, partial TP+BE = 1 win, WR excludes pure BE & timed exits (${stats.wins}/${stats.decisiveCount}). Broker Cash Net shown separately. Independent engine — not TradingView-verified."
             )
+        }
+
+        // Feature #8: Rolling 30D / 90D Edge Decay Early-Warning Badge
+        if (state.allPositions.isNotEmpty()) {
+            item {
+                val edgeReport = remember(state.allPositions, state.includedZones, state.activeRunLabel) {
+                    TradeAccounting.computeEdgeDecayReport(
+                        strategyName = state.activeRunLabel,
+                        positions = state.allPositions,
+                        includedZones = state.includedZones
+                    )
+                }
+                var expandEdge by remember { mutableStateOf(false) }
+                val edgeCol = when (edgeReport.status) {
+                    com.btcusdt.lab.model.EdgeHealthStatus.HEALTHY -> lab.bullish
+                    com.btcusdt.lab.model.EdgeHealthStatus.WATCH -> lab.warningAmber
+                    com.btcusdt.lab.model.EdgeHealthStatus.DECAY_WARNING -> lab.bearish
+                    com.btcusdt.lab.model.EdgeHealthStatus.INSUFFICIENT_DATA -> lab.textSecondary
+                }
+                Card(
+                    shape = RoundedCornerShape(10.dp),
+                    colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                    border = BorderStroke(1.dp, edgeCol.copy(alpha = 0.45f))
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { expandEdge = !expandEdge },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Edge Health: ${edgeReport.summary}",
+                                fontFamily = MonoFont,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = edgeCol,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(if (expandEdge) "Hide" else "30D/90D", fontSize = 10.sp, color = lab.accentCyan)
+                        }
+                        if (expandEdge) {
+                            MetricKeyValueRow("30D (${edgeReport.rolling30dTrades}T)", "WR ${fmtPct(edgeReport.rolling30dWr)} • PF ${fmtRatio(edgeReport.rolling30dPf)}")
+                            MetricKeyValueRow("90D (${edgeReport.rolling90dTrades}T)", "WR ${fmtPct(edgeReport.rolling90dWr)} • PF ${fmtRatio(edgeReport.rolling90dPf)} (${edgeReport.pfPercentile90d.toInt()}th pct)")
+                            MetricKeyValueRow("5Y Baseline", "WR ${fmtPct(edgeReport.baseline5yWr)} • PF ${fmtRatio(edgeReport.baseline5yPf)}")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Feature #8: Rolling 30D / 90D Edge Decay Early-Warning Badge
+        if (state.allPositions.isNotEmpty()) {
+            item {
+                val edge = remember(state.allPositions, state.includedZones, state.activeRunLabel) {
+                    TradeAccounting.computeEdgeDecayReport(
+                        strategyName = state.activeRunLabel.ifBlank { "Active Strategy" },
+                        positions = state.allPositions,
+                        includedZones = state.includedZones
+                    )
+                }
+                var showEdgeTable by remember { mutableStateOf(false) }
+                val edgeCol = when (edge.status) {
+                    com.btcusdt.lab.model.EdgeHealthStatus.HEALTHY -> lab.bullish
+                    com.btcusdt.lab.model.EdgeHealthStatus.WATCH -> lab.warningAmber
+                    com.btcusdt.lab.model.EdgeHealthStatus.DECAY_WARNING -> lab.bearish
+                    com.btcusdt.lab.model.EdgeHealthStatus.INSUFFICIENT_DATA -> lab.textSecondary
+                }
+                Card(
+                    shape = RoundedCornerShape(10.dp),
+                    colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                    border = BorderStroke(1.dp, edgeCol.copy(alpha = 0.55f))
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { showEdgeTable = !showEdgeTable },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Edge Health: ${edge.summary}",
+                                fontFamily = MonoFont,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = edgeCol,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(if (showEdgeTable) "Hide" else "30D/90D", fontSize = 10.sp, color = lab.accentCyan)
+                        }
+                        if (showEdgeTable) {
+                            MetricKeyValueRow("30D (${edge.rolling30dTrades}T)", "WR ${fmtPct(edge.rolling30dWr)} • PF ${fmtRatio(edge.rolling30dPf)}")
+                            MetricKeyValueRow("90D (${edge.rolling90dTrades}T)", "WR ${fmtPct(edge.rolling90dWr)} • PF ${fmtRatio(edge.rolling90dPf)}")
+                            MetricKeyValueRow("5Y Baseline", "WR ${fmtPct(edge.baseline5yWr)} • PF ${fmtRatio(edge.baseline5yPf)}")
+                        }
+                    }
+                }
+            }
         }
 
         if (state.isRunningStrategy) {
@@ -860,10 +957,21 @@ private fun OverviewTab(
 }
 
 @Composable
-private fun PerformanceTab(state: LabUiState) {
+private fun PerformanceTab(state: LabUiState, onFocusTrade: (AccountedPosition) -> Unit = {}) {
     val lab = LocalLabColors.current
     val stats = state.stats ?: return
     var showDefinitions by remember { mutableStateOf(false) }
+    var slHairR by remember { mutableStateOf(0.10) }
+    var tpHairR by remember { mutableStateOf(0.15) }
+    val hairStats = remember(state.allPositions, state.includedZones, state.hourlyCandles, slHairR, tpHairR) {
+        TradeAccounting.computeHairMissStats(
+            positions = state.allPositions,
+            candles = state.hourlyCandles,
+            includedZones = state.includedZones,
+            slHairThresholdR = slHairR,
+            tpHairThresholdR = tpHairR
+        )
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(14.dp),
@@ -885,6 +993,102 @@ private fun PerformanceTab(state: LabUiState) {
                     MetricKeyValueRow("Worst Position", stats.worstTrade?.let { "${it.zone} ${fmtUsd(it.reportedPnl)}" } ?: "—", lab.bearish)
                     MetricKeyValueRow("Trade-Level Sharpe", fmtRatio(stats.tradeSharpe))
                     MetricKeyValueRow("Broker Cash Delta (BE fees)", fmtUsd(stats.brokerNet - stats.reportedNet))
+                }
+            }
+        }
+
+        // Feature #6: Precision Tuning (Hair-Miss Audit)
+        item {
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                border = BorderStroke(1.dp, lab.subtleBorder)
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Precision Tuning (Hair-Miss Audit)", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(0.05, 0.10, 0.15).forEach { v ->
+                            SelectablePill(label = "SL Hair ${v}R", selected = slHairR == v, onClick = { slHairR = v })
+                        }
+                        listOf(0.10, 0.15, 0.25).forEach { v ->
+                            SelectablePill(label = "TP Hair ${v}R", selected = tpHairR == v, onClick = { tpHairR = v })
+                        }
+                    }
+                    MetricKeyValueRow(
+                        "Missed TP by <${tpHairR}R",
+                        "${hairStats.missedTpByHairCount}/${hairStats.totalDecisiveLosses} (${fmtPct(hairStats.missedTpByHairPct)}) • +${fmtUsd(hairStats.missedTpRecoverableUsd, false)}",
+                        lab.warningAmber
+                    )
+                    MetricKeyValueRow(
+                        "Stopped by <${slHairR}R then TP",
+                        "${hairStats.stoppedByHairThenTpCount}/${hairStats.totalDecisiveLosses} (${fmtPct(hairStats.stoppedByHairPct)})",
+                        lab.accentCyan
+                    )
+                    if (hairStats.exampleMissedTpIds.isNotEmpty() || hairStats.exampleStoppedByHairIds.isNotEmpty()) {
+                        val posById = remember(state.allPositions) { state.allPositions.associateBy { it.id } }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            hairStats.exampleMissedTpIds.take(4).forEach { tid ->
+                                posById[tid]?.let { p ->
+                                    SelectablePill(label = "Near TP: ${p.zone} #${tid.takeLast(4)}", selected = false, onClick = { onFocusTrade(p) })
+                                }
+                            }
+                            hairStats.exampleStoppedByHairIds.take(4).forEach { tid ->
+                                posById[tid]?.let { p ->
+                                    SelectablePill(label = "Hair SL: ${p.zone} #${tid.takeLast(4)}", selected = false, onClick = { onFocusTrade(p) })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Feature #6: Precision Tuning (Hair-Miss Audit)
+        item {
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.4f))
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Precision Tuning (Hair-Miss Audit)", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("SL Hair:", fontSize = 10.sp, color = lab.textSecondary)
+                        listOf(0.05, 0.10, 0.15).forEach { r ->
+                            SelectablePill(label = "${r}R", selected = slHairR == r, onClick = { slHairR = r })
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("TP Hair:", fontSize = 10.sp, color = lab.textSecondary)
+                        listOf(0.10, 0.15, 0.25).forEach { r ->
+                            SelectablePill(label = "${r}R", selected = tpHairR == r, onClick = { tpHairR = r })
+                        }
+                    }
+                    MetricKeyValueRow(
+                        "Missed TP by < ${tpHairR}R",
+                        "${hairStats.missedTpByHairCount}/${hairStats.totalDecisiveLosses} (${fmtPct(hairStats.missedTpByHairPct)}) • +${fmtUsd(hairStats.missedTpRecoverableUsd, false)}",
+                        lab.warningAmber
+                    )
+                    MetricKeyValueRow(
+                        "Stopped by < ${slHairR}R then TP",
+                        "${hairStats.stoppedByHairThenTpCount}/${hairStats.totalDecisiveLosses} (${fmtPct(hairStats.stoppedByHairPct)})",
+                        lab.bearish
+                    )
+                    val sampleIds = (hairStats.exampleStoppedByHairIds.take(3) + hairStats.exampleMissedTpIds.take(3)).distinct()
+                    if (sampleIds.isNotEmpty()) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            sampleIds.forEach { id ->
+                                val pos = state.allPositions.firstOrNull { it.id == id }
+                                if (pos != null) {
+                                    SelectablePill(
+                                        label = "${pos.zone} ${pos.side} ${id.take(6)}",
+                                        selected = false,
+                                        onClick = { onFocusTrade(pos) }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2784,6 +2988,17 @@ private fun HourBucketsTab(
         else HourBucketsEngine.summarizeFiltered(zoneFiltered, state.excludedHours, state.timezoneMode)
     }
 
+    var delayMode by rememberSaveable { mutableStateOf(false) }
+    val delayBuckets = remember(zoneFiltered, state.activeRunLabel) {
+        val lbl = state.activeRunLabel.uppercase()
+        val anchor = when {
+            "SBM" in lbl -> 1019
+            "GOLD" in lbl || "2PM" in lbl -> 840
+            else -> 750
+        }
+        TradeAccounting.computeEntryDelayBuckets(zoneFiltered, state.includedZones, anchor)
+    }
+
     LazyColumn(
         contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -2792,8 +3007,63 @@ private fun HourBucketsTab(
         item {
             SectionHeader(
                 "Hour Buckets & Time-of-Day Analysis",
-                "Ported from hour-buckets.mjs • Exclude specific entry hours to test schedule filters"
+                "Ported from hour-buckets.mjs • Exclude specific entry hours or inspect Entry-Delay Decay"
             )
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SelectablePill(label = "Clock Hour (IST)", selected = !delayMode, onClick = { delayMode = false })
+                SelectablePill(label = "Entry Delay (After Formation)", selected = delayMode, onClick = { delayMode = true })
+            }
+        }
+        if (delayMode) {
+            val lateBuckets = delayBuckets.filter { it.minMinutes >= 480 && it.trades > 0 }
+            val lateNet = lateBuckets.sumOf { it.netPnlUsd }
+            val lateWins = lateBuckets.sumOf { it.decisiveWins }
+            val lateDec = lateBuckets.sumOf { it.decisiveWins + it.decisiveLosses }
+            val lateWr = if (lateDec > 0) (lateWins * 100.0) / lateDec else 0.0
+            item {
+                Card(
+                    shape = RoundedCornerShape(10.dp),
+                    colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                    border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.45f))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Entry-Delay Decay Curve", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
+                        val maxAbs = delayBuckets.maxOfOrNull { kotlin.math.abs(it.netPnlUsd) }?.coerceAtLeast(1.0) ?: 1.0
+                        delayBuckets.forEach { b ->
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(b.label, fontFamily = MonoFont, fontSize = 10.sp, color = lab.textSecondary, modifier = Modifier.width(54.dp))
+                                val frac = (kotlin.math.abs(b.netPnlUsd) / maxAbs).toFloat().coerceIn(0.04f, 1f)
+                                Box(
+                                    modifier = Modifier.weight(1f).height(10.dp).background(lab.panelBg, RoundedCornerShape(4.dp))
+                                ) {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth(frac).height(10.dp).background(
+                                            if (b.netPnlUsd >= 0) lab.bullish else lab.bearish,
+                                            RoundedCornerShape(4.dp)
+                                        )
+                                    )
+                                }
+                                Text(
+                                    "${fmtUsd(b.netPnlUsd)} (${fmtPct(b.winRatePct)})",
+                                    fontFamily = MonoFont,
+                                    fontSize = 9.5.sp,
+                                    color = if (b.netPnlUsd >= 0) lab.bullish else lab.bearish
+                                )
+                            }
+                        }
+                        if (lateBuckets.isNotEmpty()) {
+                            Text(
+                                "Fills > 8h after formation: ${fmtUsd(lateNet)} (${fmtPct(lateWr)} WR across ${lateBuckets.sumOf { it.trades }} trades)",
+                                fontFamily = MonoFont,
+                                fontSize = 10.sp,
+                                color = if (lateNet < 0) lab.warningAmber else lab.bullish
+                            )
+                        }
+                    }
+                }
+            }
         }
         item {
             Card(

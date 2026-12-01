@@ -300,6 +300,30 @@ fun ResearchScreen(
                     StabilityHeatmapCard(hm)
                 }
             }
+
+            // Feature #6: Precision Tuning (Hair-Miss Audit) on Research Screen
+            if (state.allPositions.isNotEmpty()) {
+                item {
+                    val hair = remember(state.allPositions, state.includedZones, state.hourlyCandles) {
+                        com.btcusdt.lab.data.TradeAccounting.computeHairMissStats(
+                            positions = state.allPositions,
+                            candles = state.hourlyCandles,
+                            includedZones = state.includedZones
+                        )
+                    }
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                        border = BorderStroke(1.dp, lab.subtleBorder)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Hair-Miss Audit (SL 0.10R / TP 0.15R)", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
+                            MetricKeyValueRow("Missed TP by <0.15R", "${hair.missedTpByHairCount}/${hair.totalDecisiveLosses} (${fmtPct(hair.missedTpByHairPct)}) • +${fmtUsd(hair.missedTpRecoverableUsd, false)}")
+                            MetricKeyValueRow("Stopped by <0.10R then TP", "${hair.stoppedByHairThenTpCount}/${hair.totalDecisiveLosses} (${fmtPct(hair.stoppedByHairPct)})")
+                        }
+                    }
+                }
+            }
         }
     }
 }

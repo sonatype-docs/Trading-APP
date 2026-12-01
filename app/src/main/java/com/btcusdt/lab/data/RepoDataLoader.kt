@@ -2847,6 +2847,85 @@ class RepoDataLoader(private val context: Context) {
         collected.distinctBy { it.openTimeMs }.sortedBy { it.openTimeMs }
     }
 
+    fun loadBrokerBasisState(symbol: String): com.btcusdt.lab.model.BrokerBasisState {
+        val apply = prefs.getBoolean("basis_apply_$symbol", false)
+        val median = prefs.getFloat("basis_median_$symbol", 0f).toDouble()
+        return com.btcusdt.lab.model.BrokerBasisState(
+            symbol = symbol,
+            applyOffset = apply,
+            medianOffset = median
+        )
+    }
+
+    fun saveBrokerBasisState(basis: com.btcusdt.lab.model.BrokerBasisState) {
+        prefs.edit()
+            .putBoolean("basis_apply_${basis.symbol}", basis.applyOffset)
+            .putFloat("basis_median_${basis.symbol}", basis.medianOffset.toFloat())
+            .apply()
+    }
+
+    fun loadShadowInterventions(): List<com.btcusdt.lab.model.ShadowInterventionRecord> {
+        val raw = prefs.getString("shadow_interventions_v1", null) ?: return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                com.btcusdt.lab.model.ShadowInterventionRecord(
+                    id = o.optString("id"),
+                    symbol = o.optString("symbol"),
+                    strategyTag = o.optString("strategyTag"),
+                    side = o.optString("side"),
+                    entryTimeMs = o.optLong("entryTimeMs"),
+                    entryPrice = o.optDouble("entryPrice"),
+                    originalSl = o.optDouble("originalSl"),
+                    originalTp = o.optDouble("originalTp"),
+                    volume = o.optDouble("volume"),
+                    beTriggerR = if (o.has("beTriggerR") && !o.isNull("beTriggerR")) o.optDouble("beTriggerR") else null,
+                    sessionCutoffMs = o.optLong("sessionCutoffMs"),
+                    interventionType = o.optString("interventionType"),
+                    interventionTimeMs = o.optLong("interventionTimeMs"),
+                    actualExitPrice = if (o.has("actualExitPrice") && !o.isNull("actualExitPrice")) o.optDouble("actualExitPrice") else null,
+                    actualPnlUsd = if (o.has("actualPnlUsd") && !o.isNull("actualPnlUsd")) o.optDouble("actualPnlUsd") else null,
+                    shadowExitPrice = if (o.has("shadowExitPrice") && !o.isNull("shadowExitPrice")) o.optDouble("shadowExitPrice") else null,
+                    shadowPnlUsd = if (o.has("shadowPnlUsd") && !o.isNull("shadowPnlUsd")) o.optDouble("shadowPnlUsd") else null,
+                    shadowExitReason = if (o.has("shadowExitReason") && !o.isNull("shadowExitReason")) o.optString("shadowExitReason") else null,
+                    deltaUsd = if (o.has("deltaUsd") && !o.isNull("deltaUsd")) o.optDouble("deltaUsd") else null
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveShadowInterventions(records: List<com.btcusdt.lab.model.ShadowInterventionRecord>) {
+        val trimmed = records.takeLast(500)
+        val arr = org.json.JSONArray()
+        for (r in trimmed) {
+            arr.put(
+                org.json.JSONObject().apply {
+                    put("id", r.id)
+                    put("symbol", r.symbol)
+                    put("strategyTag", r.strategyTag)
+                    put("side", r.side)
+                    put("entryTimeMs", r.entryTimeMs)
+                    put("entryPrice", r.entryPrice)
+                    put("originalSl", r.originalSl)
+                    put("originalTp", r.originalTp)
+                    put("volume", r.volume)
+                    if (r.beTriggerR != null) put("beTriggerR", r.beTriggerR)
+                    put("sessionCutoffMs", r.sessionCutoffMs)
+                    put("interventionType", r.interventionType)
+                    put("interventionTimeMs", r.interventionTimeMs)
+                    if (r.actualExitPrice != null) put("actualExitPrice", r.actualExitPrice)
+                    if (r.actualPnlUsd != null) put("actualPnlUsd", r.actualPnlUsd)
+                    if (r.shadowExitPrice != null) put("shadowExitPrice", r.shadowExitPrice)
+                    if (r.shadowPnlUsd != null) put("shadowPnlUsd", r.shadowPnlUsd)
+                    if (r.shadowExitReason != null) put("shadowExitReason", r.shadowExitReason)
+                    if (r.deltaUsd != null) put("deltaUsd", r.deltaUsd)
+                }
+            )
+        }
+        prefs.edit().putString("shadow_interventions_v1", arr.toString()).apply()
+    }
+
     companion object {
         private val fmtUtc: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneOffset.UTC)
         private val fmtIst: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneOffset.ofHoursMinutes(5, 30))

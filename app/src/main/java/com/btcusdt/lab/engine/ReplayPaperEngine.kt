@@ -99,7 +99,10 @@ data class ReplayState(
     val targetHourIst: Int = 14,
     val targetMinIst: Int = 0,
     val autoBeAtR: Double? = null,
-    val historyStack: List<ReplaySnapshot> = emptyList()
+    val historyStack: List<ReplaySnapshot> = emptyList(),
+    val blindMode: Boolean = false,
+    val blindBasePrice: Double = 0.0,
+    val blindDisplayMode: String = "INDEX"
 ) {
     val realizedPnl: Double get() = closedTrades.sumOf { it.pnlUsd }
     val winCount: Int get() = closedTrades.count { it.pnlUsd > 0.0 }
@@ -118,6 +121,29 @@ data class ReplayState(
 object ReplayPaperEngine {
 
     private const val MAX_HISTORY = 200
+
+    fun formatReplayPrice(
+        rawPrice: Double,
+        replay: ReplayState,
+        defaultFormatter: (Double) -> String
+    ): String {
+        if (!replay.blindMode || replay.blindBasePrice <= 0.0) return defaultFormatter(rawPrice)
+        return when (replay.blindDisplayMode) {
+            "PERCENT" -> java.lang.String.format(java.util.Locale.US, "%+.2f%%", ((rawPrice - replay.blindBasePrice) / replay.blindBasePrice) * 100.0)
+            else -> java.lang.String.format(java.util.Locale.US, "%.2f", (rawPrice / replay.blindBasePrice) * 100.0)
+        }
+    }
+
+    fun formatBlindTimeLabel(
+        barMs: Long,
+        baseMs: Long,
+        tzOffset: java.time.ZoneOffset
+    ): String {
+        val dayNum = (((barMs - baseMs) / 86_400_000L).toInt() + 1).coerceAtLeast(1)
+        val hm = java.time.Instant.ofEpochMilli(barMs).atOffset(tzOffset)
+            .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+        return "Day $dayNum · $hm"
+    }
 
     fun createOrder(
         side: String,

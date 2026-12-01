@@ -669,7 +669,8 @@ fun ReplayLedgerSheet(
     currentPrice: Double,
     onDismiss: () -> Unit,
     onCancelPendingOrder: (String) -> Unit,
-    onSelectTradeTime: (Long) -> Unit
+    onSelectTradeTime: (Long) -> Unit,
+    onRevealDate: () -> Unit = {}
 ) {
     val lab = LocalLabColors.current
     val trades = replay.closedTrades
@@ -703,13 +704,20 @@ fun ReplayLedgerSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Replay Paper Ledger (${trades.size} Trades)", style = MaterialTheme.typography.titleMedium, color = lab.accentCyan)
-                Text(
-                    "Net ${if (net >= 0) "+" else ""}${fmtUsd(net)}",
-                    fontFamily = MonoFont,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (net >= 0) lab.bullish else lab.bearish
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (replay.blindMode) {
+                        OutlinedButton(onClick = onRevealDate, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                            Text("Reveal Date", fontSize = 10.sp, color = lab.warningAmber)
+                        }
+                    }
+                    Text(
+                        "Net ${if (net >= 0) "+" else ""}${fmtUsd(net)}",
+                        fontFamily = MonoFont,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (net >= 0) lab.bullish else lab.bearish
+                    )
+                }
             }
 
             if (eqCurve.size >= 2) {
@@ -831,13 +839,15 @@ fun StartReplaySheet(
     initialMinIst: Int,
     defaultStartMs: Long,
     onDismiss: () -> Unit,
-    onStartReplay: (Long, Int, Int) -> Unit
+    onStartReplay: (Long, Int, Int, Boolean, String) -> Unit
 ) {
     val lab = LocalLabColors.current
     val ctx = LocalContext.current
     val istZone = remember { ZoneId.of("Asia/Kolkata") }
     var targetHour by remember { mutableStateOf(initialHourIst.coerceIn(0, 23)) }
     var targetMin by remember { mutableStateOf(initialMinIst.coerceIn(0, 59)) }
+    var blindMode by remember { mutableStateOf(false) }
+    var blindDisplayMode by remember { mutableStateOf("INDEX") }
     var selectedDate by remember {
         mutableStateOf(Instant.ofEpochMilli(defaultStartMs).atZone(istZone).toLocalDate())
     }
@@ -935,17 +945,59 @@ fun StartReplaySheet(
                 }
             }
 
-            Button(
-                onClick = {
-                    val startMs = ZonedDateTime.of(selectedDate.year, selectedDate.monthValue, selectedDate.dayOfMonth, targetHour, targetMin, 0, 0, istZone)
-                        .toInstant()
-                        .toEpochMilli()
-                    onStartReplay(startMs, targetHour, targetMin)
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = lab.accentCyan, contentColor = Color.Black),
-                modifier = Modifier.fillMaxWidth().height(42.dp)
-            ) {
-                Text("Start Replay from ${selectedDate} ${"%02d:%02d".format(targetHour, targetMin)} IST", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Surface(shape = RoundedCornerShape(10.dp), color = lab.panelElevated, border = BorderStroke(1.dp, lab.subtleBorder), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Blind Replay Mode", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = lab.textPrimary)
+                            Text("Hides calendar dates & normalizes price to prevent hindsight bias", fontSize = 10.sp, color = lab.textSecondary)
+                        }
+                        androidx.compose.material3.Switch(checked = blindMode, onCheckedChange = { blindMode = it })
+                    }
+                    if (blindMode) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SelectablePill("Index (100.00)", blindDisplayMode == "INDEX", accentColor = lab.accentCyan, onClick = { blindDisplayMode = "INDEX" })
+                            SelectablePill("Percent (%)", blindDisplayMode == "PERCENT", accentColor = lab.accentCyan, onClick = { blindDisplayMode = "PERCENT" })
+                        }
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        val minDate = java.time.LocalDate.of(2022, 1, 3)
+                        val maxDate = ZonedDateTime.now(istZone).toLocalDate().minusDays(7)
+                        val span = java.time.temporal.ChronoUnit.DAYS.between(minDate, maxDate).coerceAtLeast(1L)
+                        var randDate = minDate.plusDays((0..span).random())
+                        while (randDate.dayOfWeek == java.time.DayOfWeek.SATURDAY || randDate.dayOfWeek == java.time.DayOfWeek.SUNDAY) {
+                            randDate = randDate.plusDays(1)
+                        }
+                        val startMs = ZonedDateTime.of(randDate.year, randDate.monthValue, randDate.dayOfMonth, targetHour, targetMin, 0, 0, istZone)
+                            .toInstant()
+                            .toEpochMilli()
+                        onStartReplay(startMs, targetHour, targetMin, true, blindDisplayMode)
+                    },
+                    modifier = Modifier.weight(1f).height(42.dp)
+                ) {
+                    Text("🎲 Random Blind", fontWeight = FontWeight.Bold, fontSize = 11.5.sp, color = lab.warningAmber)
+                }
+                Button(
+                    onClick = {
+                        val startMs = ZonedDateTime.of(selectedDate.year, selectedDate.monthValue, selectedDate.dayOfMonth, targetHour, targetMin, 0, 0, istZone)
+                            .toInstant()
+                            .toEpochMilli()
+                        onStartReplay(startMs, targetHour, targetMin, blindMode, blindDisplayMode)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = lab.accentCyan, contentColor = Color.Black),
+                    modifier = Modifier.weight(1.3f).height(42.dp)
+                ) {
+                    Text(
+                        if (blindMode) "Start Blind Replay" else "Start Replay",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp
+                    )
+                }
             }
         }
     }

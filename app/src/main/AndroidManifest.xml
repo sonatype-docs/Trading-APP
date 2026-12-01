@@ -59,6 +59,7 @@
                 <action android:name="com.btcusdt.lab.TOKYO_FORMATION" />
                 <action android:name="com.btcusdt.lab.TOKYO_WEEKEND_FLAT" />
                 <action android:name="com.btcusdt.lab.MAC_WATCHDOG" />
+                <action android:name="com.btcusdt.lab.PRE_SESSION_HEALTH" />
                 <action android:name="com.btcusdt.lab.PERIODIC_SCAN" />
             </intent-filter>
         </receiver>

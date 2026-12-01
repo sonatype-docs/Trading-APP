@@ -109,4 +109,18 @@ class ReplayPaperEngineTest {
         assertNull(stExpire.openPosition)
         assertTrue(stExpire.pendingOrders.isEmpty())
     }
+
+    @Test
+    fun blindReplay_formatsIndexAndPercentWithoutMutatingRawMath() {
+        val stIndex = ReplayState(active = true, blindMode = true, blindBasePrice = 50_000.0, blindDisplayMode = "INDEX")
+        assertEquals("102.00", ReplayPaperEngine.formatReplayPrice(51_000.0, stIndex) { "$it" })
+
+        val stPct = stIndex.copy(blindDisplayMode = "PERCENT")
+        assertEquals("+2.00%", ReplayPaperEngine.formatReplayPrice(51_000.0, stPct) { "$it" })
+
+        val ist = java.time.ZoneOffset.ofHoursMinutes(5, 30)
+        val t0 = 1_700_000_000_000L
+        val label = ReplayPaperEngine.formatBlindTimeLabel(t0 + 86_400_000L, t0, ist)
+        assertTrue(label.startsWith("Day 2 · "))
+    }
 }

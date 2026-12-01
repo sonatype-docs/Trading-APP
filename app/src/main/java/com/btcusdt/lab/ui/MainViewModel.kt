@@ -28,7 +28,10 @@ import com.btcusdt.lab.engine.Xau1400FibEngine
 import com.btcusdt.lab.model.CustomThemePalette
 import com.btcusdt.lab.widget.BtcLabWidgetProvider
 import com.btcusdt.lab.model.AccountedPosition
+import com.btcusdt.lab.model.BrokerBasisState
 import com.btcusdt.lab.model.Candle
+import com.btcusdt.lab.model.EdgeDecayReport
+import com.btcusdt.lab.model.ShadowInterventionRecord
 import com.btcusdt.lab.model.ChartScriptAttachment
 import com.btcusdt.lab.model.Mt5AutoStatus
 import com.btcusdt.lab.model.ChartType
@@ -192,6 +195,7 @@ data class LabUiState(
     val activeCustomScriptId: String? = null,
     val savedScriptStats: Map<String, StrategyStats> = emptyMap(),
     val runnerLiveStats: Map<String, StrategyStats> = emptyMap(),
+    val runnerEdgeHealth: Map<String, EdgeDecayReport> = emptyMap(),
     val lastStrategySyncLabel: String = "",
 
     // TradingView-style Chart Scripts Legend (top-left under OHLC)
@@ -245,9 +249,17 @@ data class LabUiState(
     val macWatchdogTimes: String = "12:31",
     val macWatchdogStatus: String = "Scheduled for 12:31 IST weekdays",
     val macWatchdogChecking: Boolean = false,
+    val preSessionTimes: String = "12:15, 13:45, 16:45, 18:45",
+    val preSessionStatus: String = "Scheduled at 12:15, 13:45, 16:45, 18:45 IST",
+    val preSessionNotifyHealthy: Boolean = false,
+    val isRunningPanicFlat: Boolean = false,
+    val panicFlatReport: String? = null,
+    val openPanicDialogNonce: Int = 0,
     val isSyncingMt5: Boolean = false,
     val isSubmittingMt5Order: Boolean = false,
     val mt5OrderStatus: String? = null,
+    val brokerBasis: BrokerBasisState = BrokerBasisState(symbol = "BTCUSDT"),
+    val shadowInterventions: List<ShadowInterventionRecord> = emptyList(),
 
     // Snackbar / status banner
     val snackbarMessage: String? = null,
@@ -271,6 +283,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             macWatchdogEnabled = TokyoBackgroundScheduler.isWatchdogEnabled(application.applicationContext),
             macWatchdogTimes = TokyoBackgroundScheduler.getWatchdogTimesLabel(application.applicationContext),
             macWatchdogStatus = TokyoBackgroundScheduler.getLastWatchdogStatus(application.applicationContext),
+            preSessionTimes = TokyoBackgroundScheduler.getPreSessionTimesLabel(application.applicationContext),
+            preSessionStatus = TokyoBackgroundScheduler.getLastPreSessionStatus(application.applicationContext),
+            preSessionNotifyHealthy = TokyoBackgroundScheduler.isPreSessionNotifyHealthy(application.applicationContext),
             userDrawings = loader.loadUserDrawings(MarketSymbol.BTCUSDT.symbol),
             priceAlerts = loader.loadPriceAlerts(MarketSymbol.BTCUSDT.symbol),
             tokyoConfig = loader.loadTokyoAlertsConfig(),
@@ -279,7 +294,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             customPineScripts = loader.loadCustomPineScripts(),
             savedMatrixPresets = loader.loadSavedMatrixPresets(),
             customThemePalette = loader.loadCustomThemePalette(),
-            priceTouchEnabled = PriceTouchNotifier.isEnabled(application.applicationContext)
+            priceTouchEnabled = PriceTouchNotifier.isEnabled(application.applicationContext),
+            brokerBasis = loader.loadBrokerBasisState(MarketSymbol.BTCUSDT.symbol),
+            shadowInterventions = loader.loadShadowInterventions()
         )
     )
     val uiState: StateFlow<LabUiState> = _uiState.asStateFlow()
@@ -911,7 +928,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var preReplayDisplayCandles: List<Candle>? = null
 
-    fun startReplayAtDateTime(startMs: Long?, targetHourIst: Int, targetMinIst: Int) {
+    fun startReplayAtDateTime(
+        startMs: Long?,
+        targetHourIst: Int,
+        targetMinIst: Int,
+        blindMode: Boolean = false,
+        blindDisplayMode: String = "INDEX"
+    ) {
         loader.saveReplayTargetTime(targetHourIst, targetMinIst)
         replayPlayJob?.cancel()
         viewModelScope.launch {
@@ -946,6 +969,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             val foundIdx = candles.indexOfFirst { it.openTimeMs >= desiredMs }.takeIf { it >= 0 } ?: (candles.size - 2)
             val safeIdx = foundIdx.coerceIn(15.coerceAtMost(candles.lastIndex), (candles.lastIndex - 1).coerceAtLeast(0))
+            val basePrice = candles.getOrNull(safeIdx)?.open ?: candles.first().open
             _uiState.update {
                 it.copy(
                     displayCandles = candles,
@@ -954,9 +978,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isPlaying = false,
                         cursorIndex = safeIdx,
                         targetHourIst = targetHourIst.coerceIn(0, 23),
-                        targetMinIst = targetMinIst.coerceIn(0, 59)
+                        targetMinIst = targetMinIst.coerceIn(0, 59),
+                        blindMode = blindMode,
+                        blindBasePrice = basePrice,
+                        blindDisplayMode = blindDisplayMode
                     ),
-                    snackbarMessage = "Replay started • Daily candle locked at ${"%02d:%02d".format(targetHourIst, targetMinIst)} IST"
+                    snackbarMessage = if (blindMode) {
+                        "Blind Replay started ($blindDisplayMode) • Locked ${"%02d:%02d".format(targetHourIst, targetMinIst)} IST"
+                    } else {
+                        "Replay started • Daily candle locked at ${"%02d:%02d".format(targetHourIst, targetMinIst)} IST"
+                    }
                 )
             }
         }
@@ -1046,6 +1077,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val nextIdx = rs.cursorIndex + 1
         val nextState = ReplayPaperEngine.stepForward(rs, candles[nextIdx], nextIdx)
         _uiState.update { it.copy(replayState = nextState) }
+    }
+
+    fun revealBlindReplayDate() {
+        val st = _uiState.value
+        if (!st.replayState.active) return
+        val barMs = st.displayCandles.getOrNull(st.replayState.cursorIndex)?.openTimeMs
+        val dateStr = barMs?.let { RepoDataLoader.formatTimestamp(it, st.timezoneMode) } ?: "Unknown"
+        _uiState.update {
+            it.copy(
+                replayState = it.replayState.copy(blindMode = false),
+                snackbarMessage = "Revealed Replay Date: $dateStr"
+            )
+        }
     }
 
     fun toggleReplayPlay() {
@@ -2983,7 +3027,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             PriceTouchNotifier.checkMt5Milestones(getApplication(), snap)
-            _uiState.update { it.copy(isSyncingMt5 = false, mt5Snapshot = snap, mt5AutoStatus = autoSt ?: it.mt5AutoStatus) }
+            val stNow = _uiState.value
+            val feedBar = stNow.displayCandles.lastOrNull() ?: stNow.hourlyCandles.lastOrNull()
+            val updatedBasis = if (snap.quoteBid != null && snap.quoteAsk != null && feedBar != null) {
+                val next = com.btcusdt.lab.engine.BrokerBasisCalibrator.recordSample(
+                    current = stNow.brokerBasis.copy(symbol = stNow.activeSymbol.symbol),
+                    bid = snap.quoteBid,
+                    ask = snap.quoteAsk,
+                    feedClose = feedBar.close,
+                    nowMs = System.currentTimeMillis(),
+                    lastFeedCandleMs = feedBar.openTimeMs + 60_000L
+                )
+                loader.saveBrokerBasisState(next)
+                next
+            } else stNow.brokerBasis
+            val resolvedShadows = resolveShadowInterventionsInternal(stNow.shadowInterventions, snap, stNow.hourlyCandles)
+            _uiState.update {
+                it.copy(
+                    isSyncingMt5 = false,
+                    mt5Snapshot = snap,
+                    mt5AutoStatus = autoSt ?: it.mt5AutoStatus,
+                    brokerBasis = updatedBasis,
+                    shadowInterventions = resolvedShadows
+                )
+            }
         }
     }
 
@@ -3126,7 +3193,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun toggleBrokerBasisOffset(enabled: Boolean) {
+        val next = _uiState.value.brokerBasis.copy(applyOffset = enabled)
+        loader.saveBrokerBasisState(next)
+        _uiState.update {
+            it.copy(
+                brokerBasis = next,
+                snackbarMessage = if (enabled) "Broker offset (${"%+.2f".format(next.medianOffset)}) applied to alerts & tickets" else "Broker offset disabled"
+            )
+        }
+    }
+
+    private fun captureShadowIfNeeded(positionId: String, interventionType: String) {
+        val st = _uiState.value
+        if (st.shadowInterventions.any { it.id == positionId }) return
+        val pos = st.mt5Snapshot.positions.firstOrNull { it.id == positionId } ?: return
+        val entryMs = runCatching {
+            java.time.LocalDateTime.parse(pos.time, java.time.format.DateTimeFormatter.ofPattern("yyyy.MM.dd HH:mm:ss"))
+                .toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+        }.getOrElse { System.currentTimeMillis() - 60_000L }
+        val rec = com.btcusdt.lab.engine.ShadowRulesTracker.capturePreEdit(pos, interventionType, entryMs, System.currentTimeMillis())
+        val updated = (st.shadowInterventions + rec).takeLast(500)
+        loader.saveShadowInterventions(updated)
+        _uiState.update { it.copy(shadowInterventions = updated) }
+    }
+
+    private suspend fun resolveShadowInterventionsInternal(
+        current: List<ShadowInterventionRecord>,
+        snap: Mt5Snapshot,
+        hourly: List<Candle>
+    ): List<ShadowInterventionRecord> {
+        if (current.isEmpty()) return current
+        val nowMs = System.currentTimeMillis()
+        val m1 = loader.fetchBinanceKlines("1m", limit = 1000).getOrDefault(emptyList())
+        val candles = if (m1.isNotEmpty()) m1 else hourly
+        var changed = false
+        val updated = current.map { rec ->
+            if (rec.actualPnlUsd != null && rec.shadowExitReason != null && rec.shadowExitReason != "STILL_OPEN") {
+                rec
+            } else {
+                val res = com.btcusdt.lab.engine.ShadowRulesTracker.resolveRecord(rec, candles, snap.deals, nowMs)
+                if (res != rec) changed = true
+                res
+            }
+        }
+        if (changed) loader.saveShadowInterventions(updated)
+        return updated
+    }
+
     fun closeMt5Position(positionId: String, volume: Double) {
+        captureShadowIfNeeded(positionId, "EARLY_CLOSE")
         val cfg = _uiState.value.mt5Config
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmittingMt5Order = true, mt5OrderStatus = null) }
@@ -3179,6 +3295,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun modifyMt5Position(positionId: String, sl: Double?, tp: Double?) {
+        val prevPos = _uiState.value.mt5Snapshot.positions.firstOrNull { it.id == positionId }
+        val kind = if (prevPos != null && sl != null && prevPos.stopLoss != sl) "SL_MOVED" else "TP_MOVED"
+        captureShadowIfNeeded(positionId, kind)
         val cfg = _uiState.value.mt5Config
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmittingMt5Order = true, mt5OrderStatus = null) }
@@ -3747,6 +3866,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             val runnerMap = LinkedHashMap<String, StrategyStats>()
+            val runnerHealthMap = LinkedHashMap<String, EdgeDecayReport>()
             st.mt5AutoStatus?.runners?.forEach { runner ->
                 val match = updatedScripts.firstOrNull { sc ->
                     sc.name.equals(runner.name, ignoreCase = true) ||
@@ -3758,6 +3878,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }?.let { savedMap[it.id] }
                 if (matchStats != null) {
                     runnerMap[runner.id] = matchStats
+                }
+                val matchPos = match?.positions ?: emptyList()
+                if (matchPos.isNotEmpty()) {
+                    runnerHealthMap[runner.id] = TradeAccounting.computeEdgeDecayReport(runner.name, matchPos)
                 }
             }
             val timeLbl = java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(java.time.ZoneId.of("Asia/Kolkata"))
@@ -3779,6 +3903,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     savedScriptStats = savedMap,
                     runnerLiveStats = runnerMap,
+                    runnerEdgeHealth = runnerHealthMap,
                     lastStrategySyncLabel = timeLbl
                 )
             }
@@ -4462,6 +4587,111 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    fun updatePreSessionTimes(raw: String) {
+        val canonical = TokyoBackgroundScheduler.setPreSessionTimesIst(getApplication(), raw)
+        _uiState.update {
+            it.copy(
+                preSessionTimes = canonical,
+                preSessionStatus = "Scheduled at $canonical IST",
+                snackbarMessage = "Pre-session health times saved: $canonical IST"
+            )
+        }
+    }
+
+    fun togglePreSessionNotifyHealthy(enabled: Boolean) {
+        TokyoBackgroundScheduler.setPreSessionNotifyHealthy(getApplication(), enabled)
+        _uiState.update { it.copy(preSessionNotifyHealthy = enabled) }
+    }
+
+    fun runPreSessionHealthNow() {
+        viewModelScope.launch {
+            val msg = TokyoBackgroundScheduler.runPreSessionHealthCheck(getApplication(), forceNotify = true)
+            _uiState.update { it.copy(preSessionStatus = msg, snackbarMessage = msg) }
+        }
+    }
+
+    fun triggerPanicDialogFromWidget() {
+        _uiState.update {
+            it.copy(
+                destination = WorkspaceDestination.MT5_LIVE,
+                openPanicDialogNonce = it.openPanicDialogNonce + 1
+            )
+        }
+        syncMt5Now()
+    }
+
+    fun clearPanicReport() {
+        _uiState.update { it.copy(panicFlatReport = null) }
+    }
+
+    fun executePanicFlatAndPauseAll() {
+        val cfg = _uiState.value.mt5Config
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRunningPanicFlat = true, panicFlatReport = null) }
+            val result = com.btcusdt.lab.engine.PanicFlatCoordinator.execute(
+                pauseAutoTrader = {
+                    if (!cfg.useLocalBridge) false
+                    else metaApiClient.updateAutoConfig(cfg, armed = false, dryRun = null, riskUsd = null, triggerSync = false).isSuccess
+                },
+                fetchSnapshot = { metaApiClient.fetchSnapshot(cfg, historyDays = 1) },
+                cancelOrder = { ord -> metaApiClient.cancelOrder(cfg, ord.id) },
+                closePosition = { pos -> metaApiClient.closePosition(cfg, pos.id, pos.volume) }
+            )
+            val finalSnap = metaApiClient.fetchSnapshot(cfg, historyDays = 30)
+            val finalAuto = if (cfg.useLocalBridge) metaApiClient.fetchAutoStatus(cfg) else null
+            _uiState.update {
+                it.copy(
+                    isRunningPanicFlat = false,
+                    mt5Snapshot = finalSnap,
+                    mt5AutoStatus = finalAuto ?: it.mt5AutoStatus,
+                    panicFlatReport = result.summary,
+                    snackbarMessage = result.summary
+                )
+            }
+        }
+    }
+
+    fun exportWorkspaceBackupJson(excludeSecrets: Boolean = true): String {
+        val prefs = com.btcusdt.lab.data.WorkspaceBackupManager.prefs(getApplication())
+        return com.btcusdt.lab.data.WorkspaceBackupManager.exportToJson(prefs, excludeSecrets = excludeSecrets)
+    }
+
+    fun restoreWorkspaceBackupJson(rawJson: String) {
+        val prefs = com.btcusdt.lab.data.WorkspaceBackupManager.prefs(getApplication())
+        val res = com.btcusdt.lab.data.WorkspaceBackupManager.restoreFromJson(prefs, rawJson)
+        if (res.isSuccess) {
+            reloadAfterWorkspaceRestore(res.getOrDefault(0))
+        } else {
+            _uiState.update { it.copy(snackbarMessage = "Restore failed: ${res.exceptionOrNull()?.message}") }
+        }
+    }
+
+    fun reloadAfterWorkspaceRestore(restoredCount: Int = 0) {
+        val ctx = getApplication<Application>().applicationContext
+        val sym = _uiState.value.activeSymbol.symbol
+        _uiState.update {
+            it.copy(
+                themeMode = loader.loadThemeMode(),
+                timezoneMode = loader.loadTimezoneMode(),
+                activeTimeframe = loader.loadTimeframe(),
+                chartType = loader.loadChartType(),
+                layers = loader.loadLayers(),
+                mt5Config = loader.loadMt5Config(),
+                userDrawings = loader.loadUserDrawings(sym),
+                priceAlerts = loader.loadPriceAlerts(sym),
+                tokyoConfig = loader.loadTokyoAlertsConfig(),
+                tokyoSnapshot = loader.loadTokyoSnapshot(),
+                journalNotes = loader.loadJournalNotes(),
+                customPineScripts = loader.loadCustomPineScripts(),
+                savedMatrixPresets = loader.loadSavedMatrixPresets(),
+                customThemePalette = loader.loadCustomThemePalette(),
+                priceTouchEnabled = PriceTouchNotifier.isEnabled(ctx),
+                snackbarMessage = if (restoredCount > 0) "Restored $restoredCount workspace settings" else "Workspace reloaded"
+            )
+        }
+        TokyoBackgroundScheduler.scheduleAll(ctx)
     }
 
     fun saveTokyoConfig() {

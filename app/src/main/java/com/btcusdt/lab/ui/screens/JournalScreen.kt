@@ -243,6 +243,34 @@ fun JournalScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
+                    if (state.shadowInterventions.isNotEmpty()) {
+                        item {
+                            val sc = remember(state.shadowInterventions) {
+                                com.btcusdt.lab.engine.ShadowRulesTracker.summarize(state.shadowInterventions)
+                            }
+                            Card(
+                                shape = RoundedCornerShape(10.dp),
+                                colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                                border = BorderStroke(1.dp, if (sc.netDeltaUsd >= 0) lab.bullish.copy(alpha = 0.45f) else lab.bearish.copy(alpha = 0.45f))
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        "Manual Interventions: ${fmtUsd(sc.netDeltaUsd)} vs Pure Rules",
+                                        fontFamily = MonoFont,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.5.sp,
+                                        color = if (sc.netDeltaUsd >= 0) lab.bullish else lab.bearish
+                                    )
+                                    Text(
+                                        "Actual ${fmtUsd(sc.totalActualPnl)} • Untouched ${fmtUsd(sc.totalShadowPnl)} • ${sc.helpedCount} helped / ${sc.hurtCount} hurt",
+                                        fontFamily = MonoFont,
+                                        fontSize = 10.sp,
+                                        color = lab.textSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             KpiCard(

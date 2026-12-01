@@ -215,7 +215,8 @@ fun MarketChartScreen(
     onBackToTrades: () -> Unit = {},
     onUpdateIndicatorSettings: ((IndicatorSettings) -> IndicatorSettings) -> Unit = {},
     onStartReplay: (Int?) -> Unit = {},
-    onStartReplayAtDateTime: (Long?, Int, Int) -> Unit = { _, _, _ -> },
+    onStartReplayAtDateTime: (Long?, Int, Int, Boolean, String) -> Unit = { _, _, _, _, _ -> },
+    onRevealBlindReplayDate: () -> Unit = {},
     onSetReplayTargetTime: (Int, Int) -> Unit = { _, _ -> },
     onJumpReplayNextDay: () -> Unit = {},
     onExitReplay: () -> Unit = {},
@@ -2337,7 +2338,12 @@ fun MarketChartScreen(
                 drawRect(color = priceLineCol, topLeft = Offset(plotW, pricePillTop), size = Size(priceAxisWidthPx, pricePillH))
                 pillPaint.color = Color.Black.toArgb()
                 pillPaint.textSize = 9.sp.toPx()
-                drawContext.canvas.nativeCanvas.drawText(pFmt.format(lastClose), plotW + 3.dp.toPx(), pricePillTop + pricePillH * 0.72f, pillPaint)
+                drawContext.canvas.nativeCanvas.drawText(
+                    com.btcusdt.lab.engine.ReplayPaperEngine.formatReplayPrice(lastClose, state.replayState) { pFmt.format(it) },
+                    plotW + 3.dp.toPx(),
+                    pricePillTop + pricePillH * 0.72f,
+                    pillPaint
+                )
 
                 val timerText = formatCandleCountdown(state.activeTimeframe, nowSecMs)
                 val timerTop = pricePillTop + pricePillH
@@ -2355,7 +2361,11 @@ fun MarketChartScreen(
                 while (ti <= lastVis) {
                     val cx = xForIndex(ti.toFloat())
                     if (cx > 24f && cx < plotW - 44f) {
-                        val txt = timeFmt.format(Instant.ofEpochMilli(candles[ti].openTimeMs))
+                        val txt = if (state.replayState.blindMode && candles.isNotEmpty()) {
+                            com.btcusdt.lab.engine.ReplayPaperEngine.formatBlindTimeLabel(candles[ti].openTimeMs, candles.first().openTimeMs, tzOffset)
+                        } else {
+                            timeFmt.format(Instant.ofEpochMilli(candles[ti].openTimeMs))
+                        }
                         drawContext.canvas.nativeCanvas.drawText(txt, cx - 28.dp.toPx(), plotH + 16.dp.toPx(), labelPaint)
                     }
                     ti += timeStep
@@ -2408,7 +2418,11 @@ fun MarketChartScreen(
                     invPaint.textSize = 9.sp.toPx()
                     drawContext.canvas.nativeCanvas.drawText(pFmt.format(cPrice), plotW + 3.dp.toPx(), cy + 3.5.dp.toPx(), invPaint)
 
-                    val hoverTxt = "${hoverFmt.format(Instant.ofEpochMilli(candles[chIdx].openTimeMs))} ${state.timezoneMode.label}"
+                    val hoverTxt = if (state.replayState.blindMode && candles.isNotEmpty()) {
+                        "${com.btcusdt.lab.engine.ReplayPaperEngine.formatBlindTimeLabel(candles[chIdx].openTimeMs, candles.first().openTimeMs, tzOffset)} ${state.timezoneMode.label}"
+                    } else {
+                        "${hoverFmt.format(Instant.ofEpochMilli(candles[chIdx].openTimeMs))} ${state.timezoneMode.label}"
+                    }
                     val boxW = 138.dp.toPx()
                     val bx = (cx - boxW / 2f).coerceIn(2f, (plotW - boxW).coerceAtLeast(2f))
                     drawRect(lab.textPrimary, Offset(bx, plotH + 2f), Size(boxW, timeAxisHeightPx - 4f))
@@ -2433,10 +2447,13 @@ fun MarketChartScreen(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 3.dp)
                         ) {
-                            Text("O ${fmtPrice(bar.open)}", fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.textSecondary, maxLines = 1, softWrap = false)
-                            Text("H ${fmtPrice(bar.high)}", fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.bullish, maxLines = 1, softWrap = false)
-                            Text("L ${fmtPrice(bar.low)}", fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.bearish, maxLines = 1, softWrap = false)
-                            Text("C ${fmtPrice(bar.close)}", fontFamily = MonoFont, fontSize = 9.5.sp, color = if (isUp) lab.bullish else lab.bearish, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            val fmtOhlc: (Double) -> String = { v ->
+                                com.btcusdt.lab.engine.ReplayPaperEngine.formatReplayPrice(v, state.replayState) { fmtPrice(it) }
+                            }
+                            Text("O ${fmtOhlc(bar.open)}", fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.textSecondary, maxLines = 1, softWrap = false)
+                            Text("H ${fmtOhlc(bar.high)}", fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.bullish, maxLines = 1, softWrap = false)
+                            Text("L ${fmtOhlc(bar.low)}", fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.bearish, maxLines = 1, softWrap = false)
+                            Text("C ${fmtOhlc(bar.close)}", fontFamily = MonoFont, fontSize = 9.5.sp, color = if (isUp) lab.bullish else lab.bearish, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                             if (state.layers.showAtr && atrSeries.isNotEmpty()) {
                                 val atrVal = atrSeries.getOrNull(inspectedIdx) ?: atrSeries.lastOrNull() ?: 0.0
                                 Text(
@@ -3217,7 +3234,8 @@ fun MarketChartScreen(
                     val idx = candles.indexOfFirst { it.openTimeMs >= targetMs }.takeIf { it >= 0 } ?: candles.lastIndex
                     rightBarFloat = (idx + visibleBars * 0.5f).coerceIn(1f, candles.size + 100f)
                     showReplayLedger = false
-                }
+                },
+                onRevealDate = onRevealBlindReplayDate
             )
         }
 
@@ -3247,9 +3265,9 @@ fun MarketChartScreen(
             initialMinIst = state.replayState.targetMinIst,
             defaultStartMs = defMs,
             onDismiss = { showStartReplaySheet = false },
-            onStartReplay = { startMs, h, m ->
+            onStartReplay = { startMs, h, m, blind, dispMode ->
                 showStartReplaySheet = false
-                onStartReplayAtDateTime(startMs, h, m)
+                onStartReplayAtDateTime(startMs, h, m, blind, dispMode)
             }
         )
     }

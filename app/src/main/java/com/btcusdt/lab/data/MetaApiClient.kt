@@ -5,6 +5,7 @@ import com.btcusdt.lab.model.Mt5AutoEvent
 import com.btcusdt.lab.model.Mt5AutoPlan
 import com.btcusdt.lab.model.Mt5AutoRunner
 import com.btcusdt.lab.model.Mt5AutoStatus
+import com.btcusdt.lab.model.Mt5BridgeHealth
 import com.btcusdt.lab.model.Mt5DealHistory
 import com.btcusdt.lab.model.Mt5MetaApiConfig
 import com.btcusdt.lab.model.Mt5PendingOrder
@@ -95,13 +96,19 @@ class MetaApiClient {
             val deals = parseDeals(root.optJSONArray("deals") ?: JSONArray())
             val ageSec = root.optInt("stateAgeSec", 0)
             val staleErr = if (ageSec > 20) "MT5 EA state stale (${ageSec}s old) — check MetaTrader 5 & Algo Trading on Mac" else null
+            val qObj = root.optJSONObject("quote")
+            val qBid = qObj?.optDouble("bid", 0.0)?.takeIf { it > 0.0 }
+                ?: positions.firstOrNull { it.symbol.equals(cfg.brokerSymbol, ignoreCase = true) }?.currentPrice
+            val qAsk = qObj?.optDouble("ask", 0.0)?.takeIf { it > 0.0 } ?: qBid
             return@withContext Mt5Snapshot(
                 account = account,
                 positions = positions,
                 orders = orders,
                 deals = deals,
                 lastSyncMs = System.currentTimeMillis(),
-                error = staleErr
+                error = staleErr,
+                quoteBid = qBid,
+                quoteAsk = qAsk
             )
         }
         if (cfg.token.isBlank() || cfg.accountId.isBlank()) {
@@ -173,7 +180,8 @@ class MetaApiClient {
             profit = o.optDouble("profit", 0.0),
             swap = o.optDouble("swap", 0.0),
             commission = o.optDouble("commission", 0.0),
-            time = o.optString("brokerTime", o.optString("time", ""))
+            time = o.optString("brokerTime", o.optString("time", "")),
+            comment = o.optString("comment", "")
         )
     }
 
@@ -400,5 +408,50 @@ class MetaApiClient {
             if (removeRunnerId != null) put("removeRunner", removeRunnerId)
         }
         request("$url/mt5/auto/config", cfg.token, method = "POST", jsonBody = body)
+    }
+
+    suspend fun fetchBridgeHealth(cfg: Mt5MetaApiConfig): Mt5BridgeHealth = withContext(Dispatchers.IO) {
+        if (!cfg.useLocalBridge || cfg.localBridgeUrl.isBlank()) {
+            return@withContext Mt5BridgeHealth(diagnostic = "Mac bridge URL not set")
+        }
+        val url = cfg.localBridgeUrl.trim().trimEnd('/')
+        val conn = (java.net.URL("$url/mt5/health").openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 5_000
+            readTimeout = 5_000
+            if (cfg.token.isNotBlank()) setRequestProperty("auth-token", cfg.token)
+        }
+        return@withContext try {
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+            val body = stream.bufferedReader().readText()
+            val j = JSONObject(body)
+            val age = if (j.has("stateAgeSeconds") && !j.isNull("stateAgeSeconds")) j.optDouble("stateAgeSeconds") else null
+            val algo = j.optBoolean("algoTradingEnabled", false)
+            val term = j.optBoolean("terminalConnected", false)
+            val healthy = j.optBoolean("healthy", false)
+            val diag = when {
+                healthy -> "OK (${age?.let { "${it.toInt()}s lag" } ?: "fresh"})"
+                !j.optBoolean("stateFileExists", false) -> "MT5 EA state file missing — attach BtcLabMt5Bridge EA"
+                age != null && age > 60.0 -> "MT5 EA Stale (${age.toInt()}s old) — check Wine/MT5 terminal"
+                !algo -> "MT5 Algo Trading is OFF — enable before formation!"
+                !term -> "MT5 disconnected from broker server"
+                else -> "Mac MT5 unhealthy (HTTP $code)"
+            }
+            Mt5BridgeHealth(
+                healthy = healthy,
+                bridgeOnline = j.optBoolean("bridgeOnline", true),
+                stateFileExists = j.optBoolean("stateFileExists", false),
+                stateAgeSeconds = age,
+                algoTradingEnabled = algo,
+                terminalConnected = term,
+                serverTimeMs = j.optLong("serverTimeMs", System.currentTimeMillis()),
+                diagnostic = diag
+            )
+        } catch (e: Exception) {
+            Mt5BridgeHealth(diagnostic = "Mac Bridge Offline — ${e.message ?: "unreachable"}")
+        } finally {
+            conn.disconnect()
+        }
     }
 }

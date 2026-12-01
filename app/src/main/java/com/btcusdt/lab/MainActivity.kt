@@ -1,5 +1,6 @@
 package com.btcusdt.lab
 
+import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -32,7 +33,9 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,10 +64,24 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
+    companion object {
+        const val EXTRA_OPEN_PANIC_DIALOG = "open_panic_dialog"
+    }
+
     private val viewModel: MainViewModel by viewModels()
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_OPEN_PANIC_DIALOG, false)) {
+            viewModel.triggerPanicDialogFromWidget()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent?.getBooleanExtra(EXTRA_OPEN_PANIC_DIALOG, false) == true) {
+            viewModel.triggerPanicDialogFromWidget()
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -113,6 +130,63 @@ private fun BtcLabRoot(viewModel: MainViewModel) {
     val context = LocalContext.current
 
     // SAF CreateDocument export launcher for CSV / Pine files
+    var pendingRestoreJson by remember { mutableStateOf<String?>(null) }
+    var pendingRestorePreview by remember { mutableStateOf<com.btcusdt.lab.data.WorkspaceBackupPreview?>(null) }
+    val backupExportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val json = viewModel.exportWorkspaceBackupJson(excludeSecrets = true)
+                context.contentResolver.openOutputStream(uri)?.use { os ->
+                    os.write(json.toByteArray(Charsets.UTF_8))
+                }
+            }
+        }
+    }
+    val backupImportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+                val preview = com.btcusdt.lab.data.WorkspaceBackupManager.inspectBackup(text)
+                if (preview.valid) {
+                    pendingRestoreJson = text
+                    pendingRestorePreview = preview
+                }
+            }
+        }
+    }
+    pendingRestorePreview?.let { prev ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingRestorePreview = null; pendingRestoreJson = null },
+            title = { Text("Restore .btclab Backup") },
+            text = {
+                Text(
+                    "Found ${prev.entryCount} settings:\n" +
+                        "• ${prev.drawingsCount} drawings\n" +
+                        "• ${prev.customScriptsCount} custom scripts\n" +
+                        "• ${prev.notesCount} journal notes\n" +
+                        "• ${prev.alertsCount} price alerts\n\n" +
+                        "Restore now?"
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.Button(onClick = {
+                    pendingRestoreJson?.let { viewModel.restoreWorkspaceBackupJson(it) }
+                    pendingRestorePreview = null
+                    pendingRestoreJson = null
+                }) { Text("Restore") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    pendingRestorePreview = null
+                    pendingRestoreJson = null
+                }) { Text("Cancel") }
+            }
+        )
+    }
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*")
     ) { uri ->
@@ -209,6 +283,15 @@ private fun BtcLabRoot(viewModel: MainViewModel) {
                 onSyncLive = {
                     viewModel.syncLiveBinance()
                     scope.launch { drawerState.close() }
+                },
+                onExportWorkspace = {
+                    val today = java.time.LocalDate.now().toString().replace("-", "")
+                    backupExportLauncher.launch("btclab-backup-$today.btclab")
+                    scope.launch { drawerState.close() }
+                },
+                onImportWorkspace = {
+                    backupImportLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
+                    scope.launch { drawerState.close() }
                 }
             )
         }
@@ -266,6 +349,7 @@ private fun BtcLabRoot(viewModel: MainViewModel) {
                         onUpdateIndicatorSettings = viewModel::updateIndicatorSettings,
                         onStartReplay = viewModel::startReplayAt,
                         onStartReplayAtDateTime = viewModel::startReplayAtDateTime,
+                        onRevealBlindReplayDate = viewModel::revealBlindReplayDate,
                         onSetReplayTargetTime = viewModel::setReplayTargetTime,
                         onJumpReplayNextDay = viewModel::jumpReplayToNextDay,
                         onExitReplay = viewModel::exitReplayMode,
@@ -438,7 +522,13 @@ private fun BtcLabRoot(viewModel: MainViewModel) {
                         onToggleAutoRunner = viewModel::toggleAutoRunner,
                         onToggleMacWatchdog = viewModel::toggleMacWatchdog,
                         onUpdateMacWatchdogTimes = viewModel::updateMacWatchdogTimes,
-                        onRunMacWatchdogNow = viewModel::runMacWatchdogNow
+                        onRunMacWatchdogNow = viewModel::runMacWatchdogNow,
+                        onUpdatePreSessionTimes = viewModel::updatePreSessionTimes,
+                        onTogglePreSessionNotifyHealthy = viewModel::togglePreSessionNotifyHealthy,
+                        onRunPreSessionHealthNow = viewModel::runPreSessionHealthNow,
+                        onPanicFlatAndPauseAll = viewModel::executePanicFlatAndPauseAll,
+                        onClearPanicReport = viewModel::clearPanicReport,
+                        onToggleBrokerBasisOffset = viewModel::toggleBrokerBasisOffset
                     )
                 }
             }

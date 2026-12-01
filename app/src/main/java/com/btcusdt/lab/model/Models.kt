@@ -426,7 +426,8 @@ data class Mt5Position(
     val profit: Double,
     val swap: Double,
     val commission: Double,
-    val time: String
+    val time: String,
+    val comment: String = ""
 )
 
 @Immutable
@@ -463,7 +464,104 @@ data class Mt5Snapshot(
     val orders: List<Mt5PendingOrder> = emptyList(),
     val deals: List<Mt5DealHistory> = emptyList(),
     val lastSyncMs: Long = 0L,
-    val error: String? = null
+    val error: String? = null,
+    val quoteBid: Double? = null,
+    val quoteAsk: Double? = null
+)
+
+@Immutable
+data class Mt5BridgeHealth(
+    val healthy: Boolean = false,
+    val bridgeOnline: Boolean = false,
+    val stateFileExists: Boolean = false,
+    val stateAgeSeconds: Double? = null,
+    val algoTradingEnabled: Boolean = false,
+    val terminalConnected: Boolean = false,
+    val serverTimeMs: Long = 0L,
+    val diagnostic: String = ""
+)
+
+@Immutable
+data class BrokerBasisState(
+    val symbol: String,
+    val applyOffset: Boolean = false,
+    val samples: List<Double> = emptyList(),
+    val medianOffset: Double = 0.0,
+    val lastMt5Bid: Double = 0.0,
+    val lastMt5Ask: Double = 0.0,
+    val lastSpread: Double = 0.0,
+    val lastUpdatedMs: Long = 0L
+)
+
+@Immutable
+data class ShadowInterventionRecord(
+    val id: String,
+    val symbol: String,
+    val strategyTag: String,
+    val side: String,
+    val entryTimeMs: Long,
+    val entryPrice: Double,
+    val originalSl: Double,
+    val originalTp: Double,
+    val volume: Double,
+    val beTriggerR: Double?,
+    val sessionCutoffMs: Long,
+    val interventionType: String,
+    val interventionTimeMs: Long,
+    val actualExitPrice: Double? = null,
+    val actualPnlUsd: Double? = null,
+    val shadowExitPrice: Double? = null,
+    val shadowPnlUsd: Double? = null,
+    val shadowExitReason: String? = null,
+    val deltaUsd: Double? = null
+)
+
+@Immutable
+data class HairMissStats(
+    val totalDecisiveLosses: Int = 0,
+    val totalDecisiveWins: Int = 0,
+    val missedTpByHairCount: Int = 0,
+    val missedTpByHairPct: Double = 0.0,
+    val missedTpRecoverableUsd: Double = 0.0,
+    val stoppedByHairThenTpCount: Int = 0,
+    val stoppedByHairPct: Double = 0.0,
+    val slHairThresholdR: Double = 0.10,
+    val tpHairThresholdR: Double = 0.15,
+    val exampleMissedTpIds: List<String> = emptyList(),
+    val exampleStoppedByHairIds: List<String> = emptyList()
+)
+
+@Immutable
+data class EntryDelayBucket(
+    val label: String,
+    val minMinutes: Int,
+    val maxMinutes: Int,
+    val trades: Int,
+    val decisiveWins: Int,
+    val decisiveLosses: Int,
+    val winRatePct: Double,
+    val netPnlUsd: Double,
+    val expectancyUsd: Double,
+    val profitFactor: Double
+)
+
+enum class EdgeHealthStatus { HEALTHY, WATCH, DECAY_WARNING, INSUFFICIENT_DATA }
+
+@Immutable
+data class EdgeDecayReport(
+    val strategyName: String,
+    val baseline5yWr: Double = 0.0,
+    val baseline5yPf: Double = 0.0,
+    val rolling30dTrades: Int = 0,
+    val rolling30dWr: Double = 0.0,
+    val rolling30dPf: Double = 0.0,
+    val rolling90dTrades: Int = 0,
+    val rolling90dWr: Double = 0.0,
+    val rolling90dPf: Double = 0.0,
+    val wrZScore90d: Double = 0.0,
+    val pfPercentile90d: Double = 50.0,
+    val status: EdgeHealthStatus = EdgeHealthStatus.INSUFFICIENT_DATA,
+    val summary: String = "Insufficient 90D trades"
 )
 
 @Immutable

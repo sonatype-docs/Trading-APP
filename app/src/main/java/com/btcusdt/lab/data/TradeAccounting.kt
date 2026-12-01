@@ -2,8 +2,13 @@ package com.btcusdt.lab.data
 
 import com.btcusdt.lab.model.AccountedPosition
 import com.btcusdt.lab.model.AdvancedStats
+import com.btcusdt.lab.model.Candle
 import com.btcusdt.lab.model.DayOfWeekRow
+import com.btcusdt.lab.model.EdgeDecayReport
+import com.btcusdt.lab.model.EdgeHealthStatus
+import com.btcusdt.lab.model.EntryDelayBucket
 import com.btcusdt.lab.model.EquityPoint
+import com.btcusdt.lab.model.HairMissStats
 import com.btcusdt.lab.model.PeriodRow
 import com.btcusdt.lab.model.PositionOutcome
 import com.btcusdt.lab.model.RawTradeLeg
@@ -824,5 +829,248 @@ object TradeAccounting {
         val poly = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))))
         val erfc = poly * kotlin.math.exp(-x * x)
         return erfc.coerceIn(0.0, 1.0)
+    }
+
+    /**
+     * Feature #6: "Stopped by a Hair" & "Missed TP by a Hair" Analyzer.
+     */
+    fun computeHairMissStats(
+        positions: List<AccountedPosition>,
+        candles: List<Candle>,
+        includedZones: Set<String> = setOf("A", "B", "C", "D"),
+        slHairThresholdR: Double = 0.10,
+        tpHairThresholdR: Double = 0.15
+    ): HairMissStats {
+        val filtered = positions.filter { it.zone in includedZones }
+        val losses = filtered.filter { it.isLoss }
+        val wins = filtered.filter { it.isWin }
+        if (losses.isEmpty()) {
+            return HairMissStats(
+                totalDecisiveLosses = 0,
+                totalDecisiveWins = wins.size,
+                slHairThresholdR = slHairThresholdR,
+                tpHairThresholdR = tpHairThresholdR
+            )
+        }
+
+        var missedTpCount = 0
+        var recoverableUsd = 0.0
+        var stoppedByHairCount = 0
+        val missedIds = ArrayList<String>(8)
+        val stoppedIds = ArrayList<String>(8)
+
+        fun findStartIdx(targetMs: Long): Int {
+            var lo = 0
+            var hi = candles.size - 1
+            var ans = candles.size
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                if (candles[mid].openTimeMs >= targetMs) {
+                    ans = mid
+                    hi = mid - 1
+                } else {
+                    lo = mid + 1
+                }
+            }
+            return ans
+        }
+
+        for (p in losses) {
+            val sl = p.slPrice ?: continue
+            val tp = p.tpPrice ?: continue
+            val riskPts = abs(p.entryPrice - sl)
+            if (riskPts <= 1e-6) continue
+            val targetR = abs(tp - p.entryPrice) / riskPts
+            val rUsd = (riskPts * p.originalSize).coerceAtLeast(1.0)
+            val mfeR = p.mfe / rUsd
+
+            if (mfeR >= (targetR - tpHairThresholdR).coerceAtLeast(0.1)) {
+                missedTpCount++
+                val tightR = (targetR - tpHairThresholdR).coerceAtLeast(0.5)
+                recoverableUsd += (tightR * rUsd) - p.reportedPnl // turns loss into win at tightR
+                if (missedIds.size < 8) missedIds.add(p.id)
+            }
+
+            if (candles.isNotEmpty()) {
+                val cutoffMs = p.entryMs + 16L * 3_600_000L
+                var idx = findStartIdx(p.exitMs)
+                val isBuy = p.side.equals("BUY", ignoreCase = true)
+                var maxOvershootPts = 0.0
+                var hitTpLater = false
+                while (idx < candles.size && candles[idx].openTimeMs <= cutoffMs) {
+                    val b = candles[idx]
+                    val overshoot = if (isBuy) (sl - b.low).coerceAtLeast(0.0) else (b.high - sl).coerceAtLeast(0.0)
+                    if (overshoot > maxOvershootPts) maxOvershootPts = overshoot
+                    val reachedTp = if (isBuy) b.high >= tp else b.low <= tp
+                    if (reachedTp) {
+                        hitTpLater = true
+                        break
+                    }
+                    idx++
+                }
+                val overshootR = maxOvershootPts / riskPts
+                if (hitTpLater && overshootR <= slHairThresholdR) {
+                    stoppedByHairCount++
+                    if (stoppedIds.size < 8) stoppedIds.add(p.id)
+                }
+            }
+        }
+
+        val totalL = losses.size.coerceAtLeast(1)
+        return HairMissStats(
+            totalDecisiveLosses = losses.size,
+            totalDecisiveWins = wins.size,
+            missedTpByHairCount = missedTpCount,
+            missedTpByHairPct = (missedTpCount * 100.0) / totalL,
+            missedTpRecoverableUsd = recoverableUsd,
+            stoppedByHairThenTpCount = stoppedByHairCount,
+            stoppedByHairPct = (stoppedByHairCount * 100.0) / totalL,
+            slHairThresholdR = slHairThresholdR,
+            tpHairThresholdR = tpHairThresholdR,
+            exampleMissedTpIds = missedIds,
+            exampleStoppedByHairIds = stoppedIds
+        )
+    }
+
+    /**
+     * Feature #7: Entry-Delay Decay Curve (Time-to-Fill after formation vs. Win Rate & Expectancy).
+     */
+    fun computeEntryDelayBuckets(
+        positions: List<AccountedPosition>,
+        includedZones: Set<String> = setOf("A", "B", "C", "D"),
+        anchorMinutesIst: Int = 750 // 12:30 IST default
+    ): List<EntryDelayBucket> {
+        val filtered = positions.filter { it.zone in includedZones }
+        val defs = listOf(
+            Triple("0–2h", 0, 120),
+            Triple("2–4h", 120, 240),
+            Triple("4–6h", 240, 360),
+            Triple("6–8h", 360, 480),
+            Triple("8–12h", 480, 720),
+            Triple("12–16h", 720, 960)
+        )
+        val grouped = Array(defs.size) { ArrayList<AccountedPosition>() }
+        for (p in filtered) {
+            val z = Instant.ofEpochMilli(p.entryMs).atZone(ZoneOffset.ofHoursMinutes(5, 30))
+            val entryMin = z.hour * 60 + z.minute
+            val delayMin = if (entryMin >= anchorMinutesIst) entryMin - anchorMinutesIst else (1440 - anchorMinutesIst) + entryMin
+            val bIdx = defs.indexOfFirst { (_, lo, hi) -> delayMin in lo until hi }
+            if (bIdx >= 0) grouped[bIdx].add(p)
+        }
+        return defs.mapIndexed { idx, (label, lo, hi) ->
+            val list = grouped[idx]
+            val wins = list.count { it.isWin }
+            val losses = list.count { it.isLoss }
+            val dec = wins + losses
+            val wr = if (dec > 0) (wins * 100.0) / dec else 0.0
+            val net = list.sumOf { it.reportedPnl }
+            val exp = if (list.isNotEmpty()) net / list.size else 0.0
+            val gp = list.filter { it.reportedPnl > 0.0 }.sumOf { it.reportedPnl }
+            val gl = list.filter { it.reportedPnl < 0.0 }.sumOf { abs(it.reportedPnl) }
+            val pf = if (gl > 1e-6) gp / gl else if (gp > 0.0) 99.0 else 0.0
+            EntryDelayBucket(
+                label = label,
+                minMinutes = lo,
+                maxMinutes = hi,
+                trades = list.size,
+                decisiveWins = wins,
+                decisiveLosses = losses,
+                winRatePct = wr,
+                netPnlUsd = net,
+                expectancyUsd = exp,
+                profitFactor = pf
+            )
+        }
+    }
+
+    /**
+     * Feature #8: Rolling 30D / 90D "Edge Decay" Early-Warning Monitor.
+     */
+    fun computeEdgeDecayReport(
+        strategyName: String,
+        positions: List<AccountedPosition>,
+        includedZones: Set<String> = setOf("A", "B", "C", "D"),
+        nowMs: Long = System.currentTimeMillis()
+    ): EdgeDecayReport {
+        val filtered = positions.filter { it.zone in includedZones }.sortedBy { it.exitMs }
+        if (filtered.isEmpty()) return EdgeDecayReport(strategyName = strategyName)
+
+        fun wrAndPf(list: List<AccountedPosition>): Triple<Int, Double, Double> {
+            val w = list.count { it.isWin }
+            val l = list.count { it.isLoss }
+            val d = w + l
+            val wr = if (d > 0) (w * 100.0) / d else 0.0
+            val gp = list.filter { it.reportedPnl > 0.0 }.sumOf { it.reportedPnl }
+            val gl = list.filter { it.reportedPnl < 0.0 }.sumOf { abs(it.reportedPnl) }
+            val pf = if (gl > 1e-6) gp / gl else if (gp > 0.0) 99.0 else 0.0
+            return Triple(d, wr, pf)
+        }
+
+        val (_, baseWr, basePf) = wrAndPf(filtered)
+        val refEnd = maxOf(nowMs, filtered.last().exitMs)
+        val w30 = filtered.filter { it.exitMs >= refEnd - 30L * 86_400_000L }
+        val w90 = filtered.filter { it.exitMs >= refEnd - 90L * 86_400_000L }
+        val (d30, wr30, pf30) = wrAndPf(w30)
+        val (d90, wr90, pf90) = wrAndPf(w90)
+
+        if (d90 < 15 || baseWr <= 0.0 || baseWr >= 100.0) {
+            return EdgeDecayReport(
+                strategyName = strategyName,
+                baseline5yWr = baseWr,
+                baseline5yPf = basePf,
+                rolling30dTrades = w30.size,
+                rolling30dWr = wr30,
+                rolling30dPf = pf30,
+                rolling90dTrades = w90.size,
+                rolling90dWr = wr90,
+                rolling90dPf = pf90,
+                status = EdgeHealthStatus.INSUFFICIENT_DATA,
+                summary = "Insufficient 90D decisive trades ($d90/15)"
+            )
+        }
+
+        val p0 = baseWr / 100.0
+        val pHat = wr90 / 100.0
+        val se = sqrt((p0 * (1.0 - p0)) / d90.toDouble()).coerceAtLeast(1e-6)
+        val zScore = (pHat - p0) / se
+
+        // Slide 90-day windows across 5Y ledger (step = 7 days)
+        val firstMs = filtered.first().exitMs
+        val winMs = 90L * 86_400_000L
+        val stepMs = 7L * 86_400_000L
+        val histPfs = ArrayList<Double>(260)
+        var cursor = firstMs + winMs
+        while (cursor <= refEnd) {
+            val slice = filtered.filter { it.exitMs in (cursor - winMs)..cursor }
+            if (slice.size >= 10) {
+                histPfs.add(wrAndPf(slice).third)
+            }
+            cursor += stepMs
+        }
+        val pfPct = if (histPfs.isNotEmpty()) {
+            (histPfs.count { it <= pf90 } * 100.0) / histPfs.size.toDouble()
+        } else 50.0
+
+        val status = when {
+            zScore <= -2.0 || (pf90 < 0.85 && pfPct <= 5.0) -> EdgeHealthStatus.DECAY_WARNING
+            zScore <= -1.25 || pfPct <= 15.0 -> EdgeHealthStatus.WATCH
+            else -> EdgeHealthStatus.HEALTHY
+        }
+        val summary = "${status.name} · 90D PF ${"%.2f".format(pf90)} (${pfPct.toInt()}th pct) · Z=${"%.2f".format(zScore)}"
+        return EdgeDecayReport(
+            strategyName = strategyName,
+            baseline5yWr = baseWr,
+            baseline5yPf = basePf,
+            rolling30dTrades = w30.size,
+            rolling30dWr = wr30,
+            rolling30dPf = pf30,
+            rolling90dTrades = w90.size,
+            rolling90dWr = wr90,
+            rolling90dPf = pf90,
+            wrZScore90d = zScore,
+            pfPercentile90d = pfPct,
+            status = status,
+            summary = summary
+        )
     }
 }

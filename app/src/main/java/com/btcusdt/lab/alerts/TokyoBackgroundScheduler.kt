@@ -39,6 +39,7 @@ object TokyoBackgroundScheduler {
     private const val ACTION_FORMATION = "com.btcusdt.lab.TOKYO_FORMATION"
     private const val ACTION_WEEKEND_FLAT = "com.btcusdt.lab.TOKYO_WEEKEND_FLAT"
     private const val ACTION_WATCHDOG = "com.btcusdt.lab.MAC_WATCHDOG"
+    private const val ACTION_PRE_SESSION_HEALTH = "com.btcusdt.lab.PRE_SESSION_HEALTH"
     private const val ACTION_PERIODIC_SCAN = "com.btcusdt.lab.PERIODIC_SCAN"
     private const val JOB_ID_ALERT = 41800
     private const val JOB_ID_SYNC = 41805
@@ -144,6 +145,37 @@ object TokyoBackgroundScheduler {
         return canonical
     }
 
+    fun getPreSessionTimesIst(context: Context): List<Pair<Int, Int>> {
+        val raw = context.getSharedPreferences(WATCHDOG_PREFS, Context.MODE_PRIVATE)
+            .getString("pre_session_times_ist", "12:15, 13:45, 16:45, 18:45") ?: "12:15, 13:45, 16:45, 18:45"
+        return parseWatchdogTimes(raw)
+    }
+
+    fun getPreSessionTimesLabel(context: Context): String =
+        formatWatchdogTimes(getPreSessionTimesIst(context))
+
+    fun setPreSessionTimesIst(context: Context, raw: String): String {
+        val canonical = formatWatchdogTimes(parseWatchdogTimes(raw))
+        context.getSharedPreferences(WATCHDOG_PREFS, Context.MODE_PRIVATE)
+            .edit().putString("pre_session_times_ist", canonical).apply()
+        scheduleAll(context)
+        return canonical
+    }
+
+    fun isPreSessionNotifyHealthy(context: Context): Boolean =
+        context.getSharedPreferences(WATCHDOG_PREFS, Context.MODE_PRIVATE)
+            .getBoolean("pre_session_notify_healthy", false)
+
+    fun setPreSessionNotifyHealthy(context: Context, notify: Boolean) {
+        context.getSharedPreferences(WATCHDOG_PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean("pre_session_notify_healthy", notify).apply()
+    }
+
+    fun getLastPreSessionStatus(context: Context): String =
+        context.getSharedPreferences(WATCHDOG_PREFS, Context.MODE_PRIVATE)
+            .getString("last_pre_session_status", "Scheduled at ${getPreSessionTimesLabel(context)} IST")
+            ?: "Scheduled at ${getPreSessionTimesLabel(context)} IST"
+
     fun nextWatchdogMs(nowMs: Long, times: List<Pair<Int, Int>> = listOf(12 to 31)): Long {
         val list = times.ifEmpty { listOf(12 to 31) }
         return list.minOf { (h, m) ->
@@ -210,11 +242,19 @@ object TokyoBackgroundScheduler {
         )
         scheduleWakeAlarm(now + 5 * 60_000L, scanIntent, useAlarmClock = false)
 
+        val preHealthIntent = PendingIntent.getBroadcast(
+            appCtx, 41809,
+            Intent(appCtx, TokyoAlertAlarmReceiver::class.java).setAction(ACTION_PRE_SESSION_HEALTH),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         if (isWatchdogEnabled(appCtx)) {
             val nextWd = nextWatchdogMs(now, getWatchdogTimesIst(appCtx))
             scheduleWakeAlarm(nextWd, watchdogIntent, useAlarmClock = true)
+            val nextPre = nextWatchdogMs(now, getPreSessionTimesIst(appCtx))
+            scheduleWakeAlarm(nextPre, preHealthIntent, useAlarmClock = false)
         } else {
             am.cancel(watchdogIntent)
+            am.cancel(preHealthIntent)
         }
 
         if (!cfg.enabled) {
@@ -459,6 +499,40 @@ object TokyoBackgroundScheduler {
         BtcLabWidgetProvider.updateAllWidgets(appCtx)
     }
 
+    suspend fun runPreSessionHealthCheck(context: Context, forceNotify: Boolean = false): String {
+        val appCtx = context.applicationContext
+        val mt5Cfg = RepoDataLoader(appCtx).loadMt5Config()
+        val health = MetaApiClient().fetchBridgeHealth(mt5Cfg)
+        val istFmt = java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(IST)
+        val timeLabel = istFmt.format(Instant.now())
+        val statusMsg = if (health.healthy) {
+            "Last Pre-Session Check: OK ($timeLabel IST · ${health.stateAgeSeconds?.toInt() ?: 0}s lag)"
+        } else {
+            "⚠️ Pre-Session MT5 ($timeLabel IST): ${health.diagnostic}"
+        }
+        appCtx.getSharedPreferences(WATCHDOG_PREFS, Context.MODE_PRIVATE)
+            .edit().putString("last_pre_session_status", statusMsg).apply()
+
+        val shouldNotify = (!health.healthy || isPreSessionNotifyHealthy(appCtx) || forceNotify) && PriceTouchNotifier.isEnabled(appCtx)
+        if (shouldNotify) {
+            PriceTouchNotifier.ensureChannel(appCtx)
+            val intent = Intent(appCtx, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            val pi = PendingIntent.getActivity(appCtx, 41809, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val title = if (health.healthy) "✅ Pre-Session MT5 Ready ($timeLabel IST)" else "⚠️ Pre-Session MT5 Alert ($timeLabel IST)"
+            val notif = Notification.Builder(appCtx, PriceTouchNotifier.activeChannelId(appCtx))
+                .setSmallIcon(if (health.healthy) android.R.drawable.ic_dialog_info else android.R.drawable.ic_dialog_alert)
+                .setContentTitle(title)
+                .setContentText(health.diagnostic)
+                .setStyle(Notification.BigTextStyle().bigText(statusMsg))
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .build()
+            appCtx.getSystemService(NotificationManager::class.java)?.notify(41809, notif)
+        }
+        return statusMsg
+    }
+
     fun postWeekendReminder(context: Context) {
         if (!canNotify(context)) return
         val prefs = context.getSharedPreferences("btc_lab_alerts_bg", Context.MODE_PRIVATE)
@@ -489,6 +563,7 @@ class TokyoAlertAlarmReceiver : BroadcastReceiver() {
                 return
             }
             "com.btcusdt.lab.MAC_WATCHDOG",
+            "com.btcusdt.lab.PRE_SESSION_HEALTH",
             "com.btcusdt.lab.TOKYO_FORMATION",
             "com.btcusdt.lab.PERIODIC_SCAN" -> {
                 val pending = goAsync()
@@ -502,6 +577,11 @@ class TokyoAlertAlarmReceiver : BroadcastReceiver() {
                             "com.btcusdt.lab.MAC_WATCHDOG" -> {
                                 if (TokyoBackgroundScheduler.isWatchdogEnabled(appCtx)) {
                                     TokyoBackgroundScheduler.runMacWatchdogCheck(appCtx, forceNotifyOnOffline = true)
+                                }
+                            }
+                            "com.btcusdt.lab.PRE_SESSION_HEALTH" -> {
+                                if (TokyoBackgroundScheduler.isWatchdogEnabled(appCtx)) {
+                                    TokyoBackgroundScheduler.runPreSessionHealthCheck(appCtx)
                                 }
                             }
                             "com.btcusdt.lab.TOKYO_FORMATION" -> {

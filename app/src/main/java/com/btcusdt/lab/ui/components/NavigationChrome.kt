@@ -51,12 +51,14 @@ import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -295,7 +297,9 @@ fun LabDrawerSheet(
     onToggleTheme: () -> Unit,
     onToggleTimezone: () -> Unit,
     onSelectChartType: (ChartType) -> Unit,
-    onSyncLive: () -> Unit
+    onSyncLive: () -> Unit,
+    onExportWorkspace: () -> Unit = {},
+    onImportWorkspace: () -> Unit = {}
 ) {
     val lab = LocalLabColors.current
 
@@ -566,6 +570,23 @@ fun LabDrawerSheet(
                         selected = state.chartType == ct,
                         onClick = { onSelectChartType(ct) }
                     )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(
+                    onClick = onExportWorkspace,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Export .btclab", fontFamily = MonoFont, fontSize = 10.5.sp, color = lab.accentCyan)
+                }
+                OutlinedButton(
+                    onClick = onImportWorkspace,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Restore .btclab", fontFamily = MonoFont, fontSize = 10.5.sp, color = lab.bullish)
                 }
             }
 

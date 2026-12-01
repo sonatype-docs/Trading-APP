@@ -360,10 +360,33 @@ fun TokyoAlertsScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 Spacer(Modifier.width(6.dp))
+                                val basis = state.brokerBasis
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = (if (basis.applyOffset) lab.bullish else lab.panelBg).copy(alpha = 0.25f)
+                                ) {
+                                    Text(
+                                        if (basis.applyOffset) "Adjusted ${if (basis.medianOffset >= 0) "+" else ""}${"%.2f".format(basis.medianOffset)}" else "Raw Feed",
+                                        fontFamily = MonoFont,
+                                        fontSize = 9.5.sp,
+                                        color = if (basis.applyOffset) lab.bullish else lab.textSecondary,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
                                 IconButton(
                                     onClick = {
+                                        val off = if (basis.applyOffset) basis.medianOffset else 0.0
+                                        val adjSnap = if (off == 0.0) snap else snap.copy(
+                                            orders = snap.orders.map {
+                                                it.copy(
+                                                    entryPrice = it.entryPrice + off,
+                                                    stopPrice = it.stopPrice + off,
+                                                    targetPrice = it.targetPrice + off
+                                                )
+                                            }
+                                        )
                                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        cm?.setPrimaryClip(ClipData.newPlainText("TokyoTicket", TokyoPlanEngine.formatTicket(snap)))
+                                        cm?.setPrimaryClip(ClipData.newPlainText("TokyoTicket", TokyoPlanEngine.formatTicket(adjSnap)))
                                         onNotifyFeedback("Copied B/C limit ticket to clipboard")
                                     },
                                     modifier = Modifier.size(36.dp)
@@ -377,11 +400,12 @@ fun TokyoAlertsScreen(
                             if (snap.orders.isEmpty()) {
                                 Text("No B/C limits qualified for this gap location or expiry elapsed.", style = MaterialTheme.typography.bodySmall, color = lab.warningAmber)
                             } else {
+                                val off = if (state.brokerBasis.applyOffset) state.brokerBasis.medianOffset else 0.0
                                 snap.orders.forEach { ord ->
                                     HorizontalDivider(color = lab.subtleBorder, modifier = Modifier.padding(vertical = 4.dp))
                                     val sideCol = if (ord.zone == "B") lab.bullish else lab.bearish
                                     Text("Zone ${ord.zone} · ${ord.side}", fontFamily = MonoFont, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = sideCol)
-                                    MetricKeyValueRow("Entry / SL / TP", "${fmtPrice(ord.entryPrice)} / ${fmtPrice(ord.stopPrice)} / ${fmtPrice(ord.targetPrice)}")
+                                    MetricKeyValueRow("Entry / SL / TP", "${fmtPrice(ord.entryPrice + off)} / ${fmtPrice(ord.stopPrice + off)} / ${fmtPrice(ord.targetPrice + off)}")
                                     MetricKeyValueRow("Risk / BE Trigger", "$${ord.riskUsdt} • ${ord.breakEvenR}R")
                                     MetricKeyValueRow("Expires", RepoDataLoader.formatTimestamp(ord.expiresMs, state.timezoneMode))
                                 }

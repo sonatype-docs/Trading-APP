@@ -36,6 +36,30 @@ class BridgeHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self._authorized():
             return self._send(401, {"message": "Invalid bridge token"})
+        if self.path.startswith("/mt5/health"):
+            exists = os.path.exists(STATE_FILE)
+            age_sec = (time.time() - os.path.getmtime(STATE_FILE)) if exists else None
+            algo_on = False
+            connected = False
+            if exists:
+                try:
+                    with open(STATE_FILE, "r", encoding="utf-8", errors="replace") as f:
+                        st = json.loads(f.read())
+                    acc = st.get("account") or {}
+                    algo_on = bool(st.get("algoTradingEnabled", acc.get("tradeAllowed", False)))
+                    connected = bool(st.get("terminalConnected", bool(acc)))
+                except Exception:
+                    pass
+            healthy = bool(exists and age_sec is not None and age_sec <= 60.0 and algo_on and connected)
+            return self._send(200 if healthy else 503, {
+                "healthy": healthy,
+                "bridgeOnline": True,
+                "stateFileExists": exists,
+                "stateAgeSeconds": round(age_sec, 1) if age_sec is not None else None,
+                "algoTradingEnabled": algo_on,
+                "terminalConnected": connected,
+                "serverTimeMs": int(time.time() * 1000)
+            })
         if self.path.startswith("/mt5/state"):
             if not os.path.exists(STATE_FILE):
                 return self._send(503, {"message": "MT5 EA state file not found. Attach BtcLabMt5Bridge EA to any MT5 chart with Algo Trading ON."})

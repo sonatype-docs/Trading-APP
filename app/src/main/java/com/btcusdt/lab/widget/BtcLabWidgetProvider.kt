@@ -77,6 +77,12 @@ class BtcLabWidgetProvider : AppWidgetProvider() {
             val pi = PendingIntent.getActivity(context, 41900, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             views.setOnClickPendingIntent(R.id.widget_root, pi)
 
+            val panicIntent = Intent(context, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_OPEN_PANIC_DIALOG, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            val panicPi = PendingIntent.getActivity(context, 41901, panicIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            views.setOnClickPendingIntent(R.id.widget_panic_btn, panicPi)
+
             mgr.updateAppWidget(widgetId, views)
         }
     }
