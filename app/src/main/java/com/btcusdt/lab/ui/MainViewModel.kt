@@ -238,6 +238,9 @@ data class LabUiState(
     val mt5Config: Mt5MetaApiConfig = Mt5MetaApiConfig(),
     val mt5Snapshot: Mt5Snapshot = Mt5Snapshot(),
     val mt5AutoStatus: Mt5AutoStatus? = null,
+    val macWatchdogEnabled: Boolean = true,
+    val macWatchdogStatus: String = "Scheduled for 12:31 IST weekdays",
+    val macWatchdogChecking: Boolean = false,
     val isSyncingMt5: Boolean = false,
     val isSubmittingMt5Order: Boolean = false,
     val mt5OrderStatus: String? = null,
@@ -4367,6 +4370,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateTokyoConfig(transform: (TokyoAlertsConfig) -> TokyoAlertsConfig) {
         _uiState.update { it.copy(tokyoConfig = transform(it.tokyoConfig), tokyoAlertError = null) }
+    }
+
+    fun toggleMacWatchdog(enabled: Boolean) {
+        TokyoBackgroundScheduler.setWatchdogEnabled(getApplication(), enabled)
+        _uiState.update {
+            it.copy(
+                macWatchdogEnabled = enabled,
+                snackbarMessage = if (enabled) "Mac-Offline Watchdog armed for 12:31 IST" else "Mac-Offline Watchdog paused"
+            )
+        }
+    }
+
+    fun runMacWatchdogNow() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(macWatchdogChecking = true) }
+            val (msg, snap) = TokyoBackgroundScheduler.runMacWatchdogCheck(getApplication(), forceNotifyOnOffline = true)
+            _uiState.update {
+                it.copy(
+                    macWatchdogChecking = false,
+                    macWatchdogStatus = msg,
+                    tokyoSnapshot = snap ?: it.tokyoSnapshot,
+                    snackbarMessage = msg
+                )
+            }
+        }
     }
 
     fun saveTokyoConfig() {

@@ -17,8 +17,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import com.btcusdt.lab.MainActivity
+import com.btcusdt.lab.data.MetaApiClient
 import com.btcusdt.lab.data.RepoDataLoader
 import com.btcusdt.lab.engine.TokyoPlanEngine
+import com.btcusdt.lab.model.TokyoAlertSnapshot
 import com.btcusdt.lab.widget.BtcLabWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,8 +38,11 @@ object TokyoBackgroundScheduler {
     const val CHANNEL_ID = "tokyo-london-bc"
     private const val ACTION_FORMATION = "com.btcusdt.lab.TOKYO_FORMATION"
     private const val ACTION_WEEKEND_FLAT = "com.btcusdt.lab.TOKYO_WEEKEND_FLAT"
+    private const val ACTION_WATCHDOG = "com.btcusdt.lab.MAC_WATCHDOG"
     private const val JOB_ID_ALERT = 41800
     private const val JOB_ID_SYNC = 41805
+    private const val JOB_ID_WATCHDOG = 41806
+    private const val WATCHDOG_PREFS = "btc_lab_mac_watchdog_v1"
 
     private val IST = ZoneId.of("Asia/Kolkata")
 
@@ -86,6 +91,32 @@ object TokyoBackgroundScheduler {
         return z.toInstant().toEpochMilli()
     }
 
+    fun isWatchdogEnabled(context: Context): Boolean =
+        context.getSharedPreferences(WATCHDOG_PREFS, Context.MODE_PRIVATE)
+            .getBoolean("watchdog_enabled", true)
+
+    fun setWatchdogEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(WATCHDOG_PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean("watchdog_enabled", enabled).apply()
+        scheduleAll(context)
+    }
+
+    fun getLastWatchdogStatus(context: Context): String =
+        context.getSharedPreferences(WATCHDOG_PREFS, Context.MODE_PRIVATE)
+            .getString("last_status", "Scheduled for 12:31 IST weekdays") ?: "Scheduled for 12:31 IST weekdays"
+
+    fun nextWatchdogMs(nowMs: Long): Long {
+        var z = Instant.ofEpochMilli(nowMs).atZone(IST)
+            .withHour(12).withMinute(31).withSecond(15).withNano(0)
+        if (z.toInstant().toEpochMilli() <= nowMs) {
+            z = z.plusDays(1)
+        }
+        while (z.dayOfWeek == DayOfWeek.SATURDAY || z.dayOfWeek == DayOfWeek.SUNDAY) {
+            z = z.plusDays(1)
+        }
+        return z.toInstant().toEpochMilli()
+    }
+
     fun scheduleAll(context: Context) {
         val appCtx = context.applicationContext
         ensureChannel(appCtx)
@@ -104,6 +135,25 @@ object TokyoBackgroundScheduler {
             Intent(appCtx, TokyoAlertAlarmReceiver::class.java).setAction(ACTION_WEEKEND_FLAT),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val watchdogIntent = PendingIntent.getBroadcast(
+            appCtx, 41806,
+            Intent(appCtx, TokyoAlertAlarmReceiver::class.java).setAction(ACTION_WATCHDOG),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val now = System.currentTimeMillis()
+        val canExact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
+
+        if (isWatchdogEnabled(appCtx)) {
+            val nextWd = nextWatchdogMs(now)
+            if (canExact) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextWd, watchdogIntent)
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextWd, watchdogIntent)
+            }
+        } else {
+            am.cancel(watchdogIntent)
+        }
 
         if (!cfg.enabled) {
             am.cancel(formIntent)
@@ -111,9 +161,7 @@ object TokyoBackgroundScheduler {
             return
         }
 
-        val now = System.currentTimeMillis()
         val nextForm = nextFormationMs(now)
-        val canExact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
         if (canExact) {
             am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextForm, formIntent)
         } else {
@@ -154,6 +202,92 @@ object TokyoBackgroundScheduler {
         js.schedule(job)
     }
 
+    fun enqueueMacWatchdog(context: Context) {
+        val js = context.getSystemService(JobScheduler::class.java) ?: return
+        val job = JobInfo.Builder(JOB_ID_WATCHDOG, ComponentName(context, BackgroundMacWatchdogJob::class.java))
+            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+            .setMinimumLatency(0)
+            .setOverrideDeadline(60_000L)
+            .build()
+        js.schedule(job)
+    }
+
+    suspend fun runMacWatchdogCheck(context: Context, forceNotifyOnOffline: Boolean = true): Pair<String, TokyoAlertSnapshot?> {
+        val appCtx = context.applicationContext
+        val loader = RepoDataLoader(appCtx)
+        val mt5Cfg = loader.loadMt5Config()
+        val tokyoCfg = loader.loadTokyoAlertsConfig()
+        val client = MetaApiClient()
+
+        val autoSt = if (mt5Cfg.useLocalBridge && mt5Cfg.localBridgeUrl.isNotBlank()) {
+            runCatching { client.fetchAutoStatus(mt5Cfg) }.getOrNull()
+        } else null
+        val mt5Snap = if (mt5Cfg.useLocalBridge && mt5Cfg.localBridgeUrl.isNotBlank()) {
+            runCatching { client.fetchSnapshot(mt5Cfg, historyDays = 1) }.getOrNull()
+        } else null
+
+        val macOnline = autoSt != null && mt5Snap != null && mt5Snap.error == null && mt5Snap.account != null
+        val nowMs = System.currentTimeMillis()
+        val istFmt = java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(IST)
+        val timeLabel = istFmt.format(Instant.ofEpochMilli(nowMs))
+
+        if (macOnline) {
+            val msg = "Mac Online ($timeLabel IST) • ${mt5Snap!!.orders.size} pending, ${mt5Snap.positions.size} open"
+            appCtx.getSharedPreferences(WATCHDOG_PREFS, Context.MODE_PRIVATE)
+                .edit().putString("last_status", msg).apply()
+            return msg to null
+        }
+
+        // Mac is OFFLINE or MT5 disconnected -> compute 10:30-12:30 IST Gap B/C Manual Ticket on phone!
+        val formedMs = TokyoPlanEngine.latestClosedWeekdayFormation(nowMs)
+        val startMs = formedMs - 480L * 60_000L
+        val m1 = loader.fetchBinanceM1Window(startMs, formedMs - 1L).getOrDefault(emptyList())
+        val alertSnap = runCatching {
+            if (m1.size == 480) TokyoPlanEngine.computeSnapshot(m1, formedMs, nowMs, tokyoCfg) else null
+        }.getOrNull()
+        if (alertSnap != null) {
+            loader.saveTokyoSnapshot(alertSnap)
+            BtcLabWidgetProvider.updateAllWidgets(appCtx)
+        }
+
+        val ticketText = if (alertSnap != null && alertSnap.orders.isNotEmpty()) {
+            alertSnap.orders.joinToString("\n") { o ->
+                val dist = kotlin.math.abs(o.entryPrice - o.stopPrice).coerceAtLeast(1e-6)
+                val lots = kotlin.math.max(0.01, kotlin.math.round((o.riskUsdt / dist) * 100.0) / 100.0)
+                "${o.zone} ${o.side} $lots @ ${"%.2f".format(o.entryPrice)} | SL ${"%.2f".format(o.stopPrice)} | TP ${"%.2f".format(o.targetPrice)}"
+            }
+        } else {
+            "Open Tokyo Alerts or MT5 Live to inspect today's 10:30–12:30 IST Gap."
+        }
+
+        val reason = when {
+            !mt5Cfg.useLocalBridge || mt5Cfg.localBridgeUrl.isBlank() -> "Mac bridge URL not set"
+            autoSt == null -> "Mac daemon unreachable"
+            mt5Snap?.error != null -> mt5Snap.error
+            else -> "Mac MT5 disconnected"
+        }
+        val statusMsg = "⚠️ Mac Offline ($timeLabel IST): $reason"
+        appCtx.getSharedPreferences(WATCHDOG_PREFS, Context.MODE_PRIVATE)
+            .edit().putString("last_status", statusMsg).apply()
+
+        if (forceNotifyOnOffline && PriceTouchNotifier.isEnabled(appCtx)) {
+            PriceTouchNotifier.ensureChannel(appCtx)
+            val intent = Intent(appCtx, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            val pi = PendingIntent.getActivity(appCtx, 41806, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val notif = Notification.Builder(appCtx, PriceTouchNotifier.activeChannelId(appCtx))
+                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setContentTitle("⚠️ Mac Offline — Place P05 B & C Manually")
+                .setContentText(ticketText.replace("\n", " • "))
+                .setStyle(Notification.BigTextStyle().bigText("$reason\n\n$ticketText"))
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .build()
+            appCtx.getSystemService(NotificationManager::class.java)?.notify(41806, notif)
+        }
+        return statusMsg to alertSnap
+    }
+
     fun postWeekendReminder(context: Context) {
         if (!canNotify(context)) return
         val prefs = context.getSharedPreferences("btc_lab_alerts_bg", Context.MODE_PRIVATE)
@@ -176,12 +310,37 @@ object TokyoBackgroundScheduler {
 
 class TokyoAlertAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == "com.btcusdt.lab.TOKYO_WEEKEND_FLAT") {
-            TokyoBackgroundScheduler.postWeekendReminder(context)
+        when (intent.action) {
+            "com.btcusdt.lab.TOKYO_WEEKEND_FLAT" -> TokyoBackgroundScheduler.postWeekendReminder(context)
+            "com.btcusdt.lab.MAC_WATCHDOG" -> {
+                if (TokyoBackgroundScheduler.isWatchdogEnabled(context)) {
+                    TokyoBackgroundScheduler.enqueueMacWatchdog(context)
+                }
+                TokyoBackgroundScheduler.scheduleAll(context)
+                return
+            }
         }
         TokyoBackgroundScheduler.scheduleAll(context)
         TokyoBackgroundScheduler.enqueueImmediateAlertCheck(context)
     }
+}
+
+class BackgroundMacWatchdogJob : JobService() {
+    override fun onStartJob(params: JobParameters?): Boolean {
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                if (TokyoBackgroundScheduler.isWatchdogEnabled(applicationContext)) {
+                    TokyoBackgroundScheduler.runMacWatchdogCheck(applicationContext, forceNotifyOnOffline = true)
+                }
+            } finally {
+                TokyoBackgroundScheduler.scheduleAll(applicationContext)
+                jobFinished(params, false)
+            }
+        }
+        return true
+    }
+
+    override fun onStopJob(params: JobParameters?): Boolean = true
 }
 
 class BackgroundTokyoAlertJob : JobService() {

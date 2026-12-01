@@ -51,12 +51,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.btcusdt.lab.engine.TokyoPlanEngine
 import com.btcusdt.lab.model.Mt5MetaApiConfig
 import com.btcusdt.lab.model.Mt5PendingOrder
 import com.btcusdt.lab.model.Mt5Position
@@ -106,7 +109,9 @@ fun Mt5LiveScreen(
     onModifyPosition: (positionId: String, sl: Double?, tp: Double?) -> Unit,
     onModifyOrder: (orderId: String, openPrice: Double, sl: Double?, tp: Double?) -> Unit = { _, _, _, _ -> },
     onUpdateAutoConfig: (armed: Boolean?, dryRun: Boolean?, riskUsd: Double?, triggerSync: Boolean) -> Unit = { _, _, _, _ -> },
-    onToggleAutoRunner: (id: String, enabled: Boolean?, dryRun: Boolean?, remove: Boolean) -> Unit = { _, _, _, _ -> }
+    onToggleAutoRunner: (id: String, enabled: Boolean?, dryRun: Boolean?, remove: Boolean) -> Unit = { _, _, _, _ -> },
+    onToggleMacWatchdog: (Boolean) -> Unit = {},
+    onRunMacWatchdogNow: () -> Unit = {}
 ) {
     val lab = LocalLabColors.current
     val cfg = state.mt5Config
@@ -658,6 +663,96 @@ fun Mt5LiveScreen(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 1c. Phone Mac-Offline Safety Watchdog (12:31 IST)
+            item {
+                val clipboard = LocalClipboardManager.current
+                var copiedTicket by remember { mutableStateOf(false) }
+                val tokyoSnap = state.tokyoSnapshot
+                val isOffline = state.macWatchdogStatus.contains("OFFLINE", ignoreCase = true)
+                val borderCol = if (isOffline) lab.bearish.copy(alpha = 0.7f) else lab.subtleBorder
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                    border = BorderStroke(1.dp, borderCol),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Mac-Offline Watchdog (12:31 IST)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = lab.textPrimary
+                                )
+                                Text(
+                                    "Alerts phone with P05 B & C ticket if Mac/MT5 is offline",
+                                    fontSize = 11.sp,
+                                    color = lab.textSecondary
+                                )
+                            }
+                            Switch(
+                                checked = state.macWatchdogEnabled,
+                                onCheckedChange = onToggleMacWatchdog
+                            )
+                        }
+                        Text(
+                            state.macWatchdogStatus,
+                            fontFamily = MonoFont,
+                            fontSize = 11.sp,
+                            color = if (isOffline) lab.bearish else lab.accentCyan
+                        )
+                        if (state.macWatchdogChecking) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onRunMacWatchdogNow,
+                                enabled = !state.macWatchdogChecking,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    if (state.macWatchdogChecking) "Checking..." else "Check Mac Now",
+                                    fontFamily = MonoFont,
+                                    fontSize = 11.sp,
+                                    color = lab.accentCyan
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    tokyoSnap?.let {
+                                        clipboard.setText(AnnotatedString(TokyoPlanEngine.formatTicket(it)))
+                                        copiedTicket = true
+                                    }
+                                },
+                                enabled = tokyoSnap != null,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (copiedTicket) lab.bullish else lab.accentCyan
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    if (copiedTicket) "Copied Ticket" else "Copy B/C Ticket",
+                                    fontFamily = MonoFont,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.Black
+                                )
                             }
                         }
                     }
