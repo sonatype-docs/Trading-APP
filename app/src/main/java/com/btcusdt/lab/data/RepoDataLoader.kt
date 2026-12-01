@@ -1047,6 +1047,58 @@ class RepoDataLoader(private val context: Context) {
     fun loadCachedSubHourlyArchiveIfPresent(interval: String): List<Candle> =
         loadCandlesBinary("archive_${interval}_5y")
 
+    /**
+     * Bridges the gap between the cached sub-hourly archive (e.g. 5m/3m) and the current
+     * live Binance Spot candle, regardless of which timeframe the chart is currently viewing.
+     */
+    suspend fun syncSubHourlyArchiveTail(
+        interval: String,
+        currentArchive: List<Candle> = emptyList()
+    ): List<Candle> = withContext(Dispatchers.IO) {
+        val stepMs = when (interval) {
+            "1m" -> 60_000L
+            "3m" -> 180_000L
+            "5m" -> 300_000L
+            "15m" -> 900_000L
+            "30m" -> 1_800_000L
+            else -> 300_000L
+        }
+        var combined = if (currentArchive.isNotEmpty()) currentArchive else loadCachedSubHourlyArchiveIfPresent(interval)
+        if (combined.isEmpty()) {
+            val live = syncIntradaySeamless(interval, initialPages = 5).getOrNull().orEmpty()
+            return@withContext live
+        }
+        val nowMs = System.currentTimeMillis()
+        val tailStartIdx = (combined.size - 3000).coerceAtLeast(1)
+        var syncFromMs: Long? = null
+        for (i in tailStartIdx until combined.size) {
+            if (combined[i].openTimeMs - combined[i - 1].openTimeMs > stepMs * 2L) {
+                syncFromMs = combined[i - 1].openTimeMs
+                break
+            }
+        }
+        val archiveEndMs = syncFromMs ?: combined.lastOrNull()?.openTimeMs
+        if (archiveEndMs != null && nowMs - archiveEndMs > stepMs) {
+            val fetchedAll = ArrayList<Candle>(2048)
+            var cursor = (archiveEndMs - stepMs).coerceAtLeast(0L)
+            for (page in 0 until 30) {
+                val batch = fetchBinanceKlines(interval, limit = 1000, startTimeMs = cursor).getOrNull().orEmpty()
+                if (batch.isEmpty()) break
+                fetchedAll.addAll(batch)
+                val lastOpen = batch.last().openTimeMs
+                if (batch.size < 1000 || lastOpen + stepMs >= nowMs) break
+                val nextCursor = lastOpen + 1L
+                if (nextCursor <= cursor) break
+                cursor = nextCursor
+            }
+            if (fetchedAll.isNotEmpty()) {
+                combined = mergeCandles(combined, fetchedAll)
+                saveCandlesBinary("archive_${interval}_5y", combined)
+            }
+        }
+        combined
+    }
+
     private fun packedMinuteFile(): File = File(context.filesDir, "archive_1m_packed_5y.bin")
     private fun xau5yPackedFile(): File = File(context.filesDir, "xauusd_1m_packed_5y.bin")
     @Volatile

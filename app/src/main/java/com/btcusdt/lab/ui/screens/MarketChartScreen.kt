@@ -2686,9 +2686,14 @@ fun MarketChartScreen(
                                     state.customPineScripts.forEach { cs ->
                                         DropdownMenuItem(
                                             text = {
+                                                val liveSt = state.savedScriptStats[cs.id]
+                                                val sub = if (liveSt != null) {
+                                                    val syncTag = if (state.lastStrategySyncLabel.isNotBlank()) " • ${state.lastStrategySyncLabel}" else ""
+                                                    "5Y+Live: ${fmtUsd(liveSt.reportedNet)} • ${liveSt.closedPositions}T • ${"%.1f".format(liveSt.winRate)}% WR$syncTag"
+                                                } else cs.subtitle
                                                 Column {
                                                     Text(cs.name, color = lab.bullish, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                    Text(cs.subtitle, color = lab.textSecondary, fontSize = 9.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text(sub, color = if (liveSt != null) lab.accentCyan else lab.textSecondary, fontSize = 9.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 }
                                             },
                                             onClick = { showChartScriptPicker = false; onAttachScriptToChart("custom:${cs.id}") }

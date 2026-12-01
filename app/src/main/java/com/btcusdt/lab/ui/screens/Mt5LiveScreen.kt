@@ -584,6 +584,17 @@ fun Mt5LiveScreen(
                                                                     overflow = TextOverflow.Ellipsis
                                                                 )
                                                             }
+                                                            state.runnerLiveStats[r.id]?.let { rs ->
+                                                                val syncTag = if (state.lastStrategySyncLabel.isNotBlank()) " • ${state.lastStrategySyncLabel}" else ""
+                                                                Text(
+                                                                    "5Y+Live: ${fmtUsd(rs.reportedNet)} • ${rs.closedPositions}T • ${"%.1f".format(rs.winRate)}% WR$syncTag",
+                                                                    fontFamily = MonoFont,
+                                                                    fontSize = 9.sp,
+                                                                    color = if (rs.reportedNet >= 0) lab.bullish else lab.bearish,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            }
                                                         }
                                                         Surface(
                                                             shape = RoundedCornerShape(4.dp),

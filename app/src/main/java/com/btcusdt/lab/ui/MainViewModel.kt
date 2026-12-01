@@ -190,6 +190,9 @@ data class LabUiState(
     // Custom Saved Pine Scripts (from Matrix or Add Script)
     val customPineScripts: List<SavedPineScript> = emptyList(),
     val activeCustomScriptId: String? = null,
+    val savedScriptStats: Map<String, StrategyStats> = emptyMap(),
+    val runnerLiveStats: Map<String, StrategyStats> = emptyMap(),
+    val lastStrategySyncLabel: String = "",
 
     // TradingView-style Chart Scripts Legend (top-left under OHLC)
     val chartScripts: List<ChartScriptAttachment> = emptyList(),
@@ -330,6 +333,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return out
     }
 
+    @Volatile
+    private var lastSubHourlyTailSyncMs: Long = 0L
+
     private fun buildMatrixBarsByStep(): Map<Int, List<Candle>> = buildMap {
         if (archive3mCache.isEmpty()) archive3mCache = loader.loadCachedSubHourlyArchiveIfPresent("3m")
         if (archive5mCache.isEmpty()) archive5mCache = loader.loadCachedSubHourlyArchiveIfPresent("5m")
@@ -340,6 +346,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val merged5 = mergeSortedCandles(archive5mCache, live5)
         if (merged3.isNotEmpty()) put(3, merged3)
         if (merged5.isNotEmpty()) put(5, merged5)
+    }
+
+    private suspend fun ensureMatrixBarsByStepSynced(force: Boolean = false): Map<Int, List<Candle>> {
+        val now = System.currentTimeMillis()
+        if (force || archive5mCache.isEmpty() || now - lastSubHourlyTailSyncMs > 45_000L) {
+            archive5mCache = loader.syncSubHourlyArchiveTail("5m", archive5mCache)
+            archive3mCache = loader.syncSubHourlyArchiveTail("3m", archive3mCache)
+            lastSubHourlyTailSyncMs = System.currentTimeMillis()
+        }
+        return buildMatrixBarsByStep()
     }
 
     private suspend fun ensurePackedMinuteForMatrix(
@@ -3629,9 +3645,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         realtimeEvalJob?.cancel()
         realtimeEvalJob = viewModelScope.launch(Dispatchers.Default) {
             val st = _uiState.value
+            val barsByStep = ensureMatrixBarsByStepSynced()
             var changed = false
             val updatedScripts = st.chartScripts.map { script ->
-                if (script.kind != "strategy" || !script.visible) {
+                if (script.kind != "strategy") {
                     script
                 } else {
                     val mParams = script.matrixParams.ifEmpty {
@@ -3643,7 +3660,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val risk = NoWickMatrixEngine.parseRiskFromPine(script.pineCode, st.noWickSearchConfig.riskUsdt)
                         val isSingle = NoWickMatrixEngine.parseCombinedSingleModeFromPine(script.pineCode)
                         val cfg = st.noWickSearchConfig.copy(riskUsdt = risk)
-                        val barsByStep = buildMatrixBarsByStep()
                         val rawLegs = NoWickMatrixEngine.evaluateCombinedFullLegs(hourly, mParams, cfg, barsByStep = barsByStep, singleMode = isSingle, minuteArchive = packedMinuteCache)
                         val (positions, openCnt) = TradeAccounting.groupPositions(rawLegs)
                         val stats = TradeAccounting.computeStats(positions, includedZones = setOf("A", "B", "C", "D"), openPositions = openCnt)
@@ -3709,6 +3725,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
+            // Also refresh stats for every saved custom script and every MT5 Auto-Trader runner
+            val savedMap = LinkedHashMap<String, StrategyStats>()
+            updatedScripts.forEach { sc ->
+                val cid = sc.customScriptId
+                val s = sc.stats
+                if (cid != null && s != null) savedMap[cid] = s
+            }
+            st.customPineScripts.forEach { cs ->
+                if (!savedMap.containsKey(cs.id)) {
+                    val mParams = NoWickMatrixEngine.parsePresetParamsFromPine(cs.code)
+                    if (mParams.isNotEmpty()) {
+                        val risk = NoWickMatrixEngine.parseRiskFromPine(cs.code, st.noWickSearchConfig.riskUsdt)
+                        val isSingle = NoWickMatrixEngine.parseCombinedSingleModeFromPine(cs.code)
+                        val cfg = st.noWickSearchConfig.copy(riskUsdt = risk)
+                        val rawLegs = NoWickMatrixEngine.evaluateCombinedFullLegs(hourly, mParams, cfg, barsByStep = barsByStep, singleMode = isSingle, minuteArchive = packedMinuteCache)
+                        val (positions, openCnt) = TradeAccounting.groupPositions(rawLegs)
+                        savedMap[cs.id] = TradeAccounting.computeStats(positions, includedZones = setOf("A", "B", "C", "D"), openPositions = openCnt)
+                    }
+                }
+            }
+            val runnerMap = LinkedHashMap<String, StrategyStats>()
+            st.mt5AutoStatus?.runners?.forEach { runner ->
+                val match = updatedScripts.firstOrNull { sc ->
+                    sc.name.equals(runner.name, ignoreCase = true) ||
+                        (runner.strategyType == "FOUR_ZONE" && !sc.isMatrixPreset && sc.template != null) ||
+                        (runner.strategyType == "NO_WICK" && sc.isMatrixPreset && sc.name.contains(runner.name, ignoreCase = true))
+                }
+                val matchStats = match?.stats ?: st.customPineScripts.firstOrNull {
+                    it.name.equals(runner.name, ignoreCase = true)
+                }?.let { savedMap[it.id] }
+                if (matchStats != null) {
+                    runnerMap[runner.id] = matchStats
+                }
+            }
+            val timeLbl = java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(java.time.ZoneId.of("Asia/Kolkata"))
+                .format(java.time.Instant.now()) + " IST"
+
             if (changed) {
                 syncStateFromVisibleScripts(updatedScripts, _uiState.value)
                 _uiState.value.stats?.let { s ->
@@ -3720,6 +3773,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         winRate = s.winRate
                     )
                 }
+            }
+            _uiState.update {
+                it.copy(
+                    savedScriptStats = savedMap,
+                    runnerLiveStats = runnerMap,
+                    lastStrategySyncLabel = timeLbl
+                )
             }
         }
     }
