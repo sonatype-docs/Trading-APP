@@ -39,6 +39,7 @@ object TokyoBackgroundScheduler {
     private const val ACTION_FORMATION = "com.btcusdt.lab.TOKYO_FORMATION"
     private const val ACTION_WEEKEND_FLAT = "com.btcusdt.lab.TOKYO_WEEKEND_FLAT"
     private const val ACTION_WATCHDOG = "com.btcusdt.lab.MAC_WATCHDOG"
+    private const val ACTION_PERIODIC_SCAN = "com.btcusdt.lab.PERIODIC_SCAN"
     private const val JOB_ID_ALERT = 41800
     private const val JOB_ID_SYNC = 41805
     private const val JOB_ID_WATCHDOG = 41806
@@ -185,14 +186,33 @@ object TokyoBackgroundScheduler {
 
         val now = System.currentTimeMillis()
         val canExact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
+        val showPi = PendingIntent.getActivity(
+            appCtx, 41899,
+            Intent(appCtx, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        fun scheduleWakeAlarm(triggerMs: Long, pi: PendingIntent, useAlarmClock: Boolean) {
+            if (useAlarmClock && canExact) {
+                am.setAlarmClock(AlarmManager.AlarmClockInfo(triggerMs, showPi), pi)
+            } else if (canExact) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi)
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi)
+            }
+        }
+
+        // Schedule 5-minute exact background scan (NW5320 + Price Touch + Candle Sync)
+        val scanIntent = PendingIntent.getBroadcast(
+            appCtx, 41808,
+            Intent(appCtx, TokyoAlertAlarmReceiver::class.java).setAction(ACTION_PERIODIC_SCAN),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        scheduleWakeAlarm(now + 5 * 60_000L, scanIntent, useAlarmClock = false)
 
         if (isWatchdogEnabled(appCtx)) {
             val nextWd = nextWatchdogMs(now, getWatchdogTimesIst(appCtx))
-            if (canExact) {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextWd, watchdogIntent)
-            } else {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextWd, watchdogIntent)
-            }
+            scheduleWakeAlarm(nextWd, watchdogIntent, useAlarmClock = true)
         } else {
             am.cancel(watchdogIntent)
         }
@@ -204,19 +224,11 @@ object TokyoBackgroundScheduler {
         }
 
         val nextForm = nextFormationMs(now)
-        if (canExact) {
-            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextForm, formIntent)
-        } else {
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextForm, formIntent)
-        }
+        scheduleWakeAlarm(nextForm, formIntent, useAlarmClock = true)
 
         if (cfg.fridayFlat) {
             val nextWknd = nextWeekendCutoffMs(now)
-            if (canExact) {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextWknd, weekendIntent)
-            } else {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextWknd, weekendIntent)
-            }
+            scheduleWakeAlarm(nextWknd, weekendIntent, useAlarmClock = false)
         } else {
             am.cancel(weekendIntent)
         }
@@ -373,6 +385,68 @@ object TokyoBackgroundScheduler {
         appCtx.getSystemService(NotificationManager::class.java)?.notify(41807, notif)
     }
 
+    suspend fun runFormationCheckNow(context: Context) {
+        val appCtx = context.applicationContext
+        val loader = RepoDataLoader(appCtx)
+        val cfg = loader.loadTokyoAlertsConfig()
+        if (cfg.enabled) {
+            val nowMs = System.currentTimeMillis()
+            val formedMs = TokyoPlanEngine.latestClosedWeekdayFormation(nowMs)
+            val startMs = formedMs - 480L * 60_000L
+            val candles = loader.fetchBinanceKlines("1m", limit = 1000).getOrDefault(emptyList())
+            val sessionWindow = candles.filter { it.openTimeMs in startMs until formedMs }
+            if (sessionWindow.size == 480) {
+                val snapshot = runCatching {
+                    TokyoPlanEngine.computeSnapshot(sessionWindow, formedMs, nowMs, cfg)
+                }.getOrNull()
+                if (snapshot != null) {
+                    loader.saveTokyoSnapshot(snapshot)
+                    val prefs = appCtx.getSharedPreferences("btc_lab_alerts_bg", Context.MODE_PRIVATE)
+                    val key = snapshot.formedMs.toString()
+                    if (prefs.getString("last_formed_notified", null) != key && canNotify(appCtx)) {
+                        val summary = snapshot.orders.joinToString(" | ") {
+                            "${it.zone} ${it.side} %.2f".format(it.entryPrice)
+                        }.ifBlank { "No eligible B/C zones" }
+                        val intent = Intent(appCtx, MainActivity::class.java)
+                        val pi = PendingIntent.getActivity(appCtx, 41801, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                        val notif = Notification.Builder(appCtx, CHANNEL_ID)
+                            .setSmallIcon(android.R.drawable.ic_dialog_info)
+                            .setContentTitle("Tokyo–London · B/C zones ready")
+                            .setContentText(summary)
+                            .setStyle(Notification.BigTextStyle().bigText(summary))
+                            .setContentIntent(pi)
+                            .setAutoCancel(true)
+                            .build()
+                        appCtx.getSystemService(NotificationManager::class.java)?.notify(41800, notif)
+                        prefs.edit().putString("last_formed_notified", key).apply()
+                    }
+                }
+            }
+        }
+        checkNoWickPossibilityBg(appCtx, loader)
+        BtcLabWidgetProvider.updateAllWidgets(appCtx)
+    }
+
+    suspend fun runPeriodicScanNow(context: Context) {
+        val appCtx = context.applicationContext
+        val loader = RepoDataLoader(appCtx)
+        val m1 = loader.fetchBinanceKlines("1m", limit = 120).getOrDefault(emptyList())
+        val h1 = loader.fetchBinanceKlines("1h", limit = 48).getOrDefault(emptyList())
+        if (h1.isNotEmpty()) {
+            val archived = loader.loadCachedCandles("1h")
+            val merged = loader.mergeCandles(archived, h1).takeLast(5_000)
+            loader.saveCandlesBinary("1h", merged)
+            val lastPrice = m1.lastOrNull()?.close ?: merged.lastOrNull()?.close
+            if (lastPrice != null) {
+                val drawings = loader.loadUserDrawings("BTCUSDT")
+                val snap = loader.loadTokyoSnapshot()
+                PriceTouchNotifier.checkPriceCrosses(appCtx, lastPrice, drawings, snap)
+            }
+        }
+        checkNoWickPossibilityBg(appCtx, loader)
+        BtcLabWidgetProvider.updateAllWidgets(appCtx)
+    }
+
     fun postWeekendReminder(context: Context) {
         if (!canNotify(context)) return
         val prefs = context.getSharedPreferences("btc_lab_alerts_bg", Context.MODE_PRIVATE)
@@ -395,18 +469,46 @@ object TokyoBackgroundScheduler {
 
 class TokyoAlertAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val appCtx = context.applicationContext
         when (intent.action) {
-            "com.btcusdt.lab.TOKYO_WEEKEND_FLAT" -> TokyoBackgroundScheduler.postWeekendReminder(context)
-            "com.btcusdt.lab.MAC_WATCHDOG" -> {
-                if (TokyoBackgroundScheduler.isWatchdogEnabled(context)) {
-                    TokyoBackgroundScheduler.enqueueMacWatchdog(context)
+            "com.btcusdt.lab.TOKYO_WEEKEND_FLAT" -> {
+                TokyoBackgroundScheduler.postWeekendReminder(appCtx)
+                TokyoBackgroundScheduler.scheduleAll(appCtx)
+                return
+            }
+            "com.btcusdt.lab.MAC_WATCHDOG",
+            "com.btcusdt.lab.TOKYO_FORMATION",
+            "com.btcusdt.lab.PERIODIC_SCAN" -> {
+                val pending = goAsync()
+                val pm = appCtx.getSystemService(android.os.PowerManager::class.java)
+                val wl = pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "btclab:alarm_wake")?.apply {
+                    acquire(25_000L)
                 }
-                TokyoBackgroundScheduler.scheduleAll(context)
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        when (intent.action) {
+                            "com.btcusdt.lab.MAC_WATCHDOG" -> {
+                                if (TokyoBackgroundScheduler.isWatchdogEnabled(appCtx)) {
+                                    TokyoBackgroundScheduler.runMacWatchdogCheck(appCtx, forceNotifyOnOffline = true)
+                                }
+                            }
+                            "com.btcusdt.lab.TOKYO_FORMATION" -> {
+                                TokyoBackgroundScheduler.runFormationCheckNow(appCtx)
+                            }
+                            "com.btcusdt.lab.PERIODIC_SCAN" -> {
+                                TokyoBackgroundScheduler.runPeriodicScanNow(appCtx)
+                            }
+                        }
+                    } finally {
+                        TokyoBackgroundScheduler.scheduleAll(appCtx)
+                        runCatching { if (wl?.isHeld == true) wl.release() }
+                        pending.finish()
+                    }
+                }
                 return
             }
         }
-        TokyoBackgroundScheduler.scheduleAll(context)
-        TokyoBackgroundScheduler.enqueueImmediateAlertCheck(context)
+        TokyoBackgroundScheduler.scheduleAll(appCtx)
     }
 }
 

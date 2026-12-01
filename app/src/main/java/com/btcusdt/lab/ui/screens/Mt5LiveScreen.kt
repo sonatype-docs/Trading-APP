@@ -754,6 +754,27 @@ fun Mt5LiveScreen(
                         if (state.macWatchdogChecking) {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
+                        val wdCtx = androidx.compose.ui.platform.LocalContext.current
+                        val pm = remember(wdCtx) { wdCtx.getSystemService(android.os.PowerManager::class.java) }
+                        val batteryUnrestricted = remember(wdCtx, state.macWatchdogChecking) {
+                            pm?.isIgnoringBatteryOptimizations(wdCtx.packageName) ?: true
+                        }
+                        if (!batteryUnrestricted) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        val i = android.content.Intent(
+                                            android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                            android.net.Uri.parse("package:${wdCtx.packageName}")
+                                        )
+                                        wdCtx.startActivity(i)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Enable Unrestricted Background Alerts (Recommended)", fontFamily = MonoFont, fontSize = 10.5.sp, color = lab.warningAmber)
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
