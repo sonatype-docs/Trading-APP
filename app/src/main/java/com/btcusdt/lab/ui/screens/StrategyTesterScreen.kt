@@ -92,6 +92,7 @@ import com.btcusdt.lab.data.TradeAccounting
 import com.btcusdt.lab.data.RepoDataLoader
 import com.btcusdt.lab.engine.HourBucketsEngine
 import com.btcusdt.lab.model.AccountedPosition
+import com.btcusdt.lab.model.MarketSymbol
 import com.btcusdt.lab.model.SavedPineScript
 import com.btcusdt.lab.model.TimezoneMode
 import java.time.Instant
@@ -159,13 +160,16 @@ fun StrategyTesterScreen(
     onAddCustomScript: (String, String, String, String) -> Unit = { _, _, _, _ -> },
     onDeleteCustomScript: (String) -> Unit = {},
     onSelectScriptDropdown: (String) -> Unit = {},
-    onPushToAutoTrader: (riskUsd: Double, dryRun: Boolean, armed: Boolean) -> Unit = { _, _, _ -> }
+    onPushToAutoTrader: (riskUsd: Double, dryRun: Boolean, armed: Boolean) -> Unit = { _, _, _ -> },
+    onSelectSymbol: (MarketSymbol) -> Unit = {},
+    onGeneratePineWithAi: (String) -> Unit = {}
 ) {
     val lab = LocalLabColors.current
     val pagerState = rememberPagerState(initialPage = TesterTab.OVERVIEW.ordinal) { TesterTab.entries.size }
     val pagerScope = rememberCoroutineScope()
     val activeTab = TesterTab.entries[pagerState.currentPage]
     var showScriptMenu by remember { mutableStateOf(false) }
+    var showSymbolMenu by remember { mutableStateOf(false) }
     var showPushDialog by remember { mutableStateOf(false) }
     var pushRiskText by remember { mutableStateOf("10") }
     var pushDryRun by remember { mutableStateOf(true) }
@@ -420,6 +424,60 @@ fun StrategyTesterScreen(
                         }
                     }
                 }
+                Box {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = lab.accentCyan.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .clickable { showSymbolMenu = true }
+                            .testTag("strategy_symbol_dropdown")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                if (state.activeSymbol == MarketSymbol.XAUUSD) "XAU" else "BTC",
+                                fontFamily = MonoFont,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = lab.accentCyan
+                            )
+                            Icon(
+                                Icons.Default.ArrowDropDown,
+                                contentDescription = "Switch symbol",
+                                tint = lab.accentCyan,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = showSymbolMenu,
+                        onDismissRequest = { showSymbolMenu = false },
+                        modifier = Modifier.background(lab.panelElevated)
+                    ) {
+                        listOf(MarketSymbol.BTCUSDT, MarketSymbol.XAUUSD).forEach { sym ->
+                            val isSel = state.activeSymbol == sym
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        "${sym.badgeIcon} ${sym.displayPair} (${sym.sourceLabel})",
+                                        fontFamily = MonoFont,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isSel) lab.accentCyan else lab.textPrimary
+                                    )
+                                },
+                                onClick = {
+                                    showSymbolMenu = false
+                                    onSelectSymbol(sym)
+                                }
+                            )
+                        }
+                    }
+                }
                 Surface(
                     shape = RoundedCornerShape(6.dp),
                     color = lab.bullish.copy(alpha = 0.16f),
@@ -509,7 +567,8 @@ fun StrategyTesterScreen(
                     onApplyDynamicInputs = onApplyDynamicInputs,
                     onSelectCustomScript = onSelectCustomScript,
                     onAddCustomScript = onAddCustomScript,
-                    onDeleteCustomScript = onDeleteCustomScript
+                    onDeleteCustomScript = onDeleteCustomScript,
+                    onGeneratePineWithAi = onGeneratePineWithAi
                 )
             }
         }
@@ -826,6 +885,50 @@ private fun OverviewTab(
             EquityDrawdownChart(points = stats.equityCurve, showBrokerOverlay = true)
         }
 
+        // #34 Live MT5 Equity & Balance Overlay Comparison
+        if (state.mt5Snapshot.error == null && (state.mt5Snapshot.deals.isNotEmpty() || state.mt5Snapshot.account != null)) {
+            item {
+                val liveAcc = state.mt5Snapshot.account
+                val liveDealsNet = remember(state.mt5Snapshot.deals) {
+                    state.mt5Snapshot.deals.sumOf { it.profit + it.commission + it.swap }
+                }
+                val liveDealsCurve = remember(state.mt5Snapshot.deals) {
+                    com.btcusdt.lab.engine.StrategyAnalyticsHelpers.buildLiveDealsEquityCurve(state.mt5Snapshot.deals)
+                }
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                    border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.35f))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Live MT5 Equity Overlay", style = MaterialTheme.typography.titleSmall, color = lab.accentCyan)
+                            liveAcc?.let { acc ->
+                                Text(
+                                    "Bal ${fmtUsd(acc.balance, false)} • Eq ${fmtUsd(acc.equity, false)}",
+                                    fontFamily = MonoFont,
+                                    fontSize = 10.sp,
+                                    color = lab.textSecondary
+                                )
+                            }
+                        }
+                        MetricKeyValueRow(
+                            "MT5 Realized (${state.mt5Snapshot.deals.size} deals)",
+                            fmtUsd(liveDealsNet),
+                            if (liveDealsNet >= 0) lab.bullish else lab.bearish
+                        )
+                        if (liveDealsCurve.size >= 2) {
+                            EquityDrawdownChart(points = liveDealsCurve, showBrokerOverlay = false)
+                        }
+                    }
+                }
+            }
+        }
+
         // Long / Short Summary
         item {
             Card(
@@ -993,6 +1096,31 @@ private fun PerformanceTab(state: LabUiState, onFocusTrade: (AccountedPosition) 
                     MetricKeyValueRow("Worst Position", stats.worstTrade?.let { "${it.zone} ${fmtUsd(it.reportedPnl)}" } ?: "—", lab.bearish)
                     MetricKeyValueRow("Trade-Level Sharpe", fmtRatio(stats.tradeSharpe))
                     MetricKeyValueRow("Broker Cash Delta (BE fees)", fmtUsd(stats.brokerNet - stats.reportedNet))
+                }
+            }
+        }
+
+        // #38 Trade Exit Reason Breakdown
+        item {
+            val exitRows = remember(state.allPositions, state.includedZones) {
+                com.btcusdt.lab.engine.StrategyAnalyticsHelpers.summarizeExitReasons(state.allPositions, state.includedZones)
+                    .map { Triple(it.reason, "${it.count} (${fmtPct(it.pct, 1)})", it.netPnl) }
+            }
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                border = BorderStroke(1.dp, lab.subtleBorder)
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Trade Exit Reason Breakdown", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
+                    Spacer(Modifier.height(4.dp))
+                    exitRows.forEach { (reason, countStr, net) ->
+                        MetricKeyValueRow(
+                            "$reason ($countStr)",
+                            fmtUsd(net),
+                            if (net > 0) lab.bullish else if (net < 0) lab.bearish else lab.warningAmber
+                        )
+                    }
                 }
             }
         }
@@ -1875,7 +2003,8 @@ private fun PineEditorTab(
     onApplyDynamicInputs: () -> Unit,
     onSelectCustomScript: (SavedPineScript) -> Unit,
     onAddCustomScript: (String, String, String, String) -> Unit,
-    onDeleteCustomScript: (String) -> Unit
+    onDeleteCustomScript: (String) -> Unit,
+    onGeneratePineWithAi: (String) -> Unit = {}
 ) {
     val lab = LocalLabColors.current
     var showCodeModal by remember { mutableStateOf(false) }
@@ -2910,6 +3039,31 @@ private fun PineEditorTab(
                         Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Restore")
+                    }
+                }
+                var aiPrompt by remember { mutableStateOf("") }
+                androidx.compose.runtime.LaunchedEffect(state.savedPineCode) {
+                    if (state.savedPineCode.isNotBlank()) draftText = state.savedPineCode
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = aiPrompt,
+                        onValueChange = { aiPrompt = it },
+                        placeholder = { Text("AI Prompt (e.g. 200 EMA sweep 3R BE 1R)", fontSize = 10.sp) },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont, fontSize = 11.sp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = { if (aiPrompt.isNotBlank()) onGeneratePineWithAi(aiPrompt) },
+                        enabled = !state.aiBusy && aiPrompt.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = lab.tokyoPurple, contentColor = lab.textPrimary)
+                    ) {
+                        Text(if (state.aiBusy) "..." else "AI Gen", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 OutlinedTextField(

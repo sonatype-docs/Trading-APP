@@ -6,8 +6,7 @@ enum class WorkspaceDestination(val label: String, val shortLabel: String) {
     MARKET("Market", "Market"),
     STRATEGY_TESTER("Strategy Tester", "Strategy"),
     MT5_LIVE("MT5 Live", "MT5"),
-    MATRIX("No-Wick Matrix", "Matrix"),
-    OPTIMIZER("Optimizer", "Optimizer"),
+    MATRIX("Matrix Lab", "Matrix"),
     RESEARCH("Research Lab", "Research"),
     JOURNAL("Journal", "Journal"),
     TOKYO_ALERTS("Tokyo Alerts", "Alerts"),
@@ -574,7 +573,10 @@ data class Mt5AutoPlan(
     val tp: Double,
     val lots: Double,
     val estRiskUsd: Double,
-    val comment: String
+    val comment: String,
+    val aiScore: Int? = null,
+    val aiGrade: String = "",
+    val aiReason: String = ""
 )
 
 @Immutable
@@ -582,6 +584,31 @@ data class Mt5AutoEvent(
     val timeIst: String,
     val kind: String,
     val message: String
+)
+
+@Immutable
+data class Mt5ParkedOrder(
+    val zone: String,
+    val side: String,
+    val orderType: String,
+    val entry: Double,
+    val sl: Double,
+    val tp: Double,
+    val lots: Double,
+    val estRiskUsd: Double,
+    val comment: String = "",
+    val reason: String = "Margin Parked",
+    val aiScore: Int? = null,
+    val aiGrade: String = "",
+    val aiReason: String = ""
+)
+
+@Immutable
+data class AiAnalyzeResult(
+    val ok: Boolean,
+    val provider: String = "",
+    val text: String = "",
+    val pineCode: String = ""
 )
 
 @Immutable
@@ -609,9 +636,13 @@ data class Mt5AutoStatus(
     val runners: List<Mt5AutoRunner> = emptyList(),
     val plans: List<Mt5AutoPlan> = emptyList(),
     val placedZones: List<String> = emptyList(),
+    val parkedOrders: List<Mt5ParkedOrder> = emptyList(),
     val events: List<Mt5AutoEvent> = emptyList(),
     val lastUpdateUtc: String = "",
-    val lastError: String? = null
+    val lastError: String? = null,
+    val newsBlackoutActive: Boolean = false,
+    val newsBlackoutTitle: String = "",
+    val newsBlackoutEndsAtMs: Long = 0L
 )
 
 enum class StrategyPresetTemplate(
@@ -687,7 +718,11 @@ data class FourZoneConfig(
     val carryPolicy: CarryPolicy = CarryPolicy.NEW_ZONE_1230,
     val startDateIso: String = "2021-11-18",
     val endDateIso: String = "2026-11-18",
-    val zones: List<ZoneParamConfig> = defaultSelectedZones()
+    val zones: List<ZoneParamConfig> = defaultSelectedZones(),
+    val minTokyoRangePct: Double = 0.0,
+    val maxGapTokyoRatio: Double = 0.0,
+    val maxGapRangePct: Double = 0.0,
+    val useTokyoFib: Boolean = false
 ) {
     companion object {
         fun defaultSelectedZones(): List<ZoneParamConfig> = listOf(
@@ -752,6 +787,118 @@ data class OptimizerCandidate(
     val exitCounts: Map<String, Int>,
     val extraBpsPnl: Double?,
     val zones: List<ZoneParamConfig>
+)
+
+@Immutable
+data class FourZoneMatrixConfig(
+    val includeA: Boolean = true,
+    val includeB: Boolean = true,
+    val includeC: Boolean = true,
+    val includeD: Boolean = true,
+    val zoneAEntries: String = "0.2,0.3,0.5",
+    val zoneASls: String = "0.0,-0.1",
+    val zoneATps: String = "1.5,1.9,2.3",
+    val zoneBEntries: String = "-2.0,-2.2,-2.4",
+    val zoneBSls: String = "-2.5,-2.7",
+    val zoneBTps: String = "-0.5,0.0",
+    val zoneCEntries: String = "1.9,2.1,2.3",
+    val zoneCSls: String = "2.5,2.6,2.8",
+    val zoneCTps: String = "-0.5,0.0",
+    val zoneDEntries: String = "2.6,2.8,3.0",
+    val zoneDSls: String = "3.2,3.4",
+    val zoneDTps: String = "0.0,0.3",
+    val beRange: String = "0,1.0,1.5,2.0",
+    val bufferRange: String = "0,20",
+    val riskUsdt: Double = 100.0,
+    val commissionPercent: Double = 0.02,
+    val spreadPoints: Double = 20.0,
+    val budget: Int = 0,
+    val minTokyoRangePct: Double = 1.0,
+    val maxGapTokyoRatio: Double = 0.60,
+    val maxGapRangePct: Double = 1.2,
+    val useTokyoFib: Boolean = true
+) {
+    fun theoreticalCombinations(): Long {
+        fun parseCnt(s: String) = s.split(',').mapNotNull { it.trim().toDoubleOrNull() }.distinct().size.coerceAtLeast(1).toLong()
+        var total = parseCnt(beRange) * parseCnt(bufferRange)
+        if (includeA) total *= parseCnt(zoneAEntries) * parseCnt(zoneASls) * parseCnt(zoneATps)
+        if (includeB) total *= parseCnt(zoneBEntries) * parseCnt(zoneBSls) * parseCnt(zoneBTps)
+        if (includeC) total *= parseCnt(zoneCEntries) * parseCnt(zoneCSls) * parseCnt(zoneCTps)
+        if (includeD) total *= parseCnt(zoneDEntries) * parseCnt(zoneDSls) * parseCnt(zoneDTps)
+        return total.coerceAtLeast(1L)
+    }
+}
+
+@Immutable
+data class SweepMatrixConfig(
+    val timeframesRange: String = "5,15,30",
+    val emaRange: String = "100,200",
+    val rrRange: String = "0,2,3,5",
+    val bufferRange: String = "0,20",
+    val directionsRange: String = "BOTH,BUY,SELL",
+    val trailModesRange: String = "ALWAYS,TIGHTEN",
+    val beRange: String = "0,1.0,1.5",
+    val sessionWindowsRange: String = "ALL,0800-2300,1230-2130",
+    val weekdaysOnlyRange: String = "false,true",
+    val dailyCapRange: String = "0,3,5",
+    val pendExpiryBarsRange: String = "0,1,3",
+    val minRiskAtrRange: String = "0,0.3",
+    val maxRiskAtrRange: String = "0,2.5",
+    val riskUsdt: Double = 100.0,
+    val commissionPercent: Double = 0.02,
+    val spreadPoints: Double = 20.0,
+    val budget: Int = 250
+) {
+    fun theoreticalCombinations(): Long {
+        fun cnt(s: String) = s.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct().size.coerceAtLeast(1).toLong()
+        return cnt(timeframesRange) * cnt(emaRange) * cnt(rrRange) * cnt(bufferRange) *
+            cnt(directionsRange) * cnt(trailModesRange) * cnt(beRange) *
+            cnt(sessionWindowsRange) * cnt(weekdaysOnlyRange) * cnt(dailyCapRange) *
+            cnt(pendExpiryBarsRange) * cnt(minRiskAtrRange) * cnt(maxRiskAtrRange)
+    }
+}
+
+@Immutable
+data class SweepCandidateResult(
+    val rank: Int,
+    val name: String,
+    val timeframeMinutes: Int,
+    val emaLen: Int,
+    val rr: Double,
+    val bufferPts: Double,
+    val directionMode: String = "BOTH",
+    val trailMode: String = "ALWAYS",
+    val beR: Double = 0.0,
+    val sessionWindow: String = "ALL",
+    val weekdaysOnly: Boolean = false,
+    val dailyCap: Int = 0,
+    val pendExpiryBars: Int = 0,
+    val minRiskAtr: Double = 0.0,
+    val maxRiskAtr: Double = 0.0,
+    val all: PeriodMetricSnapshot,
+    val train: PeriodMetricSnapshot,
+    val validation: PeriodMetricSnapshot,
+    val holdout: PeriodMetricSnapshot
+)
+
+enum class MatrixScriptOption(val label: String, val shortLabel: String) {
+    NO_WICK("No-Wick Retest (16D)", "No-Wick"),
+    FIB_ABCD("Fib ABCD Four-Zone", "Fib ABCD"),
+    EMA_SWEEP("EMA Sweep Trail", "EMA Sweep")
+}
+
+@Immutable
+data class MatrixRunLogEntry(
+    val signature: String,
+    val scriptKind: MatrixScriptOption,
+    val symbol: String,
+    val timestampIst: String,
+    val combosCount: Int,
+    val bestName: String,
+    val bestPf: Double,
+    val bestNet: Double,
+    val bestWr: Double,
+    val durationMs: Long
 )
 
 @Immutable
@@ -921,6 +1068,7 @@ data class NoWickSearchConfig(
     val minTradesPerMonth: Int = 8,
     val commissionPercent: Double = 0.0,
     val slippageTicks: Int = 0,
+    val spreadPoints: Double = 0.0,
     // 16 Multi-Parameter Comma-Separated Range fields
     val timeframesRange: String = "3,5,15,30",
     val capsRange: String = "3,4,5",
@@ -937,7 +1085,14 @@ data class NoWickSearchConfig(
     val wickTicksRange: String = "0,1,3",
     val daysRange: String = "23456",
     val levelsInSessionRange: String = "false,true",
-    val priceSideRange: String = "false,true"
+    val priceSideRange: String = "false,true",
+    // Volatility regime (ATR percentile) & USD News Blackout filters
+    val atrRegimeFilter: Boolean = false,
+    val atrMinPct: Int = 15,
+    val atrMaxPct: Int = 95,
+    val newsBlackoutOn: Boolean = false,
+    val newsBeforeMin: Int = 15,
+    val newsAfterMin: Int = 5
 ) {
     fun parsedTradingSlots(): List<Pair<Int, Int>> {
         if (tradingSlots.isBlank()) return emptyList()

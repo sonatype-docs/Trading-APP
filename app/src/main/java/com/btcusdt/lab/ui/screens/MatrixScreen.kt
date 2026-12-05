@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
@@ -91,6 +92,7 @@ import com.btcusdt.lab.model.EquityPoint
 import com.btcusdt.lab.model.ForwardCalendarMonth
 import com.btcusdt.lab.model.ForwardTestResult
 import com.btcusdt.lab.model.JournalEdgeScore
+import com.btcusdt.lab.model.MarketSymbol
 import com.btcusdt.lab.model.MatrixPeriodFilter
 import com.btcusdt.lab.model.MatrixStatusFilter
 import com.btcusdt.lab.model.NoWickCandidateResult
@@ -134,18 +136,37 @@ fun MatrixScreen(
     onAddForwardPresets: (List<NoWickPresetParams>) -> Unit = {},
     onSetForwardStartDate: (String) -> Unit = {},
     onSetForwardSingleMode: (Boolean) -> Unit = {},
-    onRunForwardTest: () -> Unit = {}
+    onRunForwardTest: () -> Unit = {},
+    onSelectSymbol: (MarketSymbol) -> Unit = {},
+    onUpdateSweepConfig: ((com.btcusdt.lab.model.SweepMatrixConfig) -> com.btcusdt.lab.model.SweepMatrixConfig) -> Unit = {},
+    onResetSweepConfig: () -> Unit = {},
+    onRunSweepMatrix: () -> Unit = {},
+    onCancelSweepMatrix: () -> Unit = {},
+    onApplySweepCandidate: (com.btcusdt.lab.model.SweepCandidateResult, Boolean) -> Unit = { _, _ -> },
+    onAuditWithAi: (String, org.json.JSONArray) -> Unit = { _, _ -> },
+    onSelectMatrixScript: (com.btcusdt.lab.model.MatrixScriptOption) -> Unit = {},
+    onRunUnifiedMatrix: (Boolean) -> Unit = {},
+    onCancelUnifiedMatrix: () -> Unit = {},
+    onLoadMatrixLogEntry: (com.btcusdt.lab.model.MatrixRunLogEntry) -> Unit = {},
+    onDeleteMatrixLogEntry: (String) -> Unit = {},
+    onSelectOptimizerCandidate: (Int) -> Unit = {},
+    onOpenCandidateInPineEditor: (com.btcusdt.lab.model.OptimizerCandidate) -> Unit = {},
+    onExportOptimizerCsv: () -> Unit = {},
+    onUpdateFourZoneConfig: ((com.btcusdt.lab.model.FourZoneMatrixConfig) -> com.btcusdt.lab.model.FourZoneMatrixConfig) -> Unit = {},
+    onResetFourZoneConfig: () -> Unit = {},
+    onApplyOptimizerToChart: (com.btcusdt.lab.model.OptimizerCandidate) -> Unit = {},
+    onOpenOptimizerStrategyPerf: (com.btcusdt.lab.model.OptimizerCandidate) -> Unit = {},
+    onSaveOptimizerPreset: (com.btcusdt.lab.model.OptimizerCandidate) -> Unit = {},
+    onLoadSavedOptimizerPreset: (com.btcusdt.lab.model.SavedMatrixPreset) -> Unit = {}
 ) {
     val lab = LocalLabColors.current
     val cfg = state.noWickSearchConfig
-    var matrixTab by rememberSaveable {
-        mutableStateOf(if (state.noWickCandidates.isNotEmpty()) "PRESETS" else "SWEEP")
-    } // PRESETS | COMBINED | SWEEP | FORWARD
+    var noWickSubTab by rememberSaveable { mutableStateOf("PRESETS") } // PRESETS | COMBINED | FORWARD
+    var paramsExpanded by rememberSaveable { mutableStateOf(true) }
+    var showRunLog by rememberSaveable { mutableStateOf(false) }
+    var showScriptMenu by remember { mutableStateOf(false) }
 
-    val activeTab = when (matrixTab) {
-        "MATRIX" -> "PRESETS"
-        else -> matrixTab
-    }
+    val activeTab = noWickSubTab
 
     var inspectingCandidate by remember { mutableStateOf<NoWickCandidateResult?>(null) }
     var inspectingCombined by remember { mutableStateOf<CombinedPresetResult?>(null) }
@@ -155,6 +176,7 @@ fun MatrixScreen(
     var showFineFilters by rememberSaveable { mutableStateOf(false) }
     var showStability by rememberSaveable { mutableStateOf(false) }
     var showSavedLib by rememberSaveable { mutableStateOf(false) }
+    var showSymbolMenu by remember { mutableStateOf(false) }
 
     var periodFilter by remember { mutableStateOf(MatrixPeriodFilter.VALIDATION) }
     var statusFilter by remember { mutableStateOf(MatrixStatusFilter.ALL) }
@@ -361,14 +383,68 @@ fun MatrixScreen(
                         Text("No-Wick Matrix Lab", style = MaterialTheme.typography.titleMedium, color = lab.textPrimary)
                     }
                     Text(
-                        if (state.minuteArchiveBarsCount > 0) "${fmtInt(state.minuteArchiveBarsCount)} 1M Bars • Walk-Forward"
-                        else "5Y 1M Archive • Tap Sync 1M",
+                        if (state.minuteArchiveBarsCount > 0) "${state.activeSymbol.symbol} • ${fmtInt(state.minuteArchiveBarsCount)} 1M Bars"
+                        else "${state.activeSymbol.symbol} • 5Y 1M Archive",
                         fontFamily = MonoFont,
                         fontSize = 10.sp,
                         color = lab.accentCyan,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+                Box {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = lab.accentCyan.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .clickable { showSymbolMenu = true }
+                            .testTag("matrix_symbol_dropdown")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                if (state.activeSymbol == MarketSymbol.XAUUSD) "XAU" else "BTC",
+                                fontFamily = MonoFont,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = lab.accentCyan
+                            )
+                            Icon(
+                                Icons.Default.ArrowDropDown,
+                                contentDescription = "Switch Matrix symbol",
+                                tint = lab.accentCyan,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = showSymbolMenu,
+                        onDismissRequest = { showSymbolMenu = false },
+                        modifier = Modifier.background(lab.panelElevated)
+                    ) {
+                        listOf(MarketSymbol.BTCUSDT, MarketSymbol.XAUUSD).forEach { sym ->
+                            val isSel = state.activeSymbol == sym
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        "${sym.badgeIcon} ${sym.displayPair} (${sym.sourceLabel})",
+                                        fontFamily = MonoFont,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isSel) lab.accentCyan else lab.textPrimary
+                                    )
+                                },
+                                onClick = {
+                                    showSymbolMenu = false
+                                    onSelectSymbol(sym)
+                                }
+                            )
+                        }
+                    }
                 }
                 if (state.minuteArchiveBarsCount > 0) {
                     Surface(
@@ -386,9 +462,76 @@ fun MatrixScreen(
                         )
                     }
                 }
+                TextButton(
+                    onClick = {
+                        val arr = org.json.JSONArray()
+                        when (state.selectedMatrixScript) {
+                            com.btcusdt.lab.model.MatrixScriptOption.EMA_SWEEP -> {
+                                state.sweepMatrixResults.take(8).forEach { c ->
+                                    arr.put(org.json.JSONObject()
+                                        .put("name", c.name)
+                                        .put("trainPf", c.train.pf)
+                                        .put("valPf", c.validation.pf)
+                                        .put("holdPf", c.holdout.pf)
+                                        .put("allPf", c.all.pf)
+                                        .put("allPnl", c.all.pnl)
+                                        .put("dd", c.all.dd)
+                                        .put("trades", c.all.trades)
+                                    )
+                                }
+                                onAuditWithAi("EMA Sweep Matrix", arr)
+                            }
+                            com.btcusdt.lab.model.MatrixScriptOption.FIB_ABCD -> {
+                                val src = state.fourZoneLiveCandidates.ifEmpty { state.optimizerCandidates }
+                                src.take(8).forEach { c ->
+                                    arr.put(org.json.JSONObject()
+                                        .put("name", c.name)
+                                        .put("trainPf", c.train.pf)
+                                        .put("valPf", c.validation.pf)
+                                        .put("holdPf", c.holdout.pf)
+                                        .put("allPf", c.all.pf)
+                                        .put("allPnl", c.all.pnl)
+                                        .put("dd", c.all.dd)
+                                        .put("trades", c.all.trades)
+                                    )
+                                }
+                                onAuditWithAi("Fib ABCD Matrix", arr)
+                            }
+                            com.btcusdt.lab.model.MatrixScriptOption.NO_WICK -> {
+                                filteredCandidates.take(8).forEach { c ->
+                                    val tr = c.train; val va = c.validation; val ho = c.holdout; val al = c.full
+                                    val cName = c.preset?.id ?: "#${c.rank} (${c.timeframeMinutes}m)"
+                                    arr.put(org.json.JSONObject()
+                                        .put("name", cName)
+                                        .put("trainPf", tr?.profitFactor ?: 0.0)
+                                        .put("valPf", va?.profitFactor ?: 0.0)
+                                        .put("holdPf", ho?.profitFactor ?: 0.0)
+                                        .put("allPf", al?.profitFactor ?: 0.0)
+                                        .put("allPnl", al?.net ?: 0.0)
+                                        .put("dd", al?.brokerDrawdown ?: 0.0)
+                                        .put("trades", al?.trades ?: 0)
+                                    )
+                                }
+                                onAuditWithAi("No-Wick Matrix", arr)
+                            }
+                        }
+                    }
+                ) {
+                    Text("AI Audit", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = lab.tokyoPurple)
+                }
                 IconButton(
-                    onClick = onExportCsv,
-                    enabled = state.noWickCandidates.isNotEmpty(),
+                    onClick = {
+                        if (state.selectedMatrixScript == com.btcusdt.lab.model.MatrixScriptOption.FIB_ABCD) {
+                            onExportOptimizerCsv()
+                        } else {
+                            onExportCsv()
+                        }
+                    },
+                    enabled = if (state.selectedMatrixScript == com.btcusdt.lab.model.MatrixScriptOption.FIB_ABCD) {
+                        state.fourZoneLiveCandidates.isNotEmpty() || state.optimizerCandidates.isNotEmpty()
+                    } else {
+                        state.noWickCandidates.isNotEmpty()
+                    },
                     modifier = Modifier.size(40.dp).testTag("export_matrix_csv")
                 ) {
                     Icon(Icons.Default.Download, contentDescription = "Export Matrix CSV", tint = lab.accentCyan)
@@ -396,127 +539,392 @@ fun MatrixScreen(
             }
         }
         HorizontalDivider(color = lab.subtleBorder)
-        Row(
+
+        // Unified Script Selector + Run Controls + Run Log + Parameters Toggle
+        val isAnyRunning = when (state.selectedMatrixScript) {
+            com.btcusdt.lab.model.MatrixScriptOption.NO_WICK -> state.isRunningMatrix
+            com.btcusdt.lab.model.MatrixScriptOption.FIB_ABCD -> state.isRunningFourZoneMatrix
+            com.btcusdt.lab.model.MatrixScriptOption.EMA_SWEEP -> state.isRunningSweepMatrix
+        }
+        val activeProgress = when (state.selectedMatrixScript) {
+            com.btcusdt.lab.model.MatrixScriptOption.NO_WICK -> state.matrixProgress
+            com.btcusdt.lab.model.MatrixScriptOption.FIB_ABCD -> state.fourZoneMatrixProgress
+            com.btcusdt.lab.model.MatrixScriptOption.EMA_SWEEP -> state.sweepMatrixProgress
+        }
+        val activeStatusText = when (state.selectedMatrixScript) {
+            com.btcusdt.lab.model.MatrixScriptOption.NO_WICK -> state.matrixStatusMessage.orEmpty()
+            com.btcusdt.lab.model.MatrixScriptOption.FIB_ABCD -> state.fourZoneMatrixStatus
+            com.btcusdt.lab.model.MatrixScriptOption.EMA_SWEEP -> state.sweepMatrixStatus
+        }
+
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(lab.panelBg)
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 7.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            listOf(
-                Triple("PRESETS", "Top Candidates (${filteredCandidates.size})", lab.accentCyan),
-                Triple("COMBINED", "Ensembles (${filteredCombinedPresets.size})", lab.bullish),
-                Triple("SWEEP", "Setup & Sweep", lab.warningAmber),
-                Triple("FORWARD", "Forward Test (${state.forwardSelectedPresets.size})", lab.accentCyan)
-            ).forEach { (key, lbl, col) ->
-                val active = activeTab == key
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = if (active) col else lab.panelElevated,
-                    border = BorderStroke(1.dp, if (active) col else lab.subtleBorder),
-                    modifier = Modifier.clickable { matrixTab = key }
-                ) {
-                    Text(
-                        lbl,
-                        fontFamily = MonoFont,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (active) Color.Black else lab.textSecondary,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = lab.panelElevated,
+                        border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth().clickable { showScriptMenu = true }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("SCRIPT", fontFamily = MonoFont, fontSize = 8.5.sp, color = lab.textMuted)
+                                Text(
+                                    state.selectedMatrixScript.label,
+                                    fontFamily = MonoFont,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = lab.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(Icons.Default.ArrowDropDown, contentDescription = "Select Script", tint = lab.accentCyan)
+                        }
+                    }
+                    DropdownMenu(expanded = showScriptMenu, onDismissRequest = { showScriptMenu = false }) {
+                        com.btcusdt.lab.model.MatrixScriptOption.entries.forEach { opt ->
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(opt.label, fontFamily = MonoFont, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text(opt.shortLabel, fontSize = 10.sp, color = lab.textSecondary)
+                                    }
+                                },
+                                onClick = {
+                                    showScriptMenu = false
+                                    onSelectMatrixScript(opt)
+                                    paramsExpanded = true
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if (isAnyRunning) {
+                    Button(
+                        onClick = onCancelUnifiedMatrix,
+                        colors = ButtonDefaults.buttonColors(containerColor = lab.bearish),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Stop", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            paramsExpanded = false
+                            showRunLog = false
+                            onRunUnifiedMatrix(false)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = lab.accentCyan),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Run", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                    }
+                    IconButton(
+                        onClick = {
+                            paramsExpanded = false
+                            showRunLog = false
+                            onRunUnifiedMatrix(true)
+                        },
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(Icons.Default.RestartAlt, contentDescription = "Force Rerun", tint = lab.warningAmber)
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SelectablePill(
+                    label = if (paramsExpanded) "Params ▲" else "Params ▾",
+                    selected = paramsExpanded,
+                    onClick = { paramsExpanded = !paramsExpanded },
+                    accentColor = lab.warningAmber
+                )
+                SelectablePill(
+                    label = "Run Log (${state.matrixRunLogs.size})",
+                    selected = showRunLog,
+                    onClick = { showRunLog = !showRunLog },
+                    accentColor = lab.tokyoPurple
+                )
+                if (state.lastMatrixCacheHit) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = lab.bullish.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, lab.bullish.copy(alpha = 0.55f))
+                    ) {
+                        Text(
+                            "CACHE HIT",
+                            fontFamily = MonoFont,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = lab.bullish,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                if (state.selectedMatrixScript == com.btcusdt.lab.model.MatrixScriptOption.NO_WICK) {
+                    SelectablePill(
+                        label = "Candidates (${filteredCandidates.size})",
+                        selected = !paramsExpanded && activeTab == "PRESETS",
+                        onClick = { paramsExpanded = false; noWickSubTab = "PRESETS" }
                     )
+                    SelectablePill(
+                        label = "Ensembles (${filteredCombinedPresets.size})",
+                        selected = !paramsExpanded && activeTab == "COMBINED",
+                        onClick = { paramsExpanded = false; noWickSubTab = "COMBINED" },
+                        accentColor = lab.bullish
+                    )
+                    SelectablePill(
+                        label = "Forward (${state.forwardSelectedPresets.size})",
+                        selected = !paramsExpanded && activeTab == "FORWARD",
+                        onClick = { paramsExpanded = false; noWickSubTab = "FORWARD" }
+                    )
+                }
+            }
+
+            if (isAnyRunning) {
+                LinearProgressIndicator(progress = { activeProgress }, modifier = Modifier.fillMaxWidth())
+            }
+            if (activeStatusText.isNotBlank()) {
+                Text(
+                    activeStatusText,
+                    fontFamily = MonoFont,
+                    fontSize = 10.sp,
+                    color = if (isAnyRunning) lab.accentCyan else lab.textSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            AnimatedVisibility(visible = showRunLog) {
+                Card(
+                    shape = RoundedCornerShape(10.dp),
+                    colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                    border = BorderStroke(1.dp, lab.tokyoPurple.copy(alpha = 0.45f))
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            "SAVED MATRIX RUN LOG (${state.matrixRunLogs.size})",
+                            fontFamily = MonoFont,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = lab.tokyoPurple
+                        )
+                        if (state.matrixRunLogs.isEmpty()) {
+                            Text(
+                                "No cached runs yet. Run any script on 5Y data to log and cache results for instant reload.",
+                                fontSize = 11.sp,
+                                color = lab.textSecondary
+                            )
+                        } else {
+                            state.matrixRunLogs.take(12).forEach { entry ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(lab.panelBg, RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "${entry.scriptKind.shortLabel} • ${entry.symbol}",
+                                            fontFamily = MonoFont,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = lab.textPrimary
+                                        )
+                                        Text(
+                                            "${entry.timestampIst} • ${entry.combosCount} results • ${entry.durationMs}ms • Top PF ${fmtRatio(entry.bestPf)}",
+                                            fontFamily = MonoFont,
+                                            fontSize = 9.5.sp,
+                                            color = lab.textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            showRunLog = false
+                                            paramsExpanded = false
+                                            onLoadMatrixLogEntry(entry)
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text("Load", fontFamily = MonoFont, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = lab.accentCyan)
+                                    }
+                                    IconButton(
+                                        onClick = { onDeleteMatrixLogEntry(entry.signature) },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(Icons.Default.Close, contentDescription = "Delete log", tint = lab.textMuted, modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
         HorizontalDivider(color = lab.subtleBorder)
 
-        when (activeTab) {
-            "FORWARD" -> {
-                ForwardTestTabContent(
+        when (state.selectedMatrixScript) {
+            com.btcusdt.lab.model.MatrixScriptOption.FIB_ABCD -> {
+                OptimizerScreen(
                     state = state,
-                    onTogglePreset = onToggleForwardPreset,
-                    onAddPresets = onAddForwardPresets,
-                    onSetStartDate = onSetForwardStartDate,
-                    onSetSingleMode = onSetForwardSingleMode,
-                    onRunForwardTest = onRunForwardTest,
-                    onOpenSweep = { matrixTab = "SWEEP" }
-                )
-            }
-            "COMBINED" -> {
-                CombinedTabContent(
-                    state = state,
-                    filteredCombinedPresets = filteredCombinedPresets,
-                    comboModeFilter = comboModeFilter,
-                    onChangeComboMode = { comboModeFilter = it },
-                    comboSortKey = comboSortKey,
-                    onChangeComboSort = { comboSortKey = it },
-                    comboSearch = comboSearch,
-                    onChangeComboSearch = { comboSearch = it },
-                    onOpenComboFilters = { showComboFilters = true },
-                    onInspectCombined = { inspectingCombined = it },
-                    onToggleForwardPresets = onAddForwardPresets,
-                    onApplyCombined = onApplyCombinedPreset,
-                    onSaveToLibrary = onSavePresetToLibrary
-                )
-            }
-            "SWEEP" -> {
-                SweepTabContent(
-                    state = state,
-                    cfg = cfg,
-                    onUpdateConfig = onUpdateConfig,
-                    onResetConfig = onResetConfig,
-                    onRunSweep = onRunSweep,
-                    onCancelSweep = onCancelSweep,
-                    onSyncMinuteArchive = onSyncMinuteArchive,
-                    onDeleteSavedPreset = onDeleteSavedPreset
-                )
-            }
-            else -> {
-                PresetsTabContent(
-                    state = state,
-                    filteredCandidates = filteredCandidates,
-                    periodFilter = periodFilter,
-                    onChangePeriod = { periodFilter = it },
-                    statusFilter = statusFilter,
-                    onChangeStatus = { statusFilter = it },
-                    sortKey = sortKey,
-                    onChangeSort = { sortKey = it },
-                    onOpenFilters = { showFineFilters = true },
-                    onClearPeriod = { periodFilter = MatrixPeriodFilter.VALIDATION },
-                    onClearStatus = { statusFilter = MatrixStatusFilter.ALL },
-                    onClearSort = { sortKey = "POS_MO" },
-                    minPosMonths = minPosMonths,
-                    onClearMinPosMonths = { minPosMonths = "" },
-                    minWinRate = minWinRate,
-                    onClearMinWinRate = { minWinRate = "" },
-                    maxLossStreak = maxLossStreak,
-                    onClearMaxStreak = { maxLossStreak = "" },
-                    minPf = minPf,
-                    onClearMinPf = { minPf = "" },
-                    maxDd = maxDd,
-                    onClearMaxDd = { maxDd = "" },
-                    minEdge = minEdge,
-                    onClearMinEdge = { minEdge = "" },
-                    maxAvgDay = maxAvgDay,
-                    onClearMaxAvgDay = { maxAvgDay = "" },
-                    onResetAllFilters = {
-                        periodFilter = MatrixPeriodFilter.VALIDATION
-                        statusFilter = MatrixStatusFilter.ALL
-                        sortKey = "POS_MO"
-                        minPosMonths = ""
-                        minWinRate = ""
-                        maxLossStreak = ""
-                        minPf = ""
-                        maxDd = ""
-                        minEdge = ""
-                        maxAvgDay = ""
+                    onOpenDrawer = onOpenDrawer,
+                    onSelectCandidate = onSelectOptimizerCandidate,
+                    onOpenInPineEditor = onOpenCandidateInPineEditor,
+                    onExportCsv = onExportOptimizerCsv,
+                    onUpdateFourZoneConfig = onUpdateFourZoneConfig,
+                    onResetFourZoneConfig = onResetFourZoneConfig,
+                    onRunFourZoneMatrix = {
+                        paramsExpanded = false
+                        onRunUnifiedMatrix(false)
                     },
-                    metricFor = ::metricFor,
-                    onInspectCandidate = { inspectingCandidate = it },
-                    onApplyCandidate = onApplyNormalPreset,
-                    onToggleForwardPreset = onToggleForwardPreset,
-                    onGoToSweep = { matrixTab = "SWEEP" }
+                    onCancelFourZoneMatrix = onCancelUnifiedMatrix,
+                    onApplyToChart = onApplyOptimizerToChart,
+                    onOpenStrategyPerf = onOpenOptimizerStrategyPerf,
+                    onSavePreset = onSaveOptimizerPreset,
+                    onLoadSavedPreset = onLoadSavedOptimizerPreset,
+                    onDeleteSavedPreset = onDeleteSavedPreset,
+                    onAuditWithAi = onAuditWithAi,
+                    embedded = true,
+                    showConfigOverride = paramsExpanded
                 )
+            }
+            com.btcusdt.lab.model.MatrixScriptOption.EMA_SWEEP -> {
+                EmaSweepMatrixTab(
+                    state = state,
+                    onUpdateConfig = onUpdateSweepConfig,
+                    onResetConfig = onResetSweepConfig,
+                    onRunSweep = {
+                        paramsExpanded = false
+                        onRunUnifiedMatrix(false)
+                    },
+                    onCancelSweep = onCancelUnifiedMatrix,
+                    onApplyCandidate = onApplySweepCandidate,
+                    showConfigOverride = paramsExpanded
+                )
+            }
+            com.btcusdt.lab.model.MatrixScriptOption.NO_WICK -> {
+                if (paramsExpanded) {
+                    SweepTabContent(
+                        state = state,
+                        cfg = cfg,
+                        onUpdateConfig = onUpdateConfig,
+                        onResetConfig = onResetConfig,
+                        onRunSweep = {
+                            paramsExpanded = false
+                            onRunUnifiedMatrix(false)
+                        },
+                        onCancelSweep = onCancelUnifiedMatrix,
+                        onSyncMinuteArchive = onSyncMinuteArchive,
+                        onDeleteSavedPreset = onDeleteSavedPreset
+                    )
+                } else when (activeTab) {
+                    "FORWARD" -> {
+                        ForwardTestTabContent(
+                            state = state,
+                            onTogglePreset = onToggleForwardPreset,
+                            onAddPresets = onAddForwardPresets,
+                            onSetStartDate = onSetForwardStartDate,
+                            onSetSingleMode = onSetForwardSingleMode,
+                            onRunForwardTest = onRunForwardTest,
+                            onOpenSweep = { paramsExpanded = true }
+                        )
+                    }
+                    "COMBINED" -> {
+                        CombinedTabContent(
+                            state = state,
+                            filteredCombinedPresets = filteredCombinedPresets,
+                            comboModeFilter = comboModeFilter,
+                            onChangeComboMode = { comboModeFilter = it },
+                            comboSortKey = comboSortKey,
+                            onChangeComboSort = { comboSortKey = it },
+                            comboSearch = comboSearch,
+                            onChangeComboSearch = { comboSearch = it },
+                            onOpenComboFilters = { showComboFilters = true },
+                            onInspectCombined = { inspectingCombined = it },
+                            onToggleForwardPresets = onAddForwardPresets,
+                            onApplyCombined = onApplyCombinedPreset,
+                            onSaveToLibrary = onSavePresetToLibrary
+                        )
+                    }
+                    else -> {
+                        PresetsTabContent(
+                            state = state,
+                            filteredCandidates = filteredCandidates,
+                            periodFilter = periodFilter,
+                            onChangePeriod = { periodFilter = it },
+                            statusFilter = statusFilter,
+                            onChangeStatus = { statusFilter = it },
+                            sortKey = sortKey,
+                            onChangeSort = { sortKey = it },
+                            onOpenFilters = { showFineFilters = true },
+                            onClearPeriod = { periodFilter = MatrixPeriodFilter.VALIDATION },
+                            onClearStatus = { statusFilter = MatrixStatusFilter.ALL },
+                            onClearSort = { sortKey = "POS_MO" },
+                            minPosMonths = minPosMonths,
+                            onClearMinPosMonths = { minPosMonths = "" },
+                            minWinRate = minWinRate,
+                            onClearMinWinRate = { minWinRate = "" },
+                            maxLossStreak = maxLossStreak,
+                            onClearMaxStreak = { maxLossStreak = "" },
+                            minPf = minPf,
+                            onClearMinPf = { minPf = "" },
+                            maxDd = maxDd,
+                            onClearMaxDd = { maxDd = "" },
+                            minEdge = minEdge,
+                            onClearMinEdge = { minEdge = "" },
+                            maxAvgDay = maxAvgDay,
+                            onClearMaxAvgDay = { maxAvgDay = "" },
+                            onResetAllFilters = {
+                                periodFilter = MatrixPeriodFilter.VALIDATION
+                                statusFilter = MatrixStatusFilter.ALL
+                                sortKey = "POS_MO"
+                                minPosMonths = ""
+                                minWinRate = ""
+                                maxLossStreak = ""
+                                minPf = ""
+                                maxDd = ""
+                                minEdge = ""
+                                maxAvgDay = ""
+                            },
+                            metricFor = ::metricFor,
+                            onInspectCandidate = { inspectingCandidate = it },
+                            onApplyCandidate = onApplyNormalPreset,
+                            onToggleForwardPreset = onToggleForwardPreset,
+                            onGoToSweep = { paramsExpanded = true }
+                        )
+                    }
+                }
             }
         }
 
@@ -1047,19 +1455,61 @@ private fun PresetsTabContent(
                                     color = lab.textSecondary
                                 )
                             }
-                            Surface(
-                                shape = RoundedCornerShape(4.dp),
-                                color = if (m.feasible) lab.bullish.copy(alpha = 0.16f) else lab.bearish.copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, if (m.feasible) lab.bullish else lab.bearish)
-                            ) {
-                                Text(
-                                    if (m.feasible) "PASS" else "FAIL",
-                                    fontFamily = MonoFont,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (m.feasible) lab.bullish else lab.bearish,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
+                            var showFailTooltip by remember { mutableStateOf(false) }
+                            Box {
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = if (m.feasible) lab.bullish.copy(alpha = 0.16f) else lab.bearish.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, if (m.feasible) lab.bullish else lab.bearish),
+                                    modifier = if (!m.feasible) Modifier.clickable { showFailTooltip = true } else Modifier
+                                ) {
+                                    Text(
+                                        if (m.feasible) "PASS" else "FAIL ⓘ",
+                                        fontFamily = MonoFont,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (m.feasible) lab.bullish else lab.bearish,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                                if (!m.feasible) {
+                                    val failReasons = remember(m) {
+                                        val defCfg = NoWickSearchConfig()
+                                        m.reasons.ifEmpty {
+                                            buildList {
+                                                if (m.brokerDrawdown > defCfg.overallLossLimit) add("Max DD $${"%.0f".format(m.brokerDrawdown)} > $${defCfg.overallLossLimit.toInt()}")
+                                                if (m.trades == 0) add("No trades")
+                                                if (isEmpty()) add("Daily loss > $${defCfg.dailyLossLimit.toInt()} or Trades/mo < ${defCfg.minTradesPerMonth} (re-run sweep for exact breakdown)")
+                                            }
+                                        }
+                                    }
+                                    DropdownMenu(
+                                        expanded = showFailTooltip,
+                                        onDismissRequest = { showFailTooltip = false },
+                                        modifier = Modifier.background(lab.panelElevated)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                "Why Failed (${m.periodName})",
+                                                fontFamily = MonoFont,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = lab.bearish
+                                            )
+                                            failReasons.forEach { reason ->
+                                                Text(
+                                                    "• $reason",
+                                                    fontFamily = MonoFont,
+                                                    fontSize = 10.5.sp,
+                                                    color = lab.textPrimary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -1680,6 +2130,7 @@ private fun SweepTabContent(
     var showParamSpace by rememberSaveable { mutableStateOf(false) }
     var showStability by rememberSaveable { mutableStateOf(false) }
     var showSavedLib by rememberSaveable { mutableStateOf(false) }
+    var showSymbolMenu by remember { mutableStateOf(false) }
 
     val theoretical = remember(cfg) { cfg.theoreticalCombinations() }
     val effectiveCount = remember(cfg, theoretical) {
@@ -1890,6 +2341,7 @@ private fun SweepTabContent(
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 MatrixNumField("Comm %", cfg.commissionPercent.toString(), Modifier.weight(1f)) { v -> v.toDoubleOrNull()?.let { onUpdateConfig { c -> c.copy(commissionPercent = it) } } }
                                 MatrixNumField("Slippage Ticks", cfg.slippageTicks.toString(), Modifier.weight(1f)) { v -> v.toIntOrNull()?.let { onUpdateConfig { c -> c.copy(slippageTicks = it) } } }
+                                MatrixNumField("Spread Pts", cfg.spreadPoints.toString(), Modifier.weight(1f)) { v -> v.toDoubleOrNull()?.let { onUpdateConfig { c -> c.copy(spreadPoints = it.coerceAtLeast(0.0)) } } }
                             }
                         }
                     }
@@ -3470,5 +3922,189 @@ private fun MatrixMiniSparkline(
             )
         )
         drawPath(path = linePath, color = lineColor, style = Stroke(width = 2.2f))
+    }
+}
+
+@Composable
+private fun EmaSweepMatrixTab(
+    state: LabUiState,
+    onUpdateConfig: ((com.btcusdt.lab.model.SweepMatrixConfig) -> com.btcusdt.lab.model.SweepMatrixConfig) -> Unit,
+    onResetConfig: () -> Unit,
+    onRunSweep: () -> Unit,
+    onCancelSweep: () -> Unit,
+    onApplyCandidate: (com.btcusdt.lab.model.SweepCandidateResult, Boolean) -> Unit,
+    showConfigOverride: Boolean? = null
+) {
+    val lab = LocalLabColors.current
+    val cfg = state.sweepMatrixConfig
+    var showCfg by rememberSaveable { mutableStateOf(true) }
+    val effectiveShowCfg = showConfigOverride ?: showCfg
+    var sortKey by remember { mutableStateOf("VAL_PF") }
+    var minPfFilter by remember { mutableStateOf(0.0) }
+    val theoretical = remember(cfg) { cfg.theoreticalCombinations() }
+    val displayResults = remember(state.sweepMatrixResults, sortKey, minPfFilter) {
+        val base = state.sweepMatrixResults.filter { it.all.pf >= minPfFilter }
+        when (sortKey) {
+            "NET" -> base.sortedByDescending { it.all.pnl }
+            "ALL_PF" -> base.sortedByDescending { it.all.pf }
+            "DD" -> base.sortedBy { it.all.dd }
+            "WR" -> base.sortedByDescending { it.all.winRate }
+            else -> base
+        }
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        item {
+            DisclaimerBanner(
+                text = "EMA Sweep Trail: Price < EMA = Sell only (vice versa Buy). Sweep prev High/Low & close inside -> Stop entry at trigger Low/High -> Opposite sweep always moves SL."
+            )
+        }
+        if (effectiveShowCfg) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                    border = BorderStroke(1.dp, lab.tokyoPurple.copy(alpha = 0.55f))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { showCfg = !showCfg },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("EMA Sweep Trail Matrix", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
+                                Text(
+                                    "${fmtInt(theoretical.toInt())} combos (sampling ${cfg.budget}) • Comm ${cfg.commissionPercent}% • Spread ${cfg.spreadPoints.toInt()}pt",
+                                    fontFamily = MonoFont,
+                                    fontSize = 9.5.sp,
+                                    color = lab.textSecondary
+                                )
+                            }
+                            Text(if (effectiveShowCfg) "Hide ▲" else "Edit ▾", fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
+                        }
+                        if (effectiveShowCfg) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            MatrixNumField("Timeframes (m)", cfg.timeframesRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(timeframesRange = v) } }
+                            MatrixNumField("EMA Lengths", cfg.emaRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(emaRange = v) } }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            MatrixNumField("RR TP (0=Trail)", cfg.rrRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(rrRange = v) } }
+                            MatrixNumField("SL Buffer Pts", cfg.bufferRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(bufferRange = v) } }
+                            MatrixNumField("BE R (0=Off)", cfg.beRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(beRange = v) } }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            MatrixNumField("Dir (BOTH/BUY/SELL)", cfg.directionsRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(directionsRange = v) } }
+                            MatrixNumField("Trail (ALWAYS/TIGHTEN)", cfg.trailModesRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(trailModesRange = v) } }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            MatrixNumField("IST Sessions", cfg.sessionWindowsRange, Modifier.weight(1.3f)) { v -> onUpdateConfig { it.copy(sessionWindowsRange = v) } }
+                            MatrixNumField("Weekdays", cfg.weekdaysOnlyRange, Modifier.weight(0.7f)) { v -> onUpdateConfig { it.copy(weekdaysOnlyRange = v) } }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            MatrixNumField("Daily Cap", cfg.dailyCapRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(dailyCapRange = v) } }
+                            MatrixNumField("Pend Exp Bars", cfg.pendExpiryBarsRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(pendExpiryBarsRange = v) } }
+                            MatrixNumField("Budget", cfg.budget.toString(), Modifier.weight(0.8f)) { v -> v.toIntOrNull()?.let { b -> onUpdateConfig { it.copy(budget = b.coerceIn(1, 1000)) } } }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            MatrixNumField("Min SL ATR", cfg.minRiskAtrRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(minRiskAtrRange = v) } }
+                            MatrixNumField("Max SL ATR", cfg.maxRiskAtrRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(maxRiskAtrRange = v) } }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            MatrixNumField("Risk $", cfg.riskUsdt.toString(), Modifier.weight(1f)) { v -> v.toDoubleOrNull()?.let { r -> onUpdateConfig { it.copy(riskUsdt = r.coerceAtLeast(1.0)) } } }
+                            MatrixNumField("Comm %/side", cfg.commissionPercent.toString(), Modifier.weight(1f)) { v -> v.toDoubleOrNull()?.let { c -> onUpdateConfig { it.copy(commissionPercent = c.coerceAtLeast(0.0)) } } }
+                            MatrixNumField("Spread Pts", cfg.spreadPoints.toString(), Modifier.weight(1f)) { v -> v.toDoubleOrNull()?.let { sp -> onUpdateConfig { it.copy(spreadPoints = sp.coerceAtLeast(0.0)) } } }
+                        }
+                    }
+                    if (state.isRunningSweepMatrix) {
+                        LinearProgressIndicator(progress = { state.sweepMatrixProgress }, modifier = Modifier.fillMaxWidth())
+                        Text(state.sweepMatrixStatus, fontFamily = MonoFont, fontSize = 10.sp, color = lab.accentCyan)
+                    } else if (state.sweepMatrixStatus.isNotBlank()) {
+                        Text(state.sweepMatrixStatus, fontFamily = MonoFont, fontSize = 10.sp, color = lab.textSecondary)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (state.isRunningSweepMatrix) {
+                            Button(onClick = onCancelSweep, colors = ButtonDefaults.buttonColors(containerColor = lab.bearish), modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Stop Sweep", fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            Button(onClick = onRunSweep, colors = ButtonDefaults.buttonColors(containerColor = lab.tokyoPurple), modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Run EMA Sweep Matrix", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        OutlinedButton(onClick = onResetConfig) {
+                            Icon(Icons.Default.RestartAlt, contentDescription = "Reset", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+        }
+        }
+        if (state.sweepMatrixResults.isNotEmpty()) {
+            item {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                ) {
+                    listOf("VAL_PF" to "Val PF", "NET" to "Net P&L", "ALL_PF" to "All PF", "DD" to "Lowest DD", "WR" to "Win Rate").forEach { (k, lbl) ->
+                        SelectablePill(label = lbl, selected = sortKey == k, onClick = { sortKey = k })
+                    }
+                    SelectablePill(label = "PF>=1.1", selected = minPfFilter == 1.1, onClick = { minPfFilter = if (minPfFilter == 1.1) 0.0 else 1.1 }, accentColor = lab.bullish)
+                }
+            }
+        }
+        items(displayResults, key = { "sw_${it.rank}_${it.name}" }) { cand ->
+            Card(
+                shape = RoundedCornerShape(10.dp),
+                colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                border = BorderStroke(1.dp, lab.subtleBorder)
+            ) {
+                Column(modifier = Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("#${cand.rank}  ${cand.name}", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary, modifier = Modifier.weight(1f))
+                        Text(
+                            fmtUsd(cand.all.pnl),
+                            fontFamily = MonoFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp,
+                            color = if (cand.all.pnl >= 0) lab.bullish else lab.bearish
+                        )
+                    }
+                    Text(
+                        "PF ${fmtRatio(cand.all.pf)} • WR ${fmtPct(cand.all.winRate, 1)} • DD ${fmtUsd(cand.all.dd, false)} • Trd ${cand.all.trades}",
+                        fontFamily = MonoFont,
+                        fontSize = 11.sp,
+                        color = lab.textSecondary
+                    )
+                    Text(
+                        "Train ${fmtUsd(cand.train.pnl)}  |  Val ${fmtUsd(cand.validation.pnl)}  |  Hold ${fmtUsd(cand.holdout.pnl)}",
+                        fontFamily = MonoFont,
+                        fontSize = 10.sp,
+                        color = lab.textMuted
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onApplyCandidate(cand, true) },
+                            colors = ButtonDefaults.buttonColors(containerColor = lab.accentCyan, contentColor = lab.chartBg),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Apply to Chart", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        OutlinedButton(
+                            onClick = { onApplyCandidate(cand, false) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Strategy Perf", fontSize = 11.sp, color = lab.tokyoPurple) }
+                    }
+                }
+            }
+        }
     }
 }

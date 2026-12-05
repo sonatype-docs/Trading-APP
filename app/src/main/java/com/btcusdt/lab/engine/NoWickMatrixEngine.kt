@@ -97,13 +97,13 @@ object NoWickMatrixEngine {
         val low: DoubleArray,
         val close: DoubleArray,
         val startDayKey: IntArray,
-        val startMinIst: IntArray,
-        val startDow: IntArray,
+        val startMinIst: ShortArray,
+        val startDow: ByteArray,
         val closeDayKey: IntArray,
-        val closeMinIst: IntArray,
-        val closeDow: IntArray,
-        val endMinus1MinIst: IntArray,
-        val endMinus1Dow: IntArray
+        val closeMinIst: ShortArray,
+        val closeDow: ByteArray,
+        val endMinus1MinIst: ShortArray,
+        val endMinus1Dow: ByteArray
     ) {
         val size: Int get() = openMs.size
         private val emaCache = ConcurrentHashMap<Int, DoubleArray>()
@@ -170,13 +170,13 @@ object NoWickMatrixEngine {
                 val low = DoubleArray(n)
                 val close = DoubleArray(n)
                 val startDay = IntArray(n)
-                val startMin = IntArray(n)
-                val startDow = IntArray(n)
+                val startMin = ShortArray(n)
+                val startDow = ByteArray(n)
                 val closeDay = IntArray(n)
-                val closeMin = IntArray(n)
-                val closeDow = IntArray(n)
-                val endM1Min = IntArray(n)
-                val endM1Dow = IntArray(n)
+                val closeMin = ShortArray(n)
+                val closeDow = ByteArray(n)
+                val endM1Min = ShortArray(n)
+                val endM1Dow = ByteArray(n)
 
                 val stepMs = stepMinutes.coerceAtLeast(1) * 60_000L
                 val istOffsetMs = 19_800_000L
@@ -193,19 +193,19 @@ object NoWickMatrixEngine {
                     val ts = t + istOffsetMs
                     val sd = Math.floorDiv(ts, dayMs).toInt()
                     startDay[i] = sd
-                    startMin[i] = (Math.floorMod(ts, dayMs) / 60_000L).toInt()
-                    startDow[i] = Math.floorMod(sd.toLong() + 4L, 7L).toInt() + 1
+                    startMin[i] = (Math.floorMod(ts, dayMs) / 60_000L).toInt().toShort()
+                    startDow[i] = (Math.floorMod(sd.toLong() + 4L, 7L).toInt() + 1).toByte()
 
                     val tc = t + stepMs + istOffsetMs
                     val cd = Math.floorDiv(tc, dayMs).toInt()
                     closeDay[i] = cd
-                    closeMin[i] = (Math.floorMod(tc, dayMs) / 60_000L).toInt()
-                    closeDow[i] = Math.floorMod(cd.toLong() + 4L, 7L).toInt() + 1
+                    closeMin[i] = (Math.floorMod(tc, dayMs) / 60_000L).toInt().toShort()
+                    closeDow[i] = (Math.floorMod(cd.toLong() + 4L, 7L).toInt() + 1).toByte()
 
                     val tm1 = t + stepMs - 1L + istOffsetMs
                     val m1d = Math.floorDiv(tm1, dayMs)
-                    endM1Min[i] = (Math.floorMod(tm1, dayMs) / 60_000L).toInt()
-                    endM1Dow[i] = Math.floorMod(m1d + 4L, 7L).toInt() + 1
+                    endM1Min[i] = (Math.floorMod(tm1, dayMs) / 60_000L).toInt().toShort()
+                    endM1Dow[i] = (Math.floorMod(m1d + 4L, 7L).toInt() + 1).toByte()
                 }
                 return PreparedStepSeries(
                     stepMinutes = stepMinutes,
@@ -311,13 +311,13 @@ object NoWickMatrixEngine {
                 }
 
                 val startDay = IntArray(n)
-                val startMin = IntArray(n)
-                val startDow = IntArray(n)
+                val startMin = ShortArray(n)
+                val startDow = ByteArray(n)
                 val closeDay = IntArray(n)
-                val closeMin = IntArray(n)
-                val closeDow = IntArray(n)
-                val endM1Min = IntArray(n)
-                val endM1Dow = IntArray(n)
+                val closeMin = ShortArray(n)
+                val closeDow = ByteArray(n)
+                val endM1Min = ShortArray(n)
+                val endM1Dow = ByteArray(n)
                 val istOffsetMs = 19_800_000L
                 val dayMs = 86_400_000L
                 for (i in 0 until n) {
@@ -325,19 +325,19 @@ object NoWickMatrixEngine {
                     val ts = t + istOffsetMs
                     val sd = Math.floorDiv(ts, dayMs).toInt()
                     startDay[i] = sd
-                    startMin[i] = (Math.floorMod(ts, dayMs) / 60_000L).toInt()
-                    startDow[i] = Math.floorMod(sd.toLong() + 4L, 7L).toInt() + 1
+                    startMin[i] = (Math.floorMod(ts, dayMs) / 60_000L).toInt().toShort()
+                    startDow[i] = (Math.floorMod(sd.toLong() + 4L, 7L).toInt() + 1).toByte()
 
                     val tc = t + bucketMs + istOffsetMs
                     val cd = Math.floorDiv(tc, dayMs).toInt()
                     closeDay[i] = cd
-                    closeMin[i] = (Math.floorMod(tc, dayMs) / 60_000L).toInt()
-                    closeDow[i] = Math.floorMod(cd.toLong() + 4L, 7L).toInt() + 1
+                    closeMin[i] = (Math.floorMod(tc, dayMs) / 60_000L).toInt().toShort()
+                    closeDow[i] = (Math.floorMod(cd.toLong() + 4L, 7L).toInt() + 1).toByte()
 
                     val tm1 = t + bucketMs - 1L + istOffsetMs
                     val m1d = Math.floorDiv(tm1, dayMs)
-                    endM1Min[i] = (Math.floorMod(tm1, dayMs) / 60_000L).toInt()
-                    endM1Dow[i] = Math.floorMod(m1d + 4L, 7L).toInt() + 1
+                    endM1Min[i] = (Math.floorMod(tm1, dayMs) / 60_000L).toInt().toShort()
+                    endM1Dow[i] = (Math.floorMod(m1d + 4L, 7L).toInt() + 1).toByte()
                 }
                 return PreparedStepSeries(
                     stepMinutes = safeStep,
@@ -864,7 +864,10 @@ object NoWickMatrixEngine {
         var worstAdverseHigh = Double.NEGATIVE_INFINITY
         var worstAdverseLow = Double.POSITIVE_INFINITY
         val wickTol = p.wickTicks * MIN_TICK
-        val costPerTrade = cfg.riskUsdt * (cfg.commissionPercent * 2.0 / 100.0) + cfg.slippageTicks * MIN_TICK
+        val spreadPts = cfg.spreadPoints.coerceAtLeast(0.0)
+        val commRate = cfg.commissionPercent * 2.0 / 100.0
+        val slipCost = cfg.slippageTicks * MIN_TICK
+        fun tradeCost(qty: Double, entryPrice: Double): Double = qty * entryPrice * commRate + slipCost + spreadPts * qty
 
         val allowedDaysMask = BooleanArray(8)
         for (ch in p.days) {
@@ -905,6 +908,21 @@ object NoWickMatrixEngine {
             }
         }
 
+        fun isAtrRegimeOk(idx: Int): Boolean {
+            if (!cfg.atrRegimeFilter) return true
+            val curAtr = atr[idx]
+            if (curAtr <= 0.0) return false
+            val win = 200
+            val lo = max(0, idx - win)
+            var countLe = 0
+            val total = idx - lo + 1
+            for (k in lo..idx) {
+                if (atr[k] <= curAtr) countLe++
+            }
+            val pct = (countLe * 100.0) / total.toDouble()
+            return pct >= cfg.atrMinPct && pct <= cfg.atrMaxPct
+        }
+
         val startIdx = max(25, 1)
         for (i in startIdx until barCount) {
             val dayKey = prep.startDayKey[i]
@@ -913,9 +931,9 @@ object NoWickMatrixEngine {
                 prevDayKey = dayKey
             }
 
-            val closeInSession = isTimeAllowed(prep.closeDow[i], prep.closeMinIst[i])
-            val closeEntryWindow = isTimeAllowed(prep.startDow[i], prep.startMinIst[i]) &&
-                isTimeAllowed(prep.endMinus1Dow[i], prep.endMinus1MinIst[i])
+            val closeInSession = isTimeAllowed(prep.closeDow[i].toInt(), prep.closeMinIst[i].toInt())
+            val closeEntryWindow = isTimeAllowed(prep.startDow[i].toInt(), prep.startMinIst[i].toInt()) &&
+                isTimeAllowed(prep.endMinus1Dow[i].toInt(), prep.endMinus1MinIst[i].toInt())
             val entryWindow = if (isTapMode) closeInSession else closeEntryWindow
 
             var closedOnThisBar = false
@@ -933,13 +951,13 @@ object NoWickMatrixEngine {
                     val outcome = if (prePos.beLocked) "BE" else "SL"
                     val pnl = if (prePos.beLocked) 0.0 else -cfg.riskUsdt
                     val adv = if (prePos.direction == 1) (prePos.entryPrice - worstAdverseLow) * prePos.qty else (worstAdverseHigh - prePos.entryPrice) * prePos.qty
-                    closed.add(ClosedNoWickTrade(p.id, prePos.entryMs, prep.openMs[i], prePos.entryPrice, activeStop, prePos.qty, prePos.direction, pnl, pnl - costPerTrade, outcome, max(0.0, adv), prePos.stopPrice, prePos.targetPrice))
+                    closed.add(ClosedNoWickTrade(p.id, prePos.entryMs, prep.openMs[i], prePos.entryPrice, activeStop, prePos.qty, prePos.direction, pnl, pnl - tradeCost(prePos.qty, prePos.entryPrice), outcome, max(0.0, adv), prePos.stopPrice, prePos.targetPrice))
                     openPos = null
                     closedOnThisBar = true
                 } else if (hitTp) {
                     val gain = abs(prePos.targetPrice - prePos.entryPrice) * prePos.qty
                     val adv = if (prePos.direction == 1) (prePos.entryPrice - worstAdverseLow) * prePos.qty else (worstAdverseHigh - prePos.entryPrice) * prePos.qty
-                    closed.add(ClosedNoWickTrade(p.id, prePos.entryMs, prep.openMs[i], prePos.entryPrice, prePos.targetPrice, prePos.qty, prePos.direction, gain, gain - costPerTrade, "TP", max(0.0, adv), prePos.stopPrice, prePos.targetPrice))
+                    closed.add(ClosedNoWickTrade(p.id, prePos.entryMs, prep.openMs[i], prePos.entryPrice, prePos.targetPrice, prePos.qty, prePos.direction, gain, gain - tradeCost(prePos.qty, prePos.entryPrice), "TP", max(0.0, adv), prePos.stopPrice, prePos.targetPrice))
                     openPos = null
                     closedOnThisBar = true
                 } else if (!prePos.beLocked && i > prePos.entryIdx && p.beR > 0.0) {
@@ -960,13 +978,13 @@ object NoWickMatrixEngine {
                     val outcome = if (prePos.beLocked) "BE" else "SL"
                     val pnl = if (prePos.beLocked) 0.0 else -cfg.riskUsdt
                     val adv = if (prePos.direction == 1) (prePos.entryPrice - worstAdverseLow) * prePos.qty else (worstAdverseHigh - prePos.entryPrice) * prePos.qty
-                    closed.add(ClosedNoWickTrade(p.id, prePos.entryMs, prep.openMs[i], prePos.entryPrice, activeStop, prePos.qty, prePos.direction, pnl, pnl - costPerTrade, outcome, max(0.0, adv), prePos.stopPrice, prePos.targetPrice))
+                    closed.add(ClosedNoWickTrade(p.id, prePos.entryMs, prep.openMs[i], prePos.entryPrice, activeStop, prePos.qty, prePos.direction, pnl, pnl - tradeCost(prePos.qty, prePos.entryPrice), outcome, max(0.0, adv), prePos.stopPrice, prePos.targetPrice))
                     openPos = null
                     closedOnThisBar = true
                 } else if (hitTp) {
                     val gain = abs(prePos.targetPrice - prePos.entryPrice) * prePos.qty
                     val adv = if (prePos.direction == 1) (prePos.entryPrice - worstAdverseLow) * prePos.qty else (worstAdverseHigh - prePos.entryPrice) * prePos.qty
-                    closed.add(ClosedNoWickTrade(p.id, prePos.entryMs, prep.openMs[i], prePos.entryPrice, prePos.targetPrice, prePos.qty, prePos.direction, gain, gain - costPerTrade, "TP", max(0.0, adv), prePos.stopPrice, prePos.targetPrice))
+                    closed.add(ClosedNoWickTrade(p.id, prePos.entryMs, prep.openMs[i], prePos.entryPrice, prePos.targetPrice, prePos.qty, prePos.direction, gain, gain - tradeCost(prePos.qty, prePos.entryPrice), "TP", max(0.0, adv), prePos.stopPrice, prePos.targetPrice))
                     openPos = null
                     closedOnThisBar = true
                 } else if (!prePos.beLocked && i > prePos.entryIdx && p.beR > 0.0) {
@@ -978,7 +996,7 @@ object NoWickMatrixEngine {
             }
 
             // 2. Retest & Fill Check
-            val dailyRoom = entryWindow && (p.cap == 0 || (isTapMode && prep.closeDayKey[i] != dayKey) || tradesToday < p.cap)
+            val dailyRoom = entryWindow && isAtrRegimeOk(i - 1) && (p.cap == 0 || (isTapMode && prep.closeDayKey[i] != dayKey) || tradesToday < p.cap)
             if (isTapMode) {
                 // Tap-level orders were armed on bar (i-1) using prior bar filters & ATR (Pine lines 162-184)
                 val prevLong = allowLongAt(i - 1)
@@ -1004,8 +1022,10 @@ object NoWickMatrixEngine {
                     if (i > lvl.originIdx && prep.low[i] <= lvl.price && prep.high[i] >= lvl.price) {
                         val sideOk = if (lvl.direction == 1) prevLong && prevClose > lvl.price else prevShort && prevClose < lvl.price
                         if (openPos == null && !closedOnThisBar && dailyRoom && sideOk && prevAtr > 0.0) {
-                            val stopPrice = lvl.stop ?: roundTick(lvl.price - lvl.direction * prevAtr * p.stopAtr)
-                            val targetPrice = lvl.target ?: roundTick(lvl.price + lvl.direction * prevAtr * p.stopAtr * p.rr)
+                            val slDist = prevAtr * p.stopAtr + spreadPts
+                            val tpDist = slDist * p.rr
+                            val stopPrice = lvl.stop ?: roundTick(lvl.price - lvl.direction * slDist)
+                            val targetPrice = lvl.target ?: roundTick(lvl.price + lvl.direction * tpDist)
                             val riskPts = abs(lvl.price - stopPrice)
                             if (riskPts > MIN_TICK) {
                                 val qty = cfg.riskUsdt / riskPts
@@ -1040,7 +1060,7 @@ object NoWickMatrixEngine {
                                         worstAdverseLow = fmLow
                                         val sameMinStop = if (filled.direction == 1) fmLow <= stopPrice else fmHigh >= stopPrice
                                         if (sameMinStop) {
-                                            closed.add(ClosedNoWickTrade(p.id, filled.entryMs, minuteArchive.openMs[fillMinIdx], lvl.price, stopPrice, qty, filled.direction, -cfg.riskUsdt, -cfg.riskUsdt - costPerTrade, "SL", cfg.riskUsdt, stopPrice, targetPrice))
+                                            closed.add(ClosedNoWickTrade(p.id, filled.entryMs, minuteArchive.openMs[fillMinIdx], lvl.price, stopPrice, qty, filled.direction, -cfg.riskUsdt, -cfg.riskUsdt - tradeCost(qty, lvl.price), "SL", cfg.riskUsdt, stopPrice, targetPrice))
                                             openPos = null
                                             closedOnThisBar = true
                                         } else {
@@ -1054,13 +1074,13 @@ object NoWickMatrixEngine {
                                                 val postTp = if (filled.direction == 1) pmHigh >= targetPrice else pmLow <= targetPrice
                                                 if (postStop) {
                                                     val adv = if (filled.direction == 1) (lvl.price - worstAdverseLow) * qty else (worstAdverseHigh - lvl.price) * qty
-                                                    closed.add(ClosedNoWickTrade(p.id, filled.entryMs, minuteArchive.openMs[postIdx], lvl.price, stopPrice, qty, filled.direction, -cfg.riskUsdt, -cfg.riskUsdt - costPerTrade, "SL", max(0.0, adv), stopPrice, targetPrice))
+                                                    closed.add(ClosedNoWickTrade(p.id, filled.entryMs, minuteArchive.openMs[postIdx], lvl.price, stopPrice, qty, filled.direction, -cfg.riskUsdt, -cfg.riskUsdt - tradeCost(qty, lvl.price), "SL", max(0.0, adv), stopPrice, targetPrice))
                                                     openPos = null
                                                     closedOnThisBar = true
                                                 } else if (postTp) {
                                                     val gain = abs(targetPrice - lvl.price) * qty
                                                     val adv = if (filled.direction == 1) (lvl.price - worstAdverseLow) * qty else (worstAdverseHigh - lvl.price) * qty
-                                                    closed.add(ClosedNoWickTrade(p.id, filled.entryMs, minuteArchive.openMs[postIdx], lvl.price, targetPrice, qty, filled.direction, gain, gain - costPerTrade, "TP", max(0.0, adv), stopPrice, targetPrice))
+                                                    closed.add(ClosedNoWickTrade(p.id, filled.entryMs, minuteArchive.openMs[postIdx], lvl.price, targetPrice, qty, filled.direction, gain, gain - tradeCost(qty, lvl.price), "TP", max(0.0, adv), stopPrice, targetPrice))
                                                     openPos = null
                                                     closedOnThisBar = true
                                                 }
@@ -1070,7 +1090,7 @@ object NoWickMatrixEngine {
                                     } else {
                                         val sameBarStop = if (filled.direction == 1) prep.low[i] <= stopPrice else prep.high[i] >= stopPrice
                                         if (sameBarStop) {
-                                            closed.add(ClosedNoWickTrade(p.id, filled.entryMs, prep.openMs[i], lvl.price, stopPrice, qty, filled.direction, -cfg.riskUsdt, -cfg.riskUsdt - costPerTrade, "SL", cfg.riskUsdt, stopPrice, targetPrice))
+                                            closed.add(ClosedNoWickTrade(p.id, filled.entryMs, prep.openMs[i], lvl.price, stopPrice, qty, filled.direction, -cfg.riskUsdt, -cfg.riskUsdt - tradeCost(qty, lvl.price), "SL", cfg.riskUsdt, stopPrice, targetPrice))
                                             openPos = null
                                             closedOnThisBar = true
                                         }
@@ -1080,7 +1100,7 @@ object NoWickMatrixEngine {
                                     // never award same-bar TP because bar extremes may be pre-fill.
                                     val sameBarStop = if (filled.direction == 1) prep.low[i] <= stopPrice else prep.high[i] >= stopPrice
                                     if (sameBarStop) {
-                                        closed.add(ClosedNoWickTrade(p.id, filled.entryMs, prep.openMs[i], lvl.price, stopPrice, qty, filled.direction, -cfg.riskUsdt, -cfg.riskUsdt - costPerTrade, "SL", cfg.riskUsdt, stopPrice, targetPrice))
+                                        closed.add(ClosedNoWickTrade(p.id, filled.entryMs, prep.openMs[i], lvl.price, stopPrice, qty, filled.direction, -cfg.riskUsdt, -cfg.riskUsdt - tradeCost(qty, lvl.price), "SL", cfg.riskUsdt, stopPrice, targetPrice))
                                         openPos = null
                                         closedOnThisBar = true
                                     }
@@ -1117,8 +1137,10 @@ object NoWickMatrixEngine {
 
                 if (bestCloseCandidate != null && openPos == null && !closedOnThisBar && curAtr > 0.0) {
                     val entryPrice = prep.close[i]
-                    val stopPrice = roundTick(entryPrice - bestCloseCandidate.direction * curAtr * p.stopAtr)
-                    val targetPrice = roundTick(entryPrice + bestCloseCandidate.direction * curAtr * p.stopAtr * p.rr)
+                    val slDist = curAtr * p.stopAtr + spreadPts
+                    val tpDist = slDist * p.rr
+                    val stopPrice = roundTick(entryPrice - bestCloseCandidate.direction * slDist)
+                    val targetPrice = roundTick(entryPrice + bestCloseCandidate.direction * tpDist)
                     val riskPts = abs(entryPrice - stopPrice)
                     if (riskPts > MIN_TICK) {
                         val qty = cfg.riskUsdt / riskPts
@@ -1520,6 +1542,8 @@ object NoWickMatrixEngine {
         return picked
     }
 
+    private val largeSeriesEvalLock = Any()
+
     fun evaluatePresetFullLegs(
         hourlyCandles: List<Candle>,
         preset: NoWickPresetParams,
@@ -1528,9 +1552,11 @@ object NoWickMatrixEngine {
         minuteArchive: PackedMinuteArchive? = null
     ): List<RawTradeLeg> {
         if (minuteArchive != null && minuteArchive.size >= 40) {
-            val prep = PreparedStepSeries.fromPackedMinutes(minuteArchive, preset.step)
-            if (prep.size < preset.directionEma + 5) return emptyList()
-            return simulateTrades(prep, preset, cfg, minuteArchive = minuteArchive).map { toRawLeg(it) }
+            return synchronized(largeSeriesEvalLock) {
+                val prep = PreparedStepSeries.fromPackedMinutes(minuteArchive, preset.step)
+                if (prep.size < preset.directionEma + 5) emptyList()
+                else simulateTrades(prep, preset, cfg, minuteArchive = minuteArchive).map { toRawLeg(it) }
+            }
         }
         val aggCache = ConcurrentHashMap<Int, List<Candle>>()
         val bars = resolveBarsForStep(preset.step, hourlyCandles, barsByStep, aggCache)
@@ -1552,9 +1578,11 @@ object NoWickMatrixEngine {
         val aggCache = ConcurrentHashMap<Int, List<Candle>>()
         val trades = presets.flatMap { p ->
             if (minuteArchive != null && minuteArchive.size >= 40) {
-                val prep = PreparedStepSeries.fromPackedMinutes(minuteArchive, p.step)
-                if (prep.size < p.directionEma + 5) emptyList()
-                else simulateTrades(prep, p, cfg, minuteArchive = minuteArchive)
+                synchronized(largeSeriesEvalLock) {
+                    val prep = PreparedStepSeries.fromPackedMinutes(minuteArchive, p.step)
+                    if (prep.size < p.directionEma + 5) emptyList()
+                    else simulateTrades(prep, p, cfg, minuteArchive = minuteArchive)
+                }
             } else {
                 val bars = resolveBarsForStep(p.step, hourlyCandles, barsByStep, aggCache)
                 if (bars.size < p.directionEma + 5) emptyList()
@@ -1741,10 +1769,12 @@ object NoWickMatrixEngine {
             "tradeDays" to p.days,
             "sessionLevelsOnly" to p.levelsOnly.toString(),
             "maxUntappedLevelsInput" to p.levels.toString(),
-            "wickToleranceTicksInput" to p.wickTicks.toString()
+            "wickToleranceTicksInput" to p.wickTicks.toString(),
+            "chartTimeframeStep" to p.step.toString()
         )
-        val applied = PineInputParser.applyPineInputs(templateSource, values)
-        return if (applied.contains("chartTimeframeStep")) applied else "// @nw_step:${p.step}\n$applied"
+        val cleaned = templateSource.replace(Regex("^//\\s*@nw_step:\\d+\\s*\\r?\\n"), "")
+        val applied = PineInputParser.applyPineInputs(cleaned, values)
+        return "// @nw_step:${p.step}\n$applied"
     }
 
     fun buildCombinedPineCode(combined: CombinedPresetResult, cfg: NoWickSearchConfig): String {
@@ -1853,7 +1883,7 @@ object NoWickMatrixEngine {
             return listOf(
                 NoWickPresetParams(
                     id = titleName.take(12),
-                    step = metaStep ?: inputs["chartTimeframeStep"]?.toIntOrNull() ?: 15,
+                    step = metaStep ?: inputs["nw_step"]?.toIntOrNull() ?: inputs["chartTimeframeStep"]?.toIntOrNull() ?: 15,
                     mode = inputs["entryMode"] ?: "Tap level",
                     startHour = sh,
                     endHour = eh,

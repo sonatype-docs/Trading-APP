@@ -161,6 +161,23 @@ data class LabUiState(
     // Optimizer Matrix
     val optimizerCandidates: List<OptimizerCandidate> = emptyList(),
     val selectedOptimizerIndex: Int = 0,
+    val fourZoneMatrixConfig: com.btcusdt.lab.model.FourZoneMatrixConfig = com.btcusdt.lab.model.FourZoneMatrixConfig(),
+    val fourZoneLiveCandidates: List<OptimizerCandidate> = emptyList(),
+    val isRunningFourZoneMatrix: Boolean = false,
+    val fourZoneMatrixProgress: Float = 0f,
+    val fourZoneMatrixStatus: String = "",
+    // EMA Sweep Trail Matrix
+    val sweepMatrixConfig: com.btcusdt.lab.model.SweepMatrixConfig = com.btcusdt.lab.model.SweepMatrixConfig(),
+    val sweepMatrixResults: List<com.btcusdt.lab.model.SweepCandidateResult> = emptyList(),
+    val isRunningSweepMatrix: Boolean = false,
+    val sweepMatrixProgress: Float = 0f,
+    val sweepMatrixStatus: String = "",
+    // AI Assistant (Auditor & Pine Generator)
+    val aiBusy: Boolean = false,
+    val aiReportTitle: String = "",
+    val aiReportText: String = "",
+    val aiReportProvider: String = "",
+    val showAiDialog: Boolean = false,
 
     // Research Lab
     val researchConfig: FourZoneConfig = FourZoneConfig(name = "Custom Research Variant"),
@@ -172,6 +189,11 @@ data class LabUiState(
     val isRunningHeatmap: Boolean = false,
     val baselineP05Stats: StrategyStats? = null,
     val baselineBeOffStats: StrategyStats? = null,
+
+    // Unified Matrix Lab + Run Cache
+    val selectedMatrixScript: com.btcusdt.lab.model.MatrixScriptOption = com.btcusdt.lab.model.MatrixScriptOption.NO_WICK,
+    val matrixRunLogs: List<com.btcusdt.lab.model.MatrixRunLogEntry> = emptyList(),
+    val lastMatrixCacheHit: Boolean = false,
 
     // No-Wick Matrix
     val noWickBenchmarks: List<NoWickBenchmarkRecord> = emptyList(),
@@ -334,7 +356,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var archive5mCache: List<Candle> = emptyList()
     private var archive3mCache: List<Candle> = emptyList()
     private var packedMinuteCache: com.btcusdt.lab.model.PackedMinuteArchive? = null
+    private var xauPackedMinuteCache: com.btcusdt.lab.model.PackedMinuteArchive? = null
+    private var xauHourlyCache: List<Candle> = emptyList()
+    private var symbolSwitchJob: Job? = null
     private var minuteArchiveSyncJob: Job? = null
+    private var lastAlertedAutoEventKey: String? = null
 
     private fun mergeSortedCandles(archive: List<Candle>, live: List<Candle>): List<Candle> {
         if (archive.isEmpty()) return live
@@ -412,16 +438,86 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun syncMinuteArchiveNow() {
         if (minuteArchiveSyncJob?.isActive == true) return
         minuteArchiveSyncJob = viewModelScope.launch {
-            ensurePackedMinuteForMatrix()
+            ensurePackedMinuteForSymbol(_uiState.value.activeSymbol)
         }
+    }
+
+    private suspend fun ensurePackedMinuteForSymbol(
+        symbol: MarketSymbol,
+        onStatus: (String) -> Unit = {}
+    ): com.btcusdt.lab.model.PackedMinuteArchive? {
+        if (symbol != MarketSymbol.XAUUSD) {
+            return ensurePackedMinuteForMatrix(onStatus)
+        }
+        xauPackedMinuteCache?.takeIf { it.size >= 40 }?.let { cached ->
+            _uiState.update {
+                if (it.activeSymbol == MarketSymbol.XAUUSD) {
+                    it.copy(
+                        minuteArchiveBarsCount = cached.size,
+                        minuteArchiveStartMs = cached.firstMs,
+                        minuteArchiveEndMs = cached.lastMs,
+                        isSyncingMinuteArchive = false,
+                        minuteArchiveStatus = "${cached.size} XAU 1M bars ready (Dukascopy 5Y)"
+                    )
+                } else it
+            }
+            return cached
+        }
+        _uiState.update {
+            it.copy(isSyncingMinuteArchive = true, minuteArchiveStatus = "Loading 5Y XAUUSD 1M archive (Dukascopy)…")
+        }
+        val loaded = runCatching {
+            loader.loadOrFetchXauUsd5YearArchive(yearsBack = 5) { _, msg ->
+                onStatus(msg)
+                _uiState.update { it.copy(minuteArchiveStatus = msg) }
+            }
+        }.onFailure { err ->
+            if (err is kotlinx.coroutines.CancellationException) throw err
+            _uiState.update {
+                it.copy(isSyncingMinuteArchive = false, minuteArchiveStatus = "XAU 1M archive error: ${err.message}")
+            }
+        }.getOrNull()
+        if (loaded != null && loaded.size >= 40) {
+            xauPackedMinuteCache = loaded
+            _uiState.update {
+                if (it.activeSymbol == MarketSymbol.XAUUSD) {
+                    it.copy(
+                        minuteArchiveBarsCount = loaded.size,
+                        minuteArchiveStartMs = loaded.firstMs,
+                        minuteArchiveEndMs = loaded.lastMs,
+                        isSyncingMinuteArchive = false,
+                        minuteArchiveStatus = "${loaded.size} XAU 1M bars synced (Dukascopy 5Y)"
+                    )
+                } else it.copy(isSyncingMinuteArchive = false)
+            }
+            return loaded
+        }
+        _uiState.update { it.copy(isSyncingMinuteArchive = false) }
+        return null
+    }
+
+    private suspend fun ensureHourlyForSymbol(
+        symbol: MarketSymbol,
+        minuteArch: com.btcusdt.lab.model.PackedMinuteArchive?
+    ): List<Candle> {
+        if (symbol != MarketSymbol.XAUUSD) return _uiState.value.hourlyCandles
+        if (xauHourlyCache.isNotEmpty()) return xauHourlyCache
+        val arch = minuteArch ?: ensurePackedMinuteForSymbol(MarketSymbol.XAUUSD) ?: return emptyList()
+        if (arch.size == 0) return emptyList()
+        val hourly = withContext(Dispatchers.Default) {
+            com.btcusdt.lab.engine.StrategyAnalyticsHelpers.aggregatePackedToHourly(arch)
+        }
+        xauHourlyCache = hourly
+        return hourly
     }
 
     private suspend fun ensureMatrixArchivesFor(
         params: List<com.btcusdt.lab.model.NoWickPresetParams>,
+        symbol: MarketSymbol = _uiState.value.activeSymbol,
         onStatus: (String) -> Unit = {}
     ): Pair<Map<Int, List<Candle>>, com.btcusdt.lab.model.PackedMinuteArchive?> {
-        val minuteArch = ensurePackedMinuteForMatrix(onStatus)
-        if (minuteArch != null && minuteArch.size >= 2_400_000) {
+        val minuteArch = ensurePackedMinuteForSymbol(symbol, onStatus)
+        if (symbol == MarketSymbol.XAUUSD || (minuteArch != null && minuteArch.size >= 2_400_000)) {
             return emptyMap<Int, List<Candle>>() to minuteArch
         }
         val steps = params.map { it.step }.toSet()
@@ -442,7 +538,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return buildMatrixBarsByStep() to minuteArch
     }
 
+    private val matrixRunCache by lazy { com.btcusdt.lab.data.MatrixRunCache(getApplication()) }
+
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            val logs = matrixRunCache.listRuns()
+            _uiState.update { it.copy(matrixRunLogs = logs) }
+        }
         bootRepositoryData()
         startAutoRefreshLoop()
     }
@@ -1460,6 +1562,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectMarketSymbol(symbol: MarketSymbol, openChartAfter: Boolean = false) {
+        val prevSymbol = _uiState.value.activeSymbol
         val savedDrawings = loader.loadUserDrawings(symbol.symbol)
         val savedAlerts = loader.loadPriceAlerts(symbol.symbol)
         _uiState.update {
@@ -1476,6 +1579,152 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             selectTimeframe(_uiState.value.activeTimeframe)
         } else {
             syncDukascopyMarket(symbol, silent = false)
+        }
+        if (prevSymbol != symbol) {
+            switchMatrixAndStrategyForSymbol(symbol)
+        }
+    }
+
+    private fun switchMatrixAndStrategyForSymbol(symbol: MarketSymbol) {
+        symbolSwitchJob?.cancel()
+        symbolSwitchJob = viewModelScope.launch {
+            // 1. Load symbol-specific Matrix snapshot immediately
+            val snap = loader.loadMatrixSnapshot(symbol.symbol)
+            _uiState.update { cur ->
+                val msg = if (snap != null) {
+                    "Loaded ${snap.candidates.size} ${symbol.symbol} Matrix presets (${snap.combined.size} combined)"
+                } else {
+                    "No ${symbol.symbol} Matrix sweep yet — tap Run Matrix Sweep"
+                }
+                cur.copy(
+                    noWickCandidates = snap?.candidates ?: emptyList(),
+                    noWickStability = snap?.stability ?: emptyList(),
+                    combinedPresets = snap?.combined ?: emptyList(),
+                    forwardTestResult = null,
+                    matrixStatusMessage = msg
+                )
+            }
+            // 2. Ensure 5Y 1M archive for this symbol & re-evaluate active scripts
+            val minuteArch = ensurePackedMinuteForSymbol(symbol)
+            val symHourly = ensureHourlyForSymbol(symbol, minuteArch)
+            val stNow = _uiState.value
+            if (stNow.activeSymbol != symbol) return@launch
+            val visibleScripts = stNow.chartScripts.filter { it.kind == "strategy" && it.visible }
+            if (visibleScripts.isEmpty()) return@launch
+
+            val updatedScripts = stNow.chartScripts.map { script ->
+                if (script.kind != "strategy" || !script.visible) return@map script
+                val mParams = script.matrixParams.ifEmpty {
+                    NoWickMatrixEngine.parsePresetParamsFromPine(script.pineCode)
+                }
+                if (mParams.isNotEmpty()) {
+                    val risk = NoWickMatrixEngine.parseRiskFromPine(script.pineCode, stNow.noWickSearchConfig.riskUsdt)
+                    val isSingle = NoWickMatrixEngine.parseCombinedSingleModeFromPine(script.pineCode)
+                    val evalCfg = stNow.noWickSearchConfig.copy(riskUsdt = risk)
+                    val (pos, openCnt, rawLegs, stats) = withContext(Dispatchers.Default) {
+                        val rl = NoWickMatrixEngine.evaluateCombinedFullLegs(
+                            symHourly,
+                            mParams,
+                            evalCfg,
+                            singleMode = isSingle,
+                            minuteArchive = minuteArch
+                        )
+                        val (p, oc) = TradeAccounting.groupPositions(rl)
+                        val s = TradeAccounting.computeStats(
+                            p,
+                            includedZones = setOf("A", "B", "C", "D"),
+                            openPositions = oc,
+                            archiveStartMs = minuteArch?.firstMs ?: 0L,
+                            archiveEndMs = minuteArch?.lastMs ?: 0L
+                        )
+                        Quadruple(p, oc, rl, s)
+                    }
+                    script.copy(
+                        positions = pos,
+                        openLegs = rawLegs.filter { !it.isClosed },
+                        stats = stats,
+                        boxes = emptyList(),
+                        plans = emptyList(),
+                        isMatrixPreset = true,
+                        matrixParams = mParams
+                    )
+                } else if (symbol == MarketSymbol.XAUUSD && script.template == StrategyPresetTemplate.XAU_1400_FIB && minuteArch != null) {
+                    val payload = withContext(Dispatchers.Default) {
+                        Xau1400FibEngine.simulate(minuteArch, riskUsdt = stNow.editorConfig.riskUsdt)
+                    }
+                    val (pos, openCnt) = TradeAccounting.groupPositions(payload.rawLegs)
+                    val stats = TradeAccounting.computeStats(
+                        pos,
+                        includedZones = setOf("A", "B", "C", "D"),
+                        openPositions = openCnt,
+                        brokerEngineDrawdown = payload.brokerEngineDrawdown,
+                        archiveStartMs = minuteArch.firstMs,
+                        archiveEndMs = minuteArch.lastMs
+                    )
+                    script.copy(
+                        positions = pos,
+                        openLegs = payload.rawLegs.filter { !it.isClosed },
+                        boxes = payload.boxes,
+                        plans = payload.plans,
+                        stats = stats
+                    )
+                } else if (symbol == MarketSymbol.XAUUSD && script.template == StrategyPresetTemplate.IST_GOLD_FIB_SBM && minuteArch != null) {
+                    val payload = withContext(Dispatchers.Default) {
+                        IstGoldFibSbmEngine.simulate(minuteArch, pineCode = script.pineCode)
+                    }
+                    val (pos, openCnt) = TradeAccounting.groupPositions(payload.rawLegs)
+                    val stats = TradeAccounting.computeStats(
+                        pos,
+                        includedZones = setOf("A", "B", "C", "D"),
+                        openPositions = openCnt,
+                        brokerEngineDrawdown = payload.brokerEngineDrawdown,
+                        archiveStartMs = minuteArch.firstMs,
+                        archiveEndMs = minuteArch.lastMs
+                    )
+                    script.copy(
+                        positions = pos,
+                        openLegs = payload.rawLegs.filter { !it.isClosed },
+                        boxes = payload.boxes,
+                        plans = payload.plans,
+                        stats = stats
+                    )
+                } else if (symbol == MarketSymbol.BTCUSDT && script.template != null && script.template != StrategyPresetTemplate.XAU_1400_FIB && script.template != StrategyPresetTemplate.IST_GOLD_FIB_SBM) {
+                    val tmplCfg = configForTemplate(script.template)
+                    val payload = if (script.template == StrategyPresetTemplate.SELECTED_PARTIAL && selectedPayloadCache != null) {
+                        selectedPayloadCache!!
+                    } else {
+                        withContext(Dispatchers.Default) { StrategySimulator.runFourZone(symHourly, tmplCfg) }
+                    }
+                    val (liveBoxes, livePlans, liveLegs) = withContext(Dispatchers.Default) {
+                        StrategySimulator.buildLiveSessionOverlays(
+                            hourlyCandles = symHourly.takeLast(1200),
+                            existingBoxes = payload.boxes,
+                            existingPlans = payload.plans,
+                            existingLegs = payload.rawLegs,
+                            config = tmplCfg
+                        )
+                    }
+                    val (pos, openCnt) = TradeAccounting.groupPositions(liveLegs)
+                    val stats = TradeAccounting.computeStats(
+                        pos,
+                        includedZones = stNow.includedZones,
+                        openPositions = openCnt,
+                        brokerEngineDrawdown = payload.brokerEngineDrawdown
+                    )
+                    script.copy(
+                        boxes = liveBoxes,
+                        plans = livePlans,
+                        positions = pos,
+                        openLegs = liveLegs.filter { !it.isClosed },
+                        stats = stats
+                    )
+                } else {
+                    script
+                }
+            }
+            if (_uiState.value.activeSymbol == symbol) {
+                syncStateFromVisibleScripts(updatedScripts, _uiState.value)
+            }
         }
     }
 
@@ -2013,6 +2262,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 snackbarMessage = "Selected '${script.name}'"
             )
         }
+        if (NoWickMatrixEngine.parsePresetParamsFromPine(script.code).isNotEmpty()) {
+            selectScriptForStatsAndChart("custom:${script.id}")
+        }
     }
 
     fun addCustomPineScript(name: String, kind: String, code: String, subtitle: String = "Custom Pine v6 script") {
@@ -2192,6 +2444,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             runCatching {
+                val activeMatrixCode = PineInputParser.applyPineInputs(st.savedPineCode, st.pineInputValues)
+                val activeMatrixParams = if (st.isCustomMatrixApplied || st.activeCustomScriptId != null) {
+                    NoWickMatrixEngine.parsePresetParamsFromPine(activeMatrixCode)
+                } else emptyList()
+
                 if (st.activeCustomScriptId == null && (tmpl == StrategyPresetTemplate.XAU_1400_FIB || tmpl == StrategyPresetTemplate.IST_GOLD_FIB_SBM)) {
                     val xauArchive = loader.loadOrFetchXauUsd5YearArchive(yearsBack = 5) { p, msg ->
                         _uiState.update { it.copy(strategyRunProgress = p * 0.6f, strategyRunMessage = msg) }
@@ -2307,10 +2564,111 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             snackbarMessage = "${tmpl.title}: ${stats.closedPositions} trades (${xauArchive.size} bars)"
                         )
                     }
+                } else if (activeMatrixParams.isNotEmpty()) {
+                    val risk = NoWickMatrixEngine.parseRiskFromPine(activeMatrixCode, st.noWickSearchConfig.riskUsdt)
+                    val isSingle = NoWickMatrixEngine.parseCombinedSingleModeFromPine(activeMatrixCode)
+                    val evalCfg = st.noWickSearchConfig.copy(riskUsdt = risk)
+                    val sym = st.activeSymbol
+                    val (barsByStep, minuteArch) = ensureMatrixArchivesFor(activeMatrixParams, sym) { msg ->
+                        _uiState.update { it.copy(strategyRunMessage = msg) }
+                    }
+                    val symHourly = ensureHourlyForSymbol(sym, minuteArch)
+                    val (positions, openCnt, rawLegs, stats) = withContext(Dispatchers.Default) {
+                        val rl = NoWickMatrixEngine.evaluateCombinedFullLegs(
+                            symHourly,
+                            activeMatrixParams,
+                            evalCfg,
+                            barsByStep = barsByStep,
+                            singleMode = isSingle,
+                            minuteArchive = minuteArch
+                        )
+                        val (p, oc) = TradeAccounting.groupPositions(rl)
+                        val s = TradeAccounting.computeStats(p, includedZones = setOf("A", "B", "C", "D"), openPositions = oc)
+                        Quadruple(p, oc, rl, s)
+                    }
+                    val title = PineInputParser.pineTitle(activeMatrixCode).name.ifBlank {
+                        activeMatrixParams.firstOrNull()?.id ?: cfg.name
+                    }
+                    val modeTag = if (isSingle) "single" else "independent"
+                    val subtitle = if (activeMatrixParams.size == 1) {
+                        activeMatrixParams.first().label
+                    } else {
+                        "${activeMatrixParams.size} sleeves • $modeTag • risk $${risk.toInt()}"
+                    }
+                    val scriptId = st.activeCustomScriptId?.let { "custom_$it" } ?: "matrix_${activeMatrixParams.first().id}"
+                    _uiState.update { cur ->
+                        val att = ChartScriptAttachment(
+                            id = scriptId,
+                            name = title,
+                            subtitle = subtitle,
+                            kind = "strategy",
+                            pineCode = activeMatrixCode,
+                            visible = true,
+                            showStats = true,
+                            showBoxes = false,
+                            positions = positions,
+                            openLegs = rawLegs.filter { !it.isClosed },
+                            stats = stats,
+                            customScriptId = st.activeCustomScriptId,
+                            isMatrixPreset = true,
+                            matrixParams = activeMatrixParams
+                        )
+                        val updatedList = cur.chartScripts
+                            .filterNot { it.id == scriptId || (st.activeCustomScriptId != null && it.customScriptId == st.activeCustomScriptId) }
+                            .map { if (it.kind == "strategy") it.copy(visible = false) else it } + att
+                        loader.saveChartScriptsState(updatedList)
+                        val visStrat = updatedList.filter { it.kind == "strategy" && it.visible }
+                        val combinedPos = visStrat.flatMap { it.positions }.sortedBy { it.exitMs }
+                        val combinedOpen = visStrat.flatMap { it.openLegs }
+                        val combinedStats = TradeAccounting.computeStats(
+                            allPositions = combinedPos,
+                            includedZones = cur.includedZones,
+                            openPositions = combinedOpen.size
+                        )
+                        cur.copy(
+                            isRunningStrategy = false,
+                            isCustomMatrixApplied = true,
+                            strategyRunProgress = 1f,
+                            strategyRunMessage = "Completed: ${stats.closedPositions} positions ($subtitle)",
+                            activeRunLabel = if (visStrat.size > 1) "${visStrat.size} Active Scripts ($title)" else title,
+                            savedPineCode = activeMatrixCode,
+                            boxes = emptyList(),
+                            plans = emptyList(),
+                            allPositions = combinedPos,
+                            openLegs = combinedOpen,
+                            openPositionsCount = combinedOpen.size,
+                            brokerEngineDrawdown = null,
+                            pinePlots = emptyList(),
+                            stats = combinedStats,
+                            chartScripts = updatedList,
+                            snackbarMessage = "Strategy run complete: ${stats.closedPositions} positions ($subtitle)"
+                        )
+                    }
                 } else if (useVm) {
-                    val scriptCode = PineInputParser.applyPineInputs(st.savedPineCode, st.pineInputValues)
-                    val candles = st.displayCandles.ifEmpty { st.hourlyCandles }
-                    val stepMin = st.activeTimeframe.minutes.coerceAtLeast(1)
+                    val scriptCode = activeMatrixCode
+                    val stepMin = activeMatrixParams.firstOrNull()?.step?.coerceAtLeast(1)
+                        ?: st.activeTimeframe.minutes.coerceAtLeast(1)
+                    val candles = if (activeMatrixParams.size == 1 && stepMin != st.activeTimeframe.minutes && stepMin < 60) {
+                        val (barsByStep, minuteArch) = ensureMatrixArchivesFor(activeMatrixParams)
+                        if (minuteArch != null && stepMin == 1) {
+                            (maxOf(0, minuteArch.size - 10_000) until minuteArch.size).map { idx ->
+                                Candle(
+                                    openTimeMs = minuteArch.openMs[idx],
+                                    open = minuteArch.openCents[idx] / 100.0,
+                                    high = minuteArch.highCents[idx] / 100.0,
+                                    low = minuteArch.lowCents[idx] / 100.0,
+                                    close = minuteArch.closeCents[idx] / 100.0,
+                                    volume = 0.0,
+                                    minutesCovered = 1,
+                                    isPartial = false
+                                )
+                            }
+                        } else {
+                            barsByStep[stepMin]?.takeLast(10_000) ?: st.displayCandles.ifEmpty { st.hourlyCandles }
+                        }
+                    } else {
+                        st.displayCandles.ifEmpty { st.hourlyCandles }
+                    }
                     var real10s: IntArray? = null
                     var realStart = 0L
                     if (useMag && candles.isNotEmpty() && stepMin == 1) {
@@ -2675,13 +3033,304 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Optimizer Actions ---
 
+    private var fourZoneMatrixJob: Job? = null
+
     fun selectOptimizerCandidate(index: Int) {
         _uiState.update { it.copy(selectedOptimizerIndex = index) }
+    }
+
+    fun updateFourZoneMatrixConfig(transform: (com.btcusdt.lab.model.FourZoneMatrixConfig) -> com.btcusdt.lab.model.FourZoneMatrixConfig) {
+        _uiState.update { it.copy(fourZoneMatrixConfig = transform(it.fourZoneMatrixConfig)) }
+    }
+
+    fun resetFourZoneMatrixConfig() {
+        _uiState.update { it.copy(fourZoneMatrixConfig = com.btcusdt.lab.model.FourZoneMatrixConfig()) }
+    }
+
+    fun runFourZoneMatrix(forceRerun: Boolean = false) {
+        val stateSnap = _uiState.value
+        val candles = stateSnap.hourlyCandles
+        if (candles.isEmpty()) {
+            _uiState.update { it.copy(snackbarMessage = "Load candle archive first before running Fib Matrix") }
+            return
+        }
+        fourZoneMatrixJob?.cancel()
+        val cfg = stateSnap.fourZoneMatrixConfig
+        val sym = stateSnap.activeSymbol.symbol
+        val archiveEndMs = candles.lastOrNull()?.openTimeMs ?: 0L
+        val sig = com.btcusdt.lab.data.MatrixRunCache.signatureFib(sym, archiveEndMs, cfg)
+        _uiState.update {
+            it.copy(
+                isRunningFourZoneMatrix = true,
+                fourZoneMatrixProgress = 0f,
+                fourZoneMatrixStatus = "Checking cache / starting Fib ABCD sweep..."
+            )
+        }
+        fourZoneMatrixJob = viewModelScope.launch {
+            try {
+                if (!forceRerun) {
+                    val cached = withContext(Dispatchers.IO) { matrixRunCache.loadFibRun(sig) }
+                    if (cached != null) {
+                        _uiState.update {
+                            it.copy(
+                                fourZoneLiveCandidates = cached,
+                                selectedOptimizerIndex = 0,
+                                isRunningFourZoneMatrix = false,
+                                fourZoneMatrixProgress = 1f,
+                                lastMatrixCacheHit = true,
+                                fourZoneMatrixStatus = "Cache hit: loaded ${cached.size} Fib presets immediately",
+                                snackbarMessage = "Cache hit! Loaded ${cached.size} Fib presets"
+                            )
+                        }
+                        return@launch
+                    }
+                }
+                val t0 = System.currentTimeMillis()
+                val results = withContext(Dispatchers.Default) {
+                    StrategySimulator.runFourZoneMatrixSweep(candles, cfg) { prog, msg ->
+                        _uiState.update { it.copy(fourZoneMatrixProgress = prog, fourZoneMatrixStatus = msg) }
+                    }
+                }
+                val logs = withContext(Dispatchers.IO) {
+                    matrixRunCache.saveFibRun(sig, sym, results.size, System.currentTimeMillis() - t0, results)
+                }
+                _uiState.update {
+                    it.copy(
+                        fourZoneLiveCandidates = results,
+                        selectedOptimizerIndex = 0,
+                        isRunningFourZoneMatrix = false,
+                        fourZoneMatrixProgress = 1f,
+                        lastMatrixCacheHit = false,
+                        matrixRunLogs = logs,
+                        fourZoneMatrixStatus = "Completed ${results.size} Fib presets",
+                        snackbarMessage = "Fib ABCD Matrix complete (${results.size} presets)"
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _uiState.update {
+                    it.copy(isRunningFourZoneMatrix = false, fourZoneMatrixStatus = "Sweep cancelled")
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isRunningFourZoneMatrix = false, fourZoneMatrixStatus = "Error: ${e.message}")
+                }
+            }
+        }
+    }
+
+    fun cancelFourZoneMatrix() {
+        fourZoneMatrixJob?.cancel()
+        _uiState.update { it.copy(isRunningFourZoneMatrix = false, fourZoneMatrixStatus = "Sweep cancelled") }
+    }
+
+    // --- EMA Sweep Trail Matrix Actions ---
+
+    private var sweepMatrixJob: Job? = null
+
+    fun updateSweepMatrixConfig(transform: (com.btcusdt.lab.model.SweepMatrixConfig) -> com.btcusdt.lab.model.SweepMatrixConfig) {
+        _uiState.update { it.copy(sweepMatrixConfig = transform(it.sweepMatrixConfig)) }
+    }
+
+    fun resetSweepMatrixConfig() {
+        _uiState.update { it.copy(sweepMatrixConfig = com.btcusdt.lab.model.SweepMatrixConfig()) }
+    }
+
+    fun runSweepMatrix(forceRerun: Boolean = false) {
+        val stateSnap = _uiState.value
+        val hourly = stateSnap.hourlyCandles
+        if (hourly.isEmpty()) {
+            _uiState.update { it.copy(snackbarMessage = "Load candle archive first") }
+            return
+        }
+        sweepMatrixJob?.cancel()
+        val cfg = stateSnap.sweepMatrixConfig
+        val sym = stateSnap.activeSymbol.symbol
+        val archiveEndMs = hourly.lastOrNull()?.openTimeMs ?: 0L
+        val sig = com.btcusdt.lab.data.MatrixRunCache.signatureSweep(sym, archiveEndMs, cfg)
+        _uiState.update {
+            it.copy(isRunningSweepMatrix = true, sweepMatrixProgress = 0f, sweepMatrixStatus = "Checking cache / starting EMA Sweep...")
+        }
+        sweepMatrixJob = viewModelScope.launch {
+            try {
+                if (!forceRerun) {
+                    val cached = withContext(Dispatchers.IO) { matrixRunCache.loadSweepRun(sig) }
+                    if (cached != null) {
+                        _uiState.update {
+                            it.copy(
+                                sweepMatrixResults = cached,
+                                isRunningSweepMatrix = false,
+                                sweepMatrixProgress = 1f,
+                                lastMatrixCacheHit = true,
+                                sweepMatrixStatus = "Cache hit: loaded ${cached.size} EMA Sweep presets immediately",
+                                snackbarMessage = "Cache hit! Loaded ${cached.size} EMA Sweep presets"
+                            )
+                        }
+                        return@launch
+                    }
+                }
+                val t0 = System.currentTimeMillis()
+                val results = withContext(Dispatchers.Default) {
+                    com.btcusdt.lab.engine.SweepMatrixEngine.runSweepMatrix(hourly, packedMinuteCache, cfg) { prog, msg ->
+                        _uiState.update { it.copy(sweepMatrixProgress = prog, sweepMatrixStatus = msg) }
+                    }
+                }
+                val logs = withContext(Dispatchers.IO) {
+                    matrixRunCache.saveSweepRun(sig, sym, results.size, System.currentTimeMillis() - t0, results)
+                }
+                _uiState.update {
+                    it.copy(
+                        sweepMatrixResults = results,
+                        isRunningSweepMatrix = false,
+                        sweepMatrixProgress = 1f,
+                        lastMatrixCacheHit = false,
+                        matrixRunLogs = logs,
+                        sweepMatrixStatus = "Completed ${results.size} EMA Sweep presets",
+                        snackbarMessage = "EMA Sweep Matrix complete (${results.size} presets)"
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _uiState.update { it.copy(isRunningSweepMatrix = false, sweepMatrixStatus = "Sweep cancelled") }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isRunningSweepMatrix = false, sweepMatrixStatus = "Error: ${e.message}") }
+            }
+        }
+    }
+
+    fun cancelSweepMatrix() {
+        sweepMatrixJob?.cancel()
+        _uiState.update { it.copy(isRunningSweepMatrix = false, sweepMatrixStatus = "Sweep cancelled") }
+    }
+
+    fun dismissAiDialog() {
+        _uiState.update { it.copy(showAiDialog = false) }
+    }
+
+    fun saveAiGeminiKey(key: String) {
+        val cfg = _uiState.value.mt5Config
+        viewModelScope.launch {
+            val res = metaApiClient.saveGeminiKey(cfg, key)
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (res.isSuccess) "Gemini API key saved on Mac bridge" else "Failed saving key: ${res.exceptionOrNull()?.message}"
+                )
+            }
+        }
+    }
+
+    fun auditCandidatesWithAi(source: String, candidates: org.json.JSONArray) {
+        val cfg = _uiState.value.mt5Config
+        _uiState.update { it.copy(aiBusy = true, showAiDialog = true, aiReportTitle = "AI $source Audit", aiReportText = "Analyzing walk-forward candidates...") }
+        viewModelScope.launch {
+            val payload = org.json.JSONObject().put("source", source).put("candidates", candidates)
+            val res = metaApiClient.analyzeWithAi(cfg, "audit_matrix", payload)
+            _uiState.update {
+                if (res.isSuccess) {
+                    val r = res.getOrThrow()
+                    it.copy(aiBusy = false, aiReportProvider = r.provider, aiReportText = r.text)
+                } else {
+                    it.copy(aiBusy = false, aiReportText = "Error: ${res.exceptionOrNull()?.message}")
+                }
+            }
+        }
+    }
+
+    fun generatePineWithAi(prompt: String) {
+        if (prompt.isBlank()) return
+        val cfg = _uiState.value.mt5Config
+        _uiState.update { it.copy(aiBusy = true, snackbarMessage = "Generating Pine v6...") }
+        viewModelScope.launch {
+            val payload = org.json.JSONObject().put("prompt", prompt.trim())
+            val res = metaApiClient.analyzeWithAi(cfg, "generate_pine", payload)
+            if (res.isSuccess) {
+                val r = res.getOrThrow()
+                if (r.pineCode.isNotBlank()) {
+                    val parsed = PineInputParser.parsePineInputs(r.pineCode)
+                    _uiState.update {
+                        it.copy(
+                            aiBusy = false,
+                            savedPineCode = r.pineCode,
+                            parsedPineInputs = parsed,
+                            pineInputValues = parsed.associate { inp -> inp.variable to inp.value },
+                            snackbarMessage = "${r.text} (${r.provider})"
+                        )
+                    }
+                } else {
+                    _uiState.update { it.copy(aiBusy = false, snackbarMessage = "AI returned empty code") }
+                }
+            } else {
+                _uiState.update { it.copy(aiBusy = false, snackbarMessage = "AI Pine error: ${res.exceptionOrNull()?.message}") }
+            }
+        }
+    }
+
+    fun applySweepCandidate(
+        candidate: com.btcusdt.lab.model.SweepCandidateResult,
+        destination: WorkspaceDestination = WorkspaceDestination.MARKET
+    ) {
+        val hourly = _uiState.value.hourlyCandles
+        if (hourly.isEmpty()) return
+        val cfg = _uiState.value.sweepMatrixConfig
+        viewModelScope.launch {
+            val legs = withContext(Dispatchers.Default) {
+                com.btcusdt.lab.engine.SweepMatrixEngine.simulateLegs(
+                    hourly = hourly,
+                    minuteArchive = packedMinuteCache,
+                    stepMinutes = candidate.timeframeMinutes,
+                    emaLen = candidate.emaLen,
+                    rr = candidate.rr,
+                    bufferPts = candidate.bufferPts,
+                    directionMode = candidate.directionMode,
+                    trailMode = candidate.trailMode,
+                    beR = candidate.beR,
+                    sessionWindow = candidate.sessionWindow,
+                    weekdaysOnly = candidate.weekdaysOnly,
+                    dailyCap = candidate.dailyCap,
+                    pendExpiryBars = candidate.pendExpiryBars,
+                    minRiskAtr = candidate.minRiskAtr,
+                    maxRiskAtr = candidate.maxRiskAtr,
+                    riskUsdt = cfg.riskUsdt,
+                    commissionPercent = cfg.commissionPercent,
+                    spreadPoints = cfg.spreadPoints
+                )
+            }
+            val (positions, openCnt) = TradeAccounting.groupPositions(legs)
+            val stats = TradeAccounting.computeStats(positions, openPositions = openCnt)
+            val pine = runCatching { loader.loadPineAssetContent("strategies/EMA-Sweep-Trail.pine") }.getOrDefault("")
+            val overlay = ChartScriptAttachment(
+                id = "sweep_${candidate.rank}_${candidate.name.hashCode()}",
+                name = "EMA Sweep: ${candidate.name}",
+                subtitle = "${stats.closedPositions} trades • PF ${"%.2f".format(stats.profitFactor)}",
+                kind = "strategy",
+                pineCode = pine,
+                visible = true,
+                showStats = true,
+                showBoxes = false,
+                positions = positions,
+                openLegs = legs.filter { !it.isClosed },
+                stats = stats
+            )
+            _uiState.update {
+                val keptIndicators = it.chartScripts.filter { s -> s.kind == "indicator" }
+                it.copy(
+                    activeRunLabel = "EMA Sweep: ${candidate.name}",
+                    allPositions = positions,
+                    openLegs = legs.filter { leg -> !leg.isClosed },
+                    openPositionsCount = openCnt,
+                    brokerEngineDrawdown = null,
+                    stats = stats,
+                    savedPineCode = pine.ifBlank { it.savedPineCode },
+                    chartScripts = listOf(overlay) + keptIndicators,
+                    destination = destination,
+                    snackbarMessage = "Applied '${candidate.name}' (${stats.closedPositions} trades)"
+                )
+            }
+        }
     }
 
     fun openCandidateInPineEditor(candidate: OptimizerCandidate) {
         val cfg = FourZoneConfig(
             name = candidate.name,
+            riskUsdt = _uiState.value.fourZoneMatrixConfig.riskUsdt,
             bufferPoints = candidate.buffer,
             zones = candidate.zones.ifEmpty { FourZoneConfig.p05Zones() }
         )
@@ -2692,6 +3341,106 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 savedPineCode = generatedPine,
                 destination = WorkspaceDestination.STRATEGY_TESTER,
                 snackbarMessage = "Loaded '${candidate.name}' into Pine Editor"
+            )
+        }
+    }
+
+    fun applyOptimizerCandidate(candidate: OptimizerCandidate, destination: WorkspaceDestination = WorkspaceDestination.MARKET) {
+        val candles = _uiState.value.hourlyCandles
+        if (candles.isEmpty()) {
+            _uiState.update { it.copy(snackbarMessage = "Load candle archive first") }
+            return
+        }
+        val mCfg = _uiState.value.fourZoneMatrixConfig
+        val cfg = FourZoneConfig(
+            name = candidate.name,
+            riskUsdt = mCfg.riskUsdt,
+            bufferPoints = candidate.buffer,
+            zones = candidate.zones.ifEmpty { FourZoneConfig.p05Zones() },
+            minTokyoRangePct = mCfg.minTokyoRangePct,
+            maxGapTokyoRatio = mCfg.maxGapTokyoRatio,
+            maxGapRangePct = mCfg.maxGapRangePct,
+            useTokyoFib = mCfg.useTokyoFib
+        )
+        val generatedPine = StrategySimulator.generatePineV6(cfg)
+        viewModelScope.launch {
+            val payload = withContext(Dispatchers.Default) {
+                StrategySimulator.runFourZone(
+                    candles = candles,
+                    config = cfg,
+                    commissionPercent = mCfg.commissionPercent,
+                    spreadPoints = mCfg.spreadPoints
+                )
+            }
+            val (positions, openCnt) = TradeAccounting.groupPositions(payload.rawLegs)
+            val activeZones = cfg.zones.filter { it.enabled }.map { it.zone }.toSet().ifEmpty { setOf("A", "B", "C", "D") }
+            val stats = TradeAccounting.computeStats(positions, includedZones = activeZones, openPositions = openCnt)
+            val overlay = ChartScriptAttachment(
+                id = "opt_${candidate.rank}_${candidate.name.hashCode()}",
+                name = candidate.name,
+                subtitle = "Four-Zone Optimizer • ${stats.closedPositions} trades",
+                kind = "strategy",
+                pineCode = generatedPine,
+                visible = true,
+                showStats = true,
+                showBoxes = true,
+                positions = positions,
+                openLegs = payload.rawLegs.filter { leg -> !leg.isClosed },
+                boxes = payload.boxes,
+                plans = payload.plans,
+                stats = stats
+            )
+            _uiState.update {
+                val keptIndicators = it.chartScripts.filter { s -> s.kind == "indicator" }
+                it.copy(
+                    activeRunLabel = candidate.name,
+                    activeScriptSha256 = payload.scriptSha256,
+                    includedZones = activeZones,
+                    boxes = payload.boxes,
+                    plans = payload.plans,
+                    allPositions = positions,
+                    openLegs = payload.rawLegs.filter { leg -> !leg.isClosed },
+                    openPositionsCount = openCnt,
+                    brokerEngineDrawdown = null,
+                    stats = stats,
+                    savedPineCode = generatedPine,
+                    editorConfig = cfg,
+                    chartScripts = listOf(overlay) + keptIndicators,
+                    destination = destination,
+                    snackbarMessage = "Applied '${candidate.name}' (${stats.closedPositions} trades)"
+                )
+            }
+        }
+    }
+
+    fun saveOptimizerCandidate(candidate: OptimizerCandidate) {
+        val mCfg = _uiState.value.fourZoneMatrixConfig
+        val cfg = FourZoneConfig(
+            name = candidate.name,
+            riskUsdt = mCfg.riskUsdt,
+            bufferPoints = candidate.buffer,
+            zones = candidate.zones.ifEmpty { FourZoneConfig.p05Zones() },
+            minTokyoRangePct = mCfg.minTokyoRangePct,
+            maxGapTokyoRatio = mCfg.maxGapTokyoRatio,
+            maxGapRangePct = mCfg.maxGapRangePct,
+            useTokyoFib = mCfg.useTokyoFib
+        )
+        val generatedPine = StrategySimulator.generatePineV6(cfg)
+        val id = "fz_${candidate.name.replace(Regex("[^A-Za-z0-9_-]"), "_")}"
+        val summary = "Net $${"%.0f".format(candidate.all.pnl)} • PF ${"%.2f".format(candidate.all.pf)} • WR ${"%.1f".format(candidate.all.winRate)}% • DD $${"%.0f".format(candidate.all.dd)}"
+        saveMatrixPresetToLibrary(candidate.name, id, false, summary, generatedPine)
+        addCustomPineScript(candidate.name, "Four-Zone", generatedPine, summary)
+    }
+
+    fun openSavedOptimizerPreset(preset: SavedMatrixPreset) {
+        val parsed = PineInputParser.parsePineInputs(preset.pineCode)
+        _uiState.update {
+            it.copy(
+                savedPineCode = preset.pineCode,
+                parsedPineInputs = parsed,
+                pineInputValues = parsed.associate { inp -> inp.variable to inp.value },
+                destination = WorkspaceDestination.STRATEGY_TESTER,
+                snackbarMessage = "Loaded '${preset.name}' into Strategy & Pine Editor"
             )
         }
     }
@@ -2813,35 +3562,148 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(noWickSearchConfig = transform(it.noWickSearchConfig)) }
     }
 
-    fun runNoWickMatrixSweep() {
+    fun selectMatrixScript(opt: com.btcusdt.lab.model.MatrixScriptOption) {
+        _uiState.update { it.copy(selectedMatrixScript = opt, lastMatrixCacheHit = false) }
+    }
+
+    fun runUnifiedMatrix(forceRerun: Boolean = false) {
+        when (_uiState.value.selectedMatrixScript) {
+            com.btcusdt.lab.model.MatrixScriptOption.NO_WICK -> runNoWickMatrixSweep(forceRerun)
+            com.btcusdt.lab.model.MatrixScriptOption.FIB_ABCD -> runFourZoneMatrix(forceRerun)
+            com.btcusdt.lab.model.MatrixScriptOption.EMA_SWEEP -> runSweepMatrix(forceRerun)
+        }
+    }
+
+    fun cancelUnifiedMatrix() {
+        when (_uiState.value.selectedMatrixScript) {
+            com.btcusdt.lab.model.MatrixScriptOption.NO_WICK -> cancelNoWickMatrixSweep()
+            com.btcusdt.lab.model.MatrixScriptOption.FIB_ABCD -> cancelFourZoneMatrix()
+            com.btcusdt.lab.model.MatrixScriptOption.EMA_SWEEP -> cancelSweepMatrix()
+        }
+    }
+
+    fun loadMatrixLogEntry(entry: com.btcusdt.lab.model.MatrixRunLogEntry) {
+        viewModelScope.launch {
+            val opt = entry.scriptKind
+            when (opt) {
+                com.btcusdt.lab.model.MatrixScriptOption.NO_WICK -> {
+                    val cached = withContext(Dispatchers.IO) { matrixRunCache.loadNoWickRun(entry.signature) }
+                    if (cached != null) {
+                        _uiState.update {
+                            it.copy(
+                                selectedMatrixScript = opt,
+                                noWickCandidates = cached,
+                                lastMatrixCacheHit = true,
+                                matrixStatusMessage = "Loaded ${cached.size} logged No-Wick variants",
+                                snackbarMessage = "Loaded ${cached.size} variants from Run Log"
+                            )
+                        }
+                    }
+                }
+                com.btcusdt.lab.model.MatrixScriptOption.FIB_ABCD -> {
+                    val cached = withContext(Dispatchers.IO) { matrixRunCache.loadFibRun(entry.signature) }
+                    if (cached != null) {
+                        _uiState.update {
+                            it.copy(
+                                selectedMatrixScript = opt,
+                                fourZoneLiveCandidates = cached,
+                                selectedOptimizerIndex = 0,
+                                lastMatrixCacheHit = true,
+                                fourZoneMatrixStatus = "Loaded ${cached.size} logged Fib presets",
+                                snackbarMessage = "Loaded ${cached.size} Fib presets from Run Log"
+                            )
+                        }
+                    }
+                }
+                com.btcusdt.lab.model.MatrixScriptOption.EMA_SWEEP -> {
+                    val cached = withContext(Dispatchers.IO) { matrixRunCache.loadSweepRun(entry.signature) }
+                    if (cached != null) {
+                        _uiState.update {
+                            it.copy(
+                                selectedMatrixScript = opt,
+                                sweepMatrixResults = cached,
+                                lastMatrixCacheHit = true,
+                                sweepMatrixStatus = "Loaded ${cached.size} logged EMA Sweep presets",
+                                snackbarMessage = "Loaded ${cached.size} EMA Sweep presets from Run Log"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun deleteMatrixLogEntry(signature: String) {
+        viewModelScope.launch {
+            val logs = withContext(Dispatchers.IO) { matrixRunCache.deleteRun(signature) }
+            _uiState.update { it.copy(matrixRunLogs = logs, snackbarMessage = "Removed run from log") }
+        }
+    }
+
+    fun runNoWickMatrixSweep(forceRerun: Boolean = false) {
         matrixRunJob?.cancel()
-        val cfg = _uiState.value.noWickSearchConfig
+        val stateSnap0 = _uiState.value
+        val cfg = stateSnap0.noWickSearchConfig
+        val sym0 = stateSnap0.activeSymbol.symbol
+        val archiveEndMs0 = stateSnap0.hourlyCandles.lastOrNull()?.openTimeMs ?: 0L
+        val sig = com.btcusdt.lab.data.MatrixRunCache.signatureNoWick(sym0, archiveEndMs0, cfg)
         val estCount = minOf(cfg.theoreticalCombinations(), cfg.budget.coerceIn(1, 50_000).toLong()).toInt().coerceAtLeast(1)
         matrixRunJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isRunningMatrix = true,
                     matrixProgress = 0.02f,
-                    matrixStatusMessage = "Generating up to $estCount seeded variants…"
+                    matrixStatusMessage = "Checking cache / preparing $estCount variants…"
                 )
             }
             runCatching {
-                _uiState.update { it.copy(matrixStatusMessage = "Loading 5-year 1M Binance archive (~2.63M 1-minute bars)…") }
+                if (!forceRerun) {
+                    val cached = withContext(Dispatchers.IO) { matrixRunCache.loadNoWickRun(sig) }
+                    if (cached != null) {
+                        _uiState.update {
+                            it.copy(
+                                isRunningMatrix = false,
+                                matrixProgress = 1f,
+                                noWickCandidates = cached,
+                                lastMatrixCacheHit = true,
+                                matrixStatusMessage = "Cache hit: loaded ${cached.size} No-Wick variants immediately",
+                                snackbarMessage = "Cache hit! Loaded ${cached.size} No-Wick variants"
+                            )
+                        }
+                        return@launch
+                    }
+                }
+                val t0 = System.currentTimeMillis()
                 val stateSnap = _uiState.value
-                val liveDisplayHourly = if (stateSnap.activeSymbol == MarketSymbol.BTCUSDT && stateSnap.displayCandles.isNotEmpty()) {
+                val sym = stateSnap.activeSymbol
+                _uiState.update {
+                    it.copy(
+                        matrixStatusMessage = if (sym == MarketSymbol.XAUUSD) {
+                            "Loading 5-year 1M XAUUSD archive (Dukascopy BID)…"
+                        } else {
+                            "Loading 5-year 1M Binance archive (~2.63M 1-minute bars)…"
+                        }
+                    )
+                }
+                val liveDisplayHourly = if (sym == MarketSymbol.BTCUSDT && stateSnap.displayCandles.isNotEmpty()) {
                     loader.aggregateCandles(stateSnap.displayCandles, 60)
                 } else emptyList()
-                val syncedHourly = loader.syncHourlyArchiveTail(stateSnap.hourlyCandles)
-                val fullHourly = loader.mergeHourlyCandlesPreferFull(syncedHourly, liveDisplayHourly)
+                val fullHourly = if (sym == MarketSymbol.BTCUSDT) {
+                    val syncedHourly = loader.syncHourlyArchiveTail(stateSnap.hourlyCandles)
+                    loader.mergeHourlyCandlesPreferFull(syncedHourly, liveDisplayHourly)
+                } else emptyList()
 
                 // Release legacy 3m/5m candle object caches BEFORE loading/syncing 1M archive so heap stays well below 512MB
                 archive3mCache = emptyList()
                 archive5mCache = emptyList()
                 System.gc()
-                val minuteArchive = ensurePackedMinuteForMatrix { msg ->
+                val minuteArchive = ensurePackedMinuteForSymbol(sym) { msg ->
                     _uiState.update { it.copy(matrixStatusMessage = msg) }
                 }
-                val barsByStep = if (minuteArchive == null || minuteArchive.size < 2_400_000) {
+                val effectiveHourly = if (sym == MarketSymbol.XAUUSD) {
+                    ensureHourlyForSymbol(sym, minuteArchive)
+                } else fullHourly
+                val barsByStep = if (sym == MarketSymbol.BTCUSDT && (minuteArchive == null || minuteArchive.size < 2_400_000)) {
                     val requestedSteps = cfg.timeframesRange.split(',').mapNotNull { it.trim().toIntOrNull() }
                     archive5mCache = loader.ensureSubHourlyFiveYearArchive("5m") { msg ->
                         _uiState.update { it.copy(matrixStatusMessage = msg) }
@@ -2856,10 +3718,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 val firstMsSpan = minuteArchive?.firstMs?.takeIf { it > 0L }
                     ?: barsByStep[5]?.firstOrNull()?.openTimeMs
-                    ?: fullHourly.firstOrNull()?.openTimeMs
+                    ?: effectiveHourly.firstOrNull()?.openTimeMs
                 val lastMsSpan = minuteArchive?.lastMs?.takeIf { it > 0L }
                     ?: barsByStep[5]?.lastOrNull()?.openTimeMs
-                    ?: fullHourly.lastOrNull()?.openTimeMs
+                    ?: effectiveHourly.lastOrNull()?.openTimeMs
                 val firstDate = firstMsSpan?.let {
                     RepoDataLoader.formatTimestamp(it, stateSnap.timezoneMode).take(10)
                 } ?: "—"
@@ -2867,34 +3729,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     RepoDataLoader.formatTimestamp(it, stateSnap.timezoneMode).take(10)
                 } ?: "—"
                 val dataSummary = when {
-                    minuteArchive != null && minuteArchive.size >= 40 -> "%,d 1M bars".format(minuteArchive.size)
+                    minuteArchive != null && minuteArchive.size >= 40 -> "${sym.symbol} %,d 1M bars".format(minuteArchive.size)
                     archive3mCache.isNotEmpty() || archive5mCache.isNotEmpty() -> buildString {
                         if (archive3mCache.isNotEmpty()) append("${archive3mCache.size / 1000}k 3m + ")
                         if (archive5mCache.isNotEmpty()) append("${archive5mCache.size / 1000}k 5m")
                     }
-                    else -> "${fullHourly.size} 1H"
+                    else -> "${effectiveHourly.size} 1H"
                 }
                 _uiState.update { st ->
                     val updatedDisp = if (st.activeSymbol == MarketSymbol.BTCUSDT && !st.activeTimeframe.isLiveIntraday) {
-                        buildDisplayCandlesFor(fullHourly, st.activeTimeframe)
+                        buildDisplayCandlesFor(effectiveHourly, st.activeTimeframe)
                     } else st.displayCandles
                     st.copy(
-                        hourlyCandles = fullHourly,
+                        hourlyCandles = if (sym == MarketSymbol.BTCUSDT) effectiveHourly else st.hourlyCandles,
                         displayCandles = updatedDisp,
                         matrixStatusMessage = "Sweeping $estCount variants on $dataSummary ($firstDate → $lastDate)…"
                     )
                 }
                 val output = withContext(Dispatchers.Default) {
                     NoWickMatrixEngine.runStagedSweep(
-                        candles1H = fullHourly,
+                        candles1H = effectiveHourly,
                         cfg = cfg,
                         barsByStep = barsByStep,
                         minuteArchive = minuteArchive
                     ) { p, msg ->
                         _uiState.update { it.copy(matrixProgress = p, matrixStatusMessage = msg) }
+                        LabAlertNotifier.updateSweepProgress(getApplication(), sym.symbol, p, msg)
                     }
                 }
-                loader.saveMatrixSnapshot(output.candidates, output.stability, output.combined)
+                loader.saveMatrixSnapshot(output.candidates, output.stability, output.combined, sym.symbol)
+                val logs = withContext(Dispatchers.IO) {
+                    matrixRunCache.saveNoWickRun(
+                        sig,
+                        sym.symbol,
+                        output.candidates.size,
+                        System.currentTimeMillis() - t0,
+                        output.candidates,
+                        output.combined
+                    )
+                }
+                val doneSummary = "Completed ${output.candidates.size} variants on $dataSummary ($firstDate → $lastDate) • ${output.combined.size} combined"
+                LabAlertNotifier.completeSweepNotification(getApplication(), sym.symbol, doneSummary)
                 _uiState.update {
                     it.copy(
                         isRunningMatrix = false,
@@ -2902,7 +3777,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         noWickCandidates = output.candidates,
                         noWickStability = output.stability,
                         combinedPresets = output.combined,
-                        matrixStatusMessage = "Completed ${output.candidates.size} variants on $dataSummary ($firstDate → $lastDate) • ${output.combined.size} combined",
+                        lastMatrixCacheHit = false,
+                        matrixRunLogs = logs,
+                        matrixStatusMessage = doneSummary,
                         snackbarMessage = "Matrix complete on $dataSummary ($firstDate → $lastDate)"
                     )
                 }
@@ -3015,6 +3892,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             val autoSt = metaApiClient.fetchAutoStatus(cfg)
+            autoSt?.events?.firstOrNull()?.let { latestEv ->
+                val latestKey = "${latestEv.timeIst}_${latestEv.kind}_${latestEv.message}"
+                if (lastAlertedAutoEventKey != null && lastAlertedAutoEventKey != latestKey &&
+                    latestEv.kind in setOf("NW_PLACED", "PLACED", "BE_MOVED", "NW_BE", "CARRY_CLOSE", "NEWS_PAUSE", "NEWS_RESUME")
+                ) {
+                    LabAlertNotifier.triggerTradeFeedback(getApplication(), latestEv.kind)
+                }
+                lastAlertedAutoEventKey = latestKey
+            }
             autoSt?.events?.take(5)?.forEach { ev ->
                 if (ev.kind in setOf("NW_PLAN", "NW_PLACED", "PLACED", "DRY_PLACE", "DRY_NW", "BE_MOVED", "NW_BE")) {
                     val key = "${ev.timeIst}_${ev.kind}_${ev.message}"
@@ -3099,14 +3985,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val isNoWick = st.isCustomMatrixApplied || (customScript?.kind?.contains("no_wick", ignoreCase = true) == true)
         val stratName = st.activeRunLabel.ifBlank { st.editorConfig.name }
 
-        val specJson = org.json.JSONObject().apply {
-            put("name", stratName)
-            put("strategyType", if (isNoWick) "NO_WICK" else "FOUR_ZONE")
+        fun buildSpecForScript(
+            name: String,
+            isNw: Boolean,
+            code: String,
+            inputsMap: Map<String, String>
+        ): org.json.JSONObject = org.json.JSONObject().apply {
+            put("name", name)
+            put("strategyType", if (isNw) "NO_WICK" else "FOUR_ZONE")
+            put("symbol", if (st.activeSymbol == MarketSymbol.XAUUSD) "XAUUSD" else "BTCUSD")
+            put("marketSymbol", st.activeSymbol.symbol)
             put("bufferPoints", st.editorConfig.bufferPoints)
             put("timezoneMode", st.timezoneMode.name)
             put("hourBucketSize", st.hourBucketSize)
             put("excludedHours", org.json.JSONArray(st.excludedHours.sorted()))
-            if (!isNoWick) {
+            if (!isNw) {
                 val zArr = org.json.JSONArray()
                 for (z in st.editorConfig.zones) {
                     val zoneEnabled = z.zone in st.includedZones && z.enabled
@@ -3126,10 +4019,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 put("zoneSpecs", zArr)
             } else {
                 val inputsObj = org.json.JSONObject()
-                for ((k, v) in st.pineInputValues) inputsObj.put(k, v)
+                for ((k, v) in inputsMap) inputsObj.put(k, v)
+                val matrixParams = NoWickMatrixEngine.parsePresetParamsFromPine(code)
+                if (matrixParams.isNotEmpty() && !inputsObj.has("nw_step")) {
+                    inputsObj.put("nw_step", matrixParams.first().step.toString())
+                }
+                if (matrixParams.isNotEmpty()) {
+                    put("timeframeMinutes", matrixParams.first().step)
+                }
                 put("pineInputs", inputsObj)
             }
         }
+
+        val visibleStrats = st.chartScripts.filter { it.kind == "strategy" && it.visible }
+        val specsBundle = if (visibleStrats.size > 1) {
+            org.json.JSONArray().apply {
+                visibleStrats.forEach { sc ->
+                    val isNw = sc.isMatrixPreset || NoWickMatrixEngine.parsePresetParamsFromPine(sc.pineCode).isNotEmpty()
+                    val inpMap = PineInputParser.parsePineInputs(sc.pineCode).associate { it.variable to it.value }
+                    put(buildSpecForScript(sc.name, isNw, sc.pineCode, inpMap))
+                }
+            }
+        } else null
+
+        val specJson = buildSpecForScript(stratName, isNoWick, customScript?.code ?: st.savedPineCode, st.pineInputValues)
 
         viewModelScope.launch {
             val res = metaApiClient.updateAutoConfig(
@@ -3138,15 +4051,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 dryRun = dryRun,
                 riskUsd = riskUsd,
                 triggerSync = true,
-                strategySpec = specJson
+                strategySpec = if (specsBundle == null) specJson else null,
+                strategySpecs = specsBundle
             )
             if (res.isSuccess) {
                 kotlinx.coroutines.delay(1500L)
                 val autoSt = metaApiClient.fetchAutoStatus(cfg)
+                val pushedLabel = if (specsBundle != null) "${visibleStrats.size} Active Scripts" else "'$stratName'"
                 _uiState.update {
                     it.copy(
                         mt5AutoStatus = autoSt ?: it.mt5AutoStatus,
-                        snackbarMessage = "Pushed '$stratName' to Mac Auto-Trader (${if (dryRun) "DRY RUN" else "LIVE"})"
+                        snackbarMessage = "Pushed $pushedLabel to Mac Auto-Trader (${if (dryRun) "DRY RUN" else "LIVE"})"
                     )
                 }
             } else {
@@ -3371,8 +4286,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 archive3mCache = emptyList()
                 archive5mCache = emptyList()
-                val minuteArch = ensurePackedMinuteForMatrix()
-                val hourly = st.hourlyCandles
+                val sym = st.activeSymbol
+                val minuteArch = ensurePackedMinuteForSymbol(sym)
+                val hourly = ensureHourlyForSymbol(sym, minuteArch)
                 val res = withContext(Dispatchers.Default) {
                     NoWickMatrixEngine.runForwardTest(
                         hourlyCandles = hourly,
@@ -3419,9 +4335,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 baseTemplate
             }
             val fullLegs = if (p != null) {
-                val (barsByStep, minuteArch) = ensureMatrixArchivesFor(listOf(p))
+                val sym = _uiState.value.activeSymbol
+                val (barsByStep, minuteArch) = ensureMatrixArchivesFor(listOf(p), sym)
+                val symHourly = ensureHourlyForSymbol(sym, minuteArch)
                 withContext(Dispatchers.Default) {
-                    NoWickMatrixEngine.evaluatePresetFullLegs(_uiState.value.hourlyCandles, p, cfg, barsByStep = barsByStep, minuteArchive = minuteArch)
+                    NoWickMatrixEngine.evaluatePresetFullLegs(symHourly, p, cfg, barsByStep = barsByStep, minuteArchive = minuteArch)
                 }
             } else candidate.sampleTrades
             val name = p?.id ?: "NW-Rank-${candidate.rank}"
@@ -3447,10 +4365,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val pineCode = NoWickMatrixEngine.buildCombinedPineCode(combined, cfg)
             val isSingleMode = combined.mode.equals("Single", ignoreCase = true)
             val fullLegs = if (combined.presetParams.isNotEmpty()) {
-                val (barsByStep, minuteArch) = ensureMatrixArchivesFor(combined.presetParams)
+                val sym = _uiState.value.activeSymbol
+                val (barsByStep, minuteArch) = ensureMatrixArchivesFor(combined.presetParams, sym)
+                val symHourly = ensureHourlyForSymbol(sym, minuteArch)
                 withContext(Dispatchers.Default) {
                     NoWickMatrixEngine.evaluateCombinedFullLegs(
-                        hourlyCandles = _uiState.value.hourlyCandles,
+                        hourlyCandles = symHourly,
                         presets = combined.presetParams,
                         cfg = cfg,
                         barsByStep = barsByStep,
@@ -3539,6 +4459,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val updatedChartScripts = stNow.chartScripts
             .filterNot { it.id == attId || it.name == pending.name }
             .map { if (it.kind == "strategy") it.copy(visible = false) else it } + newAttachment
+        loader.saveChartScriptsState(updatedChartScripts)
 
         val parsed = PineInputParser.parsePineInputs(pending.pineCode)
         val visStrat = updatedChartScripts.filter { it.kind == "strategy" && it.visible }
@@ -3845,15 +4766,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
-            // Also refresh stats for every saved custom script and every MT5 Auto-Trader runner
-            val savedMap = LinkedHashMap<String, StrategyStats>()
+            // Also refresh stats for visible/runner-matched custom scripts (reuse cached stats for inactive ones to avoid 1m OOM)
+            val savedMap = LinkedHashMap<String, StrategyStats>(st.savedScriptStats)
             updatedScripts.forEach { sc ->
                 val cid = sc.customScriptId
                 val s = sc.stats
                 if (cid != null && s != null) savedMap[cid] = s
             }
+            val activeRunnerNames = st.mt5AutoStatus?.runners?.filter { it.enabled }?.map { it.name }.orEmpty()
             st.customPineScripts.forEach { cs ->
-                if (!savedMap.containsKey(cs.id)) {
+                val neededForRunner = activeRunnerNames.any { it.equals(cs.name, ignoreCase = true) }
+                if (!savedMap.containsKey(cs.id) && (neededForRunner || cs.id == st.activeCustomScriptId)) {
                     val mParams = NoWickMatrixEngine.parsePresetParamsFromPine(cs.code)
                     if (mParams.isNotEmpty()) {
                         val risk = NoWickMatrixEngine.parseRiskFromPine(cs.code, st.noWickSearchConfig.riskUsdt)
@@ -4154,11 +5077,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val risk = NoWickMatrixEngine.parseRiskFromPine(code, st.noWickSearchConfig.riskUsdt)
                 val isSingle = NoWickMatrixEngine.parseCombinedSingleModeFromPine(code)
                 val evalCfg = st.noWickSearchConfig.copy(riskUsdt = risk)
-                val (barsByStep, minuteArch) = ensureMatrixArchivesFor(mParams) { msg ->
+                val sym = _uiState.value.activeSymbol
+                val (barsByStep, minuteArch) = ensureMatrixArchivesFor(mParams, sym) { msg ->
                     _uiState.update { it.copy(strategyRunMessage = msg) }
                 }
+                val symHourly = ensureHourlyForSymbol(sym, minuteArch)
                 val (pos, openCnt, rawLegs, stats) = withContext(Dispatchers.Default) {
-                    val rl = NoWickMatrixEngine.evaluateCombinedFullLegs(hourly, mParams, evalCfg, barsByStep = barsByStep, singleMode = isSingle, minuteArchive = minuteArch)
+                    val rl = NoWickMatrixEngine.evaluateCombinedFullLegs(symHourly, mParams, evalCfg, barsByStep = barsByStep, singleMode = isSingle, minuteArchive = minuteArch)
                     val (p, oc) = TradeAccounting.groupPositions(rl)
                     val s = TradeAccounting.computeStats(p, includedZones = setOf("A", "B", "C", "D"), openPositions = oc)
                     Quadruple(p, oc, rl, s)

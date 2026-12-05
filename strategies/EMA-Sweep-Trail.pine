@@ -1,0 +1,66 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+//@version=6
+strategy("EMA Sweep Trail", overlay=true, initial_capital=100000, currency=currency.USDT, commission_type=strategy.commission.percent, commission_value=0.02, default_qty_type=strategy.fixed, calc_on_every_tick=false)
+
+emaLen        = input.int(200, "Trend EMA Length", minval=10)
+useFixedTp    = input.bool(false, "Use Fixed RR Take Profit")
+tpRr          = input.float(3.0, "Take Profit (RR)", minval=0.5, step=0.5)
+bufferPts     = input.float(0.0, "SL Buffer (Points)", minval=0.0, step=5.0)
+riskUsdt      = input.float(100.0, "Fixed Risk (USDT)", minval=1.0)
+
+emaVal = ta.ema(close, emaLen)
+plot(emaVal, "Trend EMA", color=color.new(#a855f7, 0), linewidth=2)
+
+// Sweep & close inside previous candle range
+bool sweepHighInside = high > high[1] and close <= high[1] and close >= low[1]
+bool sweepLowInside  = low < low[1] and close >= low[1] and close <= high[1]
+
+var float activeStop   = na
+var float activeTarget = na
+var int   activeDir    = 0
+
+// Manage open position & opposite-sweep trailing (always move SL to opposite-sweep High/Low)
+if strategy.position_size != 0
+    if strategy.position_size < 0
+        if sweepLowInside
+            activeStop := high + bufferPts
+        strategy.exit("X-SELL", from_entry="SW-SELL", stop=activeStop, limit=useFixedTp ? activeTarget : na, comment_profit="TP", comment_loss="TRAIL_SL")
+    else
+        if sweepHighInside
+            activeStop := low - bufferPts
+        strategy.exit("X-BUY", from_entry="SW-BUY", stop=activeStop, limit=useFixedTp ? activeTarget : na, comment_profit="TP", comment_loss="TRAIL_SL")
+else
+    activeStop := na
+    activeTarget := na
+    activeDir := 0
+
+// Cancel pending orders if price crosses EMA
+if close >= emaVal
+    strategy.cancel("SW-SELL")
+if close <= emaVal
+    strategy.cancel("SW-BUY")
+
+// Arm/replace pending Stop entry on sweep signal aligned with EMA
+if strategy.position_size == 0
+    if close < emaVal and sweepHighInside
+        float entryPx = low
+        float slPx = high + bufferPts
+        float riskPts = math.abs(slPx - entryPx)
+        if riskPts > syminfo.mintick
+            activeStop := slPx
+            activeTarget := useFixedTp ? (entryPx - riskPts * tpRr) : na
+            activeDir := -1
+            strategy.cancel("SW-BUY")
+            strategy.entry("SW-SELL", strategy.short, qty=riskUsdt / riskPts, stop=entryPx)
+            strategy.exit("X-SELL", from_entry="SW-SELL", stop=slPx, limit=useFixedTp ? activeTarget : na, comment_profit="TP", comment_loss="SL")
+    else if close > emaVal and sweepLowInside
+        float entryPx = high
+        float slPx = low - bufferPts
+        float riskPts = math.abs(entryPx - slPx)
+        if riskPts > syminfo.mintick
+            activeStop := slPx
+            activeTarget := useFixedTp ? (entryPx + riskPts * tpRr) : na
+            activeDir := 1
+            strategy.cancel("SW-SELL")
+            strategy.entry("SW-BUY", strategy.long, qty=riskUsdt / riskPts, stop=entryPx)
+            strategy.exit("X-BUY", from_entry="SW-BUY", stop=slPx, limit=useFixedTp ? activeTarget : na, comment_profit="TP", comment_loss="SL")

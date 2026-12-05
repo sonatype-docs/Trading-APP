@@ -2559,10 +2559,14 @@ class RepoDataLoader(private val context: Context) {
         prefs.edit().putString("custom_theme_palette_v1", o.toString()).apply()
     }
 
+    private fun matrixSnapshotFileName(symbolKey: String): String =
+        if (symbolKey.isBlank() || symbolKey == "BTCUSDT") "matrix_latest.json" else "matrix_latest_${symbolKey}.json"
+
     suspend fun saveMatrixSnapshot(
         candidates: List<NoWickCandidateResult>,
         stability: List<ParameterStabilityRow>,
-        combined: List<CombinedPresetResult>
+        combined: List<CombinedPresetResult>,
+        symbolKey: String = "BTCUSDT"
     ) = withContext(Dispatchers.IO) {
         runCatching {
             val root = JSONObject()
@@ -2630,12 +2634,12 @@ class RepoDataLoader(private val context: Context) {
             }
             root.put("engineVersion", 3)
             root.put("combined", combArr)
-            File(context.filesDir, "matrix_latest.json").writeText(root.toString())
+            File(context.filesDir, matrixSnapshotFileName(symbolKey)).writeText(root.toString())
         }
     }
 
-    suspend fun loadMatrixSnapshot(): StagedMatrixOutput? = withContext(Dispatchers.IO) {
-        val f = File(context.filesDir, "matrix_latest.json")
+    suspend fun loadMatrixSnapshot(symbolKey: String = "BTCUSDT"): StagedMatrixOutput? = withContext(Dispatchers.IO) {
+        val f = File(context.filesDir, matrixSnapshotFileName(symbolKey))
         if (!f.exists()) return@withContext null
         runCatching {
             val root = JSONObject(f.readText())
@@ -2724,6 +2728,7 @@ class RepoDataLoader(private val context: Context) {
         put("net", m.net); put("bn", m.brokerNet); put("dd", m.brokerDrawdown); put("wr", m.winRate)
         put("pf", m.profitFactor); put("ls", m.losingStreak); put("tr", m.trades); put("be", m.beCount)
         put("me", m.maxEntriesPerDay); put("avg", m.averagePerActiveDay); put("f", m.feasible)
+        if (m.reasons.isNotEmpty()) put("rs", JSONArray(m.reasons))
         put("edge", JSONObject().apply {
             put("s", m.edge.score)
             put("wr", m.edge.components.winRate); put("pf", m.edge.components.profitFactor)
@@ -2744,13 +2749,17 @@ class RepoDataLoader(private val context: Context) {
             val co = cArr.getJSONObject(it)
             EquityPoint(co.getLong("t"), co.getDouble("r"), co.getDouble("b"), co.getDouble("d"))
         }
+        val rArr = o.optJSONArray("rs")
+        val reasons = if (rArr != null) {
+            (0 until rArr.length()).mapNotNull { idx -> rArr.optString(idx).takeIf { it.isNotBlank() } }
+        } else emptyList()
         return NoWickPeriodMetrics(
             periodName = o.getString("pn"), positiveMonths = o.getInt("pm"), completeMonths = o.getInt("cm"),
             positiveFraction = o.getDouble("pfF"), net = o.getDouble("net"), brokerNet = o.getDouble("bn"),
             brokerDrawdown = o.getDouble("dd"), winRate = o.getDouble("wr"), profitFactor = o.getDouble("pf"),
             losingStreak = o.getInt("ls"), trades = o.getInt("tr"), beCount = o.getInt("be"),
             maxEntriesPerDay = o.getInt("me"), averagePerActiveDay = o.getDouble("avg"), feasible = o.getBoolean("f"),
-            reasons = emptyList(),
+            reasons = reasons,
             edge = JournalEdgeScore(
                 score = e.getDouble("s"),
                 components = JournalEdgeComponents(

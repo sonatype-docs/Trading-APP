@@ -321,11 +321,6 @@ fun Mt5LiveScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            item {
-                DisclaimerBanner(
-                    text = "MetaApi Cloud Bridge: view live MT5 positions, pending orders, floating P&L & 30-day deal history. Enable 'Allow Direct Trading' only when you want to place/close/modify orders."
-                )
-            }
             if (showPanicConfirm) {
                 item {
                     Card(
@@ -378,6 +373,555 @@ fun Mt5LiveScreen(
                         ) {
                             Text(rep, fontFamily = MonoFont, fontSize = 10.5.sp, color = lab.textPrimary, modifier = Modifier.weight(1f))
                             TextButton(onClick = onClearPanicReport) { Text("Dismiss", fontSize = 10.sp) }
+                        }
+                    }
+                }
+            }
+
+            // 2. Account KPIs
+            snap.account?.let { acc ->
+                val floatingPnl = snap.positions.sumOf { it.profit + it.swap + it.commission }
+                item {
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                        border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.4f))
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column {
+                                    Text("${acc.name.ifBlank { acc.login }} • ${acc.server}", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
+                                    Text("1:${acc.leverage} • ${acc.currency} • ${if (acc.tradeAllowed) "Trade Allowed" else "Investor / Disabled"}", fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.textSecondary)
+                                }
+                                Text(
+                                    fmtUsd(floatingPnl),
+                                    fontFamily = MonoFont,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = if (floatingPnl >= 0) lab.bullish else lab.bearish
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                KpiCard("Balance", fmtUsd(acc.balance, false), valueColor = lab.textPrimary, modifier = Modifier.weight(1f))
+                                KpiCard("Equity", fmtUsd(acc.equity, false), valueColor = if (acc.equity >= acc.balance) lab.bullish else lab.bearish, modifier = Modifier.weight(1f))
+                                KpiCard("Free Margin", fmtUsd(acc.freeMargin, false), valueColor = lab.accentCyan, modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Sub-tabs: Positions | Pending | History | Parked | Send Order
+            item {
+                val parkedCount = state.mt5AutoStatus?.parkedOrders?.size ?: 0
+                val closedTradeCount = remember(snap.deals) {
+                    snap.deals.map { it.positionId.ifBlank { it.id } }.distinct().size
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SelectablePill("Live (${snap.positions.size})", activeTab == "POSITIONS", accentColor = lab.bullish, onClick = { activeTab = "POSITIONS" })
+                    SelectablePill("Pending (${snap.orders.size})", activeTab == "ORDERS", accentColor = lab.warningAmber, onClick = { activeTab = "ORDERS" })
+                    SelectablePill("History ($closedTradeCount)", activeTab == "HISTORY", accentColor = lab.accentCyan, onClick = { activeTab = "HISTORY" })
+                    SelectablePill("Parked ($parkedCount)", activeTab == "PARKED", accentColor = lab.warningAmber, onClick = { activeTab = "PARKED" })
+                    SelectablePill("Send Order", activeTab == "TRADE", accentColor = lab.tokyoPurple, onClick = { activeTab = "TRADE" })
+                }
+            }
+
+            when (activeTab) {
+                "POSITIONS" -> {
+                    if (snap.positions.isEmpty()) {
+                        item {
+                            Text("No open MT5 positions.", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary, modifier = Modifier.padding(8.dp))
+                        }
+                    } else {
+                        items(snap.positions, key = { "pos_${it.id}" }) { pos ->
+                            val isBuy = pos.type.contains("BUY", ignoreCase = true)
+                            val netPnl = pos.profit + pos.swap + pos.commission
+                            Card(
+                                shape = RoundedCornerShape(10.dp),
+                                colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                                border = BorderStroke(1.dp, lab.subtleBorder)
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            "${pos.symbol} • ${if (isBuy) "BUY" else "SELL"} ${pos.volume} lots",
+                                            fontFamily = MonoFont,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.5.sp,
+                                            color = if (isBuy) lab.bullish else lab.bearish
+                                        )
+                                        Text(
+                                            fmtUsd(netPnl),
+                                            fontFamily = MonoFont,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp,
+                                            color = if (netPnl >= 0) lab.bullish else lab.bearish
+                                        )
+                                    }
+                                    Text(
+                                        "Open ${fmtPrice(pos.openPrice)} → Now ${fmtPrice(pos.currentPrice)} • SL ${pos.stopLoss?.let { fmtPrice(it) } ?: "—"} • TP ${pos.takeProfit?.let { fmtPrice(it) } ?: "—"} • ${formatMt5TimeIst(pos.time)}",
+                                        fontFamily = MonoFont,
+                                        fontSize = 9.5.sp,
+                                        color = lab.textSecondary
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = { modifyTarget = pos },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) { Text("Modify SL/TP", fontSize = 10.5.sp, color = lab.accentCyan) }
+                                        Button(
+                                            onClick = { onClosePosition(pos.id, pos.volume) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = lab.bearish, contentColor = Color.White),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) { Text("Close", fontSize = 10.5.sp, fontWeight = FontWeight.Bold) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                "ORDERS" -> {
+                    if (snap.orders.isEmpty()) {
+                        item {
+                            Text("No pending MT5 orders.", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary, modifier = Modifier.padding(8.dp))
+                        }
+                    } else {
+                        items(snap.orders, key = { "ord_${it.id}" }) { ord ->
+                            val isBuy = ord.type.contains("BUY", ignoreCase = true)
+                            Card(
+                                shape = RoundedCornerShape(10.dp),
+                                colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                                border = BorderStroke(1.dp, lab.subtleBorder)
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(
+                                            "${ord.symbol} • ${ord.type.removePrefix("ORDER_TYPE_")} ${ord.volume} lots",
+                                            fontFamily = MonoFont,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            color = if (isBuy) lab.bullish else lab.bearish
+                                        )
+                                        Text("@ ${fmtPrice(ord.openPrice)}", fontFamily = MonoFont, fontSize = 11.sp, color = lab.warningAmber)
+                                    }
+                                    Text(
+                                        "SL ${ord.stopLoss?.let { fmtPrice(it) } ?: "—"} • TP ${ord.takeProfit?.let { fmtPrice(it) } ?: "—"} • ${formatMt5TimeIst(ord.time)}",
+                                        fontFamily = MonoFont,
+                                        fontSize = 9.5.sp,
+                                        color = lab.textSecondary
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = { modifyOrderTarget = ord },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) { Text("Edit Order", fontSize = 10.5.sp, color = lab.accentCyan) }
+                                        OutlinedButton(
+                                            onClick = { onCancelOrder(ord.id) },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) { Text("Cancel", fontSize = 10.5.sp, color = lab.bearish) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                "HISTORY" -> {
+                    val realizedNet = snap.deals.sumOf { it.profit + it.commission + it.swap }
+                    if (state.shadowInterventions.isNotEmpty()) {
+                        item {
+                            val sc = remember(state.shadowInterventions) {
+                                com.btcusdt.lab.engine.ShadowRulesTracker.summarize(state.shadowInterventions)
+                            }
+                            var showShadowRows by rememberSaveable { mutableStateOf(false) }
+                            Card(
+                                shape = RoundedCornerShape(10.dp),
+                                colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                                border = BorderStroke(1.dp, if (sc.netDeltaUsd >= 0) lab.bullish.copy(alpha = 0.5f) else lab.bearish.copy(alpha = 0.5f))
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().clickable { showShadowRows = !showShadowRows },
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "Manual Interventions (${sc.resolvedCount}): ${fmtUsd(sc.netDeltaUsd)} vs Pure Rules",
+                                            fontFamily = MonoFont,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.5.sp,
+                                            color = if (sc.netDeltaUsd >= 0) lab.bullish else lab.bearish,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(if (showShadowRows) "Hide" else "Show", fontSize = 10.sp, color = lab.accentCyan)
+                                    }
+                                    Text(
+                                        "Actual ${fmtUsd(sc.totalActualPnl)} • Pure Rules ${fmtUsd(sc.totalShadowPnl)} • Helped ${sc.helpedCount} / Hurt ${sc.hurtCount}",
+                                        fontFamily = MonoFont,
+                                        fontSize = 9.5.sp,
+                                        color = lab.textSecondary
+                                    )
+                                    if (showShadowRows) {
+                                        state.shadowInterventions.takeLast(10).reversed().forEach { rec ->
+                                            val d = rec.deltaUsd
+                                            Text(
+                                                "${rec.strategyTag} (${rec.interventionType}) • Act ${rec.actualPnlUsd?.let { fmtUsd(it) } ?: "Open"} vs Shadow ${rec.shadowPnlUsd?.let { fmtUsd(it) } ?: "—"} (${rec.shadowExitReason ?: "—"})${d?.let { " • Δ ${fmtUsd(it)}" } ?: ""}",
+                                                fontFamily = MonoFont,
+                                                fontSize = 9.5.sp,
+                                                color = if ((d ?: 0.0) >= 0) lab.bullish else lab.bearish
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    val combinedTrades = snap.deals
+                        .groupBy { it.positionId.ifBlank { it.id } }
+                        .entries
+                        .mapNotNull { (pid, legs) ->
+                            val inDeal = legs.firstOrNull { it.entryType.contains("IN", ignoreCase = true) }
+                            val outDeal = legs.lastOrNull { it.entryType.contains("OUT", ignoreCase = true) } ?: legs.lastOrNull()
+                            val ref = outDeal ?: inDeal ?: return@mapNotNull null
+                            val isBuy = (inDeal ?: ref).type.contains("BUY", ignoreCase = true)
+                            val entryPx = inDeal?.price ?: ref.price
+                            val exitPx = outDeal?.price ?: ref.price
+                            val gross = legs.sumOf { it.profit }
+                            val comm = legs.sumOf { it.commission }
+                            val swap = legs.sumOf { it.swap }
+                            val net = gross + comm + swap
+                            val outcome = when {
+                                outDeal == null -> "OPEN"
+                                kotlin.math.abs(gross) <= 0.50 -> "BE"
+                                net > 0.0 -> "W"
+                                else -> "L"
+                            }
+                            mapOf(
+                                "pid" to pid,
+                                "symbol" to ref.symbol,
+                                "side" to if (isBuy) "BUY" else "SELL",
+                                "vol" to (outDeal?.volume ?: inDeal?.volume ?: ref.volume),
+                                "entryPx" to entryPx,
+                                "exitPx" to exitPx,
+                                "entryTime" to (inDeal?.time ?: ref.time),
+                                "exitTime" to (outDeal?.time ?: ref.time),
+                                "gross" to gross,
+                                "comm" to comm,
+                                "swap" to swap,
+                                "net" to net,
+                                "outcome" to outcome
+                            )
+                        }
+                        .sortedByDescending { it["exitTime"] as String }
+                    item {
+                        val winsCnt = combinedTrades.count { it["outcome"] == "W" }
+                        val lossCnt = combinedTrades.count { it["outcome"] == "L" }
+                        Card(
+                            shape = RoundedCornerShape(10.dp),
+                            colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                            border = BorderStroke(1.dp, lab.subtleBorder)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("30D Trade History (${combinedTrades.size} trades • ${winsCnt}W/${lossCnt}L)", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
+                                Text(
+                                    fmtUsd(realizedNet),
+                                    fontFamily = MonoFont,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp,
+                                    color = if (realizedNet >= 0) lab.bullish else lab.bearish
+                                )
+                            }
+                        }
+                    }
+                    items(combinedTrades.take(100), key = { "ct_${it["pid"]}" }) { tr ->
+                        var expanded by remember(tr["pid"]) { mutableStateOf(false) }
+                        val net = tr["net"] as Double
+                        val gross = tr["gross"] as Double
+                        val comm = tr["comm"] as Double
+                        val swap = tr["swap"] as Double
+                        val outcome = tr["outcome"] as String
+                        val badgeCol = when (outcome) {
+                            "W" -> lab.bullish
+                            "L" -> lab.bearish
+                            "BE" -> lab.warningAmber
+                            else -> lab.accentCyan
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = lab.panelElevated,
+                            border = BorderStroke(1.dp, lab.subtleBorder),
+                            modifier = Modifier.clickable { expanded = !expanded }
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(4.dp),
+                                            color = badgeCol.copy(alpha = 0.18f),
+                                            border = BorderStroke(1.dp, badgeCol)
+                                        ) {
+                                            Text(
+                                                outcome,
+                                                fontFamily = MonoFont,
+                                                fontSize = 8.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = badgeCol,
+                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                        Text(
+                                            "${tr["symbol"]} ${tr["side"]} ${tr["vol"]} • ${fmtPrice(tr["entryPx"] as Double)}→${fmtPrice(tr["exitPx"] as Double)}",
+                                            fontFamily = MonoFont,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = lab.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        "${fmtUsd(net)} ${if (expanded) "▲" else "▾"}",
+                                        fontFamily = MonoFont,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        color = if (net >= 0) lab.bullish else lab.bearish
+                                    )
+                                }
+                                if (expanded) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        "#${tr["pid"]} • ${formatMt5TimeIst(tr["entryTime"] as String)} → ${formatMt5TimeIst(tr["exitTime"] as String)}",
+                                        fontFamily = MonoFont,
+                                        fontSize = 8.5.sp,
+                                        color = lab.textSecondary
+                                    )
+                                    Text(
+                                        "Gross ${fmtUsd(gross)} • Comm ${fmtUsd(comm)} • Swap ${fmtUsd(swap)}",
+                                        fontFamily = MonoFont,
+                                        fontSize = 8.5.sp,
+                                        color = lab.textMuted
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                "PARKED" -> {
+                    val parked = state.mt5AutoStatus?.parkedOrders.orEmpty()
+                    if (parked.isEmpty()) {
+                        item {
+                            Text(
+                                "No parked orders. Far pending limits (>0.5% away) and news-paused orders appear here automatically.",
+                                fontFamily = MonoFont,
+                                fontSize = 11.sp,
+                                color = lab.textSecondary,
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
+                    } else {
+                        items(parked, key = { "park_${it.zone}_${it.comment}" }) { pk ->
+                            var expanded by remember(pk.zone, pk.comment) { mutableStateOf(false) }
+                            val isBuy = pk.side.equals("BUY", ignoreCase = true)
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = lab.panelElevated,
+                                border = BorderStroke(1.dp, lab.subtleBorder),
+                                modifier = Modifier.clickable { expanded = !expanded }
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "Z-${pk.zone} ${pk.side} ${pk.lots} @ ${fmtPrice(pk.entry)}",
+                                            fontFamily = MonoFont,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isBuy) lab.bullish else lab.bearish,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        val scTxt = pk.aiScore?.let { " • ${it} (${pk.aiGrade})" } ?: ""
+                                        Text(
+                                            "${pk.reason.substringBefore(" (")}$scTxt ${if (expanded) "▲" else "▾"}",
+                                            fontFamily = MonoFont,
+                                            fontSize = 8.5.sp,
+                                            color = if ((pk.aiScore ?: 0) >= 80) lab.bullish else lab.warningAmber
+                                        )
+                                    }
+                                    if (expanded) {
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            "${pk.comment} • SL ${fmtPrice(pk.sl)} • TP ${fmtPrice(pk.tp)} (~$${"%.2f".format(pk.estRiskUsd)})",
+                                            fontFamily = MonoFont,
+                                            fontSize = 9.sp,
+                                            color = lab.textSecondary
+                                        )
+                                        if (pk.aiReason.isNotBlank()) {
+                                            Text(
+                                                "Setup Score: ${pk.aiScore ?: "—"}/100 (${pk.aiGrade}) • ${pk.aiReason}",
+                                                fontFamily = MonoFont,
+                                                fontSize = 8.5.sp,
+                                                color = lab.accentCyan
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                "TRADE" -> {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                            border = BorderStroke(1.dp, lab.tokyoPurple.copy(alpha = 0.5f))
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Send Direct MT5 Order", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(
+                                        "ORDER_TYPE_BUY" to "Mkt Buy",
+                                        "ORDER_TYPE_SELL" to "Mkt Sell",
+                                        "ORDER_TYPE_BUY_LIMIT" to "Buy Limit",
+                                        "ORDER_TYPE_SELL_LIMIT" to "Sell Limit",
+                                        "ORDER_TYPE_BUY_STOP" to "Buy Stop",
+                                        "ORDER_TYPE_SELL_STOP" to "Sell Stop"
+                                    ).forEach { (typeKey, lbl) ->
+                                        val isBuy = typeKey.contains("BUY")
+                                        SelectablePill(
+                                            label = lbl,
+                                            selected = orderType == typeKey,
+                                            accentColor = if (isBuy) lab.bullish else lab.bearish,
+                                            onClick = { orderType = typeKey }
+                                        )
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedTextField(
+                                        value = orderSymbol,
+                                        onValueChange = { orderSymbol = it },
+                                        label = { Text("Symbol", fontSize = 10.sp) },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    OutlinedTextField(
+                                        value = orderVol,
+                                        onValueChange = { orderVol = it },
+                                        label = { Text("Lots", fontSize = 10.sp) },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (orderType != "ORDER_TYPE_BUY" && orderType != "ORDER_TYPE_SELL") {
+                                    OutlinedTextField(
+                                        value = orderEntry,
+                                        onValueChange = { orderEntry = it },
+                                        label = { Text("Pending Entry Price", fontSize = 10.sp) },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedTextField(
+                                        value = orderSl,
+                                        onValueChange = { orderSl = it },
+                                        label = { Text("Stop Loss", fontSize = 10.sp) },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    OutlinedTextField(
+                                        value = orderTp,
+                                        onValueChange = { orderTp = it },
+                                        label = { Text("Take Profit", fontSize = 10.sp) },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                // Quick Risk $ -> Lots calculator
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedTextField(
+                                        value = orderRiskUsd,
+                                        onValueChange = { orderRiskUsd = it },
+                                        label = { Text("Risk $", fontSize = 10.sp) },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            val refEntry = orderEntry.toDoubleOrNull() ?: state.lastSyncedPrice ?: 0.0
+                                            val sl = orderSl.toDoubleOrNull() ?: 0.0
+                                            val rUsd = orderRiskUsd.toDoubleOrNull() ?: 100.0
+                                            val dist = abs(refEntry - sl)
+                                            if (refEntry > 0.0 && sl > 0.0 && dist > 0.0) {
+                                                val lots = (rUsd / dist).coerceAtLeast(0.01)
+                                                orderVol = "%.2f".format(lots)
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1.3f)
+                                    ) {
+                                        Text("Calc Lots from Risk", fontSize = 10.sp, color = lab.accentCyan)
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = orderComment,
+                                    onValueChange = { orderComment = it },
+                                    label = { Text("Comment", fontSize = 10.sp) },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Button(
+                                    onClick = { pendingConfirmSend = true },
+                                    enabled = cfg.allowTrading && isConnected && !state.isSubmittingMt5Order && (orderVol.toDoubleOrNull() ?: 0.0) > 0.0,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (orderType.contains("BUY")) lab.bullish else lab.bearish,
+                                        contentColor = if (orderType.contains("BUY")) Color.Black else Color.White
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        when {
+                                            !isConnected -> "Connect MetaApi First"
+                                            !cfg.allowTrading -> "Enable 'Allow Direct Trading' Above"
+                                            state.isSubmittingMt5Order -> "Sending Order…"
+                                            else -> "Send $orderType ($orderVol lots)"
+                                        },
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -793,6 +1337,7 @@ fun Mt5LiveScreen(
 
             // 1c. Phone Mac-Offline Safety Watchdog (Custom IST Timings)
             item {
+                var showWatchdog by rememberSaveable { mutableStateOf(false) }
                 val clipboard = LocalClipboardManager.current
                 var copiedTicket by remember { mutableStateOf(false) }
                 var watchTimesInput by remember(state.macWatchdogTimes) { mutableStateOf(state.macWatchdogTimes) }
@@ -809,13 +1354,13 @@ fun Mt5LiveScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().clickable { showWatchdog = !showWatchdog },
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    "Mac-Offline Watchdog (${state.macWatchdogTimes} IST)",
+                                    "Mac-Offline Watchdog (${state.macWatchdogTimes} IST) ${if (showWatchdog) "▲" else "▼"}",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = lab.textPrimary
@@ -831,6 +1376,7 @@ fun Mt5LiveScreen(
                                 onCheckedChange = onToggleMacWatchdog
                             )
                         }
+                        if (showWatchdog) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -969,403 +1515,11 @@ fun Mt5LiveScreen(
                                 )
                             }
                         }
-                    }
-                }
-            }
-
-            // 2. Account KPIs
-            snap.account?.let { acc ->
-                val floatingPnl = snap.positions.sumOf { it.profit + it.swap + it.commission }
-                item {
-                    Card(
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
-                        border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.4f))
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column {
-                                    Text("${acc.name.ifBlank { acc.login }} • ${acc.server}", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
-                                    Text("1:${acc.leverage} • ${acc.currency} • ${if (acc.tradeAllowed) "Trade Allowed" else "Investor / Disabled"}", fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.textSecondary)
-                                }
-                                Text(
-                                    fmtUsd(floatingPnl),
-                                    fontFamily = MonoFont,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp,
-                                    color = if (floatingPnl >= 0) lab.bullish else lab.bearish
-                                )
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                KpiCard("Balance", fmtUsd(acc.balance, false), valueColor = lab.textPrimary, modifier = Modifier.weight(1f))
-                                KpiCard("Equity", fmtUsd(acc.equity, false), valueColor = if (acc.equity >= acc.balance) lab.bullish else lab.bearish, modifier = Modifier.weight(1f))
-                                KpiCard("Free Margin", fmtUsd(acc.freeMargin, false), valueColor = lab.accentCyan, modifier = Modifier.weight(1f))
-                            }
                         }
                     }
                 }
             }
 
-            // 3. Sub-tabs: Positions | Pending | History | Send Order
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    SelectablePill("Live (${snap.positions.size})", activeTab == "POSITIONS", accentColor = lab.bullish, onClick = { activeTab = "POSITIONS" })
-                    SelectablePill("Pending (${snap.orders.size})", activeTab == "ORDERS", accentColor = lab.warningAmber, onClick = { activeTab = "ORDERS" })
-                    SelectablePill("History (${snap.deals.size})", activeTab == "HISTORY", accentColor = lab.accentCyan, onClick = { activeTab = "HISTORY" })
-                    SelectablePill("Send Order", activeTab == "TRADE", accentColor = lab.tokyoPurple, onClick = { activeTab = "TRADE" })
-                }
-            }
-
-            when (activeTab) {
-                "POSITIONS" -> {
-                    if (snap.positions.isEmpty()) {
-                        item {
-                            Text("No open MT5 positions.", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary, modifier = Modifier.padding(8.dp))
-                        }
-                    } else {
-                        items(snap.positions, key = { "pos_${it.id}" }) { pos ->
-                            val isBuy = pos.type.contains("BUY", ignoreCase = true)
-                            val netPnl = pos.profit + pos.swap + pos.commission
-                            Card(
-                                shape = RoundedCornerShape(10.dp),
-                                colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
-                                border = BorderStroke(1.dp, if (netPnl >= 0) lab.bullish.copy(alpha = 0.45f) else lab.bearish.copy(alpha = 0.45f))
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            "${pos.symbol} • ${if (isBuy) "BUY" else "SELL"} ${pos.volume} lots",
-                                            fontFamily = MonoFont,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 11.5.sp,
-                                            color = if (isBuy) lab.bullish else lab.bearish
-                                        )
-                                        Text(
-                                            fmtUsd(netPnl),
-                                            fontFamily = MonoFont,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp,
-                                            color = if (netPnl >= 0) lab.bullish else lab.bearish
-                                        )
-                                    }
-                                    Text(
-                                        "Open ${fmtPrice(pos.openPrice)} → Now ${fmtPrice(pos.currentPrice)} • SL ${pos.stopLoss?.let { fmtPrice(it) } ?: "—"} • TP ${pos.takeProfit?.let { fmtPrice(it) } ?: "—"} • ${formatMt5TimeIst(pos.time)}",
-                                        fontFamily = MonoFont,
-                                        fontSize = 9.5.sp,
-                                        color = lab.textSecondary
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedButton(
-                                            onClick = { modifyTarget = pos },
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) { Text("Modify SL/TP", fontSize = 10.5.sp, color = lab.accentCyan) }
-                                        Button(
-                                            onClick = { onClosePosition(pos.id, pos.volume) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = lab.bearish, contentColor = Color.White),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) { Text("Close", fontSize = 10.5.sp, fontWeight = FontWeight.Bold) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                "ORDERS" -> {
-                    if (snap.orders.isEmpty()) {
-                        item {
-                            Text("No pending MT5 orders.", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary, modifier = Modifier.padding(8.dp))
-                        }
-                    } else {
-                        items(snap.orders, key = { "ord_${it.id}" }) { ord ->
-                            val isBuy = ord.type.contains("BUY", ignoreCase = true)
-                            Card(
-                                shape = RoundedCornerShape(10.dp),
-                                colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
-                                border = BorderStroke(1.dp, lab.warningAmber.copy(alpha = 0.45f))
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text(
-                                            "${ord.symbol} • ${ord.type.removePrefix("ORDER_TYPE_")} ${ord.volume} lots",
-                                            fontFamily = MonoFont,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 11.sp,
-                                            color = if (isBuy) lab.bullish else lab.bearish
-                                        )
-                                        Text("@ ${fmtPrice(ord.openPrice)}", fontFamily = MonoFont, fontSize = 11.sp, color = lab.warningAmber)
-                                    }
-                                    Text(
-                                        "SL ${ord.stopLoss?.let { fmtPrice(it) } ?: "—"} • TP ${ord.takeProfit?.let { fmtPrice(it) } ?: "—"} • ${formatMt5TimeIst(ord.time)}",
-                                        fontFamily = MonoFont,
-                                        fontSize = 9.5.sp,
-                                        color = lab.textSecondary
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedButton(
-                                            onClick = { modifyOrderTarget = ord },
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) { Text("Edit Order", fontSize = 10.5.sp, color = lab.accentCyan) }
-                                        OutlinedButton(
-                                            onClick = { onCancelOrder(ord.id) },
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) { Text("Cancel", fontSize = 10.5.sp, color = lab.bearish) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                "HISTORY" -> {
-                    val realizedNet = snap.deals.sumOf { it.profit + it.commission + it.swap }
-                    if (state.shadowInterventions.isNotEmpty()) {
-                        item {
-                            val sc = remember(state.shadowInterventions) {
-                                com.btcusdt.lab.engine.ShadowRulesTracker.summarize(state.shadowInterventions)
-                            }
-                            var showShadowRows by rememberSaveable { mutableStateOf(false) }
-                            Card(
-                                shape = RoundedCornerShape(10.dp),
-                                colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
-                                border = BorderStroke(1.dp, if (sc.netDeltaUsd >= 0) lab.bullish.copy(alpha = 0.5f) else lab.bearish.copy(alpha = 0.5f))
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().clickable { showShadowRows = !showShadowRows },
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            "Manual Interventions (${sc.resolvedCount}): ${fmtUsd(sc.netDeltaUsd)} vs Pure Rules",
-                                            fontFamily = MonoFont,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 10.5.sp,
-                                            color = if (sc.netDeltaUsd >= 0) lab.bullish else lab.bearish,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Text(if (showShadowRows) "Hide" else "Show", fontSize = 10.sp, color = lab.accentCyan)
-                                    }
-                                    Text(
-                                        "Actual ${fmtUsd(sc.totalActualPnl)} • Pure Rules ${fmtUsd(sc.totalShadowPnl)} • Helped ${sc.helpedCount} / Hurt ${sc.hurtCount}",
-                                        fontFamily = MonoFont,
-                                        fontSize = 9.5.sp,
-                                        color = lab.textSecondary
-                                    )
-                                    if (showShadowRows) {
-                                        state.shadowInterventions.takeLast(10).reversed().forEach { rec ->
-                                            val d = rec.deltaUsd
-                                            Text(
-                                                "${rec.strategyTag} (${rec.interventionType}) • Act ${rec.actualPnlUsd?.let { fmtUsd(it) } ?: "Open"} vs Shadow ${rec.shadowPnlUsd?.let { fmtUsd(it) } ?: "—"} (${rec.shadowExitReason ?: "—"})${d?.let { " • Δ ${fmtUsd(it)}" } ?: ""}",
-                                                fontFamily = MonoFont,
-                                                fontSize = 9.5.sp,
-                                                color = if ((d ?: 0.0) >= 0) lab.bullish else lab.bearish
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    item {
-                        Card(
-                            shape = RoundedCornerShape(10.dp),
-                            colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
-                            border = BorderStroke(1.dp, lab.subtleBorder)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("30D Deal History (${snap.deals.size} deals)", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
-                                Text(
-                                    fmtUsd(realizedNet),
-                                    fontFamily = MonoFont,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.5.sp,
-                                    color = if (realizedNet >= 0) lab.bullish else lab.bearish
-                                )
-                            }
-                        }
-                    }
-                    items(snap.deals.take(120), key = { "deal_${it.id}_${it.time}" }) { d ->
-                        val net = d.profit + d.commission + d.swap
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = lab.panelElevated,
-                            border = BorderStroke(1.dp, lab.subtleBorder)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        "${d.symbol} • ${d.type.removePrefix("DEAL_TYPE_")} (${d.entryType.removePrefix("DEAL_ENTRY_")}) • ${d.volume}",
-                                        fontFamily = MonoFont,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = lab.textPrimary
-                                    )
-                                    Text(
-                                        "@ ${fmtPrice(d.price)} • ${formatMt5TimeIst(d.time)} • Comm ${fmtUsd(d.commission)}",
-                                        fontFamily = MonoFont,
-                                        fontSize = 9.sp,
-                                        color = lab.textSecondary
-                                    )
-                                }
-                                Text(
-                                    fmtUsd(net),
-                                    fontFamily = MonoFont,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp,
-                                    color = if (net >= 0) lab.bullish else lab.bearish
-                                )
-                            }
-                        }
-                    }
-                }
-                "TRADE" -> {
-                    item {
-                        Card(
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
-                            border = BorderStroke(1.dp, lab.tokyoPurple.copy(alpha = 0.5f))
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Send Direct MT5 Order", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    listOf(
-                                        "ORDER_TYPE_BUY" to "Mkt Buy",
-                                        "ORDER_TYPE_SELL" to "Mkt Sell",
-                                        "ORDER_TYPE_BUY_LIMIT" to "Buy Limit",
-                                        "ORDER_TYPE_SELL_LIMIT" to "Sell Limit",
-                                        "ORDER_TYPE_BUY_STOP" to "Buy Stop",
-                                        "ORDER_TYPE_SELL_STOP" to "Sell Stop"
-                                    ).forEach { (typeKey, lbl) ->
-                                        val isBuy = typeKey.contains("BUY")
-                                        SelectablePill(
-                                            label = lbl,
-                                            selected = orderType == typeKey,
-                                            accentColor = if (isBuy) lab.bullish else lab.bearish,
-                                            onClick = { orderType = typeKey }
-                                        )
-                                    }
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    OutlinedTextField(
-                                        value = orderSymbol,
-                                        onValueChange = { orderSymbol = it },
-                                        label = { Text("Symbol", fontSize = 10.sp) },
-                                        singleLine = true,
-                                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    OutlinedTextField(
-                                        value = orderVol,
-                                        onValueChange = { orderVol = it },
-                                        label = { Text("Lots", fontSize = 10.sp) },
-                                        singleLine = true,
-                                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                if (orderType != "ORDER_TYPE_BUY" && orderType != "ORDER_TYPE_SELL") {
-                                    OutlinedTextField(
-                                        value = orderEntry,
-                                        onValueChange = { orderEntry = it },
-                                        label = { Text("Pending Entry Price", fontSize = 10.sp) },
-                                        singleLine = true,
-                                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    OutlinedTextField(
-                                        value = orderSl,
-                                        onValueChange = { orderSl = it },
-                                        label = { Text("Stop Loss", fontSize = 10.sp) },
-                                        singleLine = true,
-                                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    OutlinedTextField(
-                                        value = orderTp,
-                                        onValueChange = { orderTp = it },
-                                        label = { Text("Take Profit", fontSize = 10.sp) },
-                                        singleLine = true,
-                                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                // Quick Risk $ -> Lots calculator
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedTextField(
-                                        value = orderRiskUsd,
-                                        onValueChange = { orderRiskUsd = it },
-                                        label = { Text("Risk $", fontSize = 10.sp) },
-                                        singleLine = true,
-                                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    OutlinedButton(
-                                        onClick = {
-                                            val refEntry = orderEntry.toDoubleOrNull() ?: state.lastSyncedPrice ?: 0.0
-                                            val sl = orderSl.toDoubleOrNull() ?: 0.0
-                                            val rUsd = orderRiskUsd.toDoubleOrNull() ?: 100.0
-                                            val dist = abs(refEntry - sl)
-                                            if (refEntry > 0.0 && sl > 0.0 && dist > 0.0) {
-                                                val lots = (rUsd / dist).coerceAtLeast(0.01)
-                                                orderVol = "%.2f".format(lots)
-                                            }
-                                        },
-                                        modifier = Modifier.weight(1.3f)
-                                    ) {
-                                        Text("Calc Lots from Risk", fontSize = 10.sp, color = lab.accentCyan)
-                                    }
-                                }
-                                OutlinedTextField(
-                                    value = orderComment,
-                                    onValueChange = { orderComment = it },
-                                    label = { Text("Comment", fontSize = 10.sp) },
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Button(
-                                    onClick = { pendingConfirmSend = true },
-                                    enabled = cfg.allowTrading && isConnected && !state.isSubmittingMt5Order && (orderVol.toDoubleOrNull() ?: 0.0) > 0.0,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (orderType.contains("BUY")) lab.bullish else lab.bearish,
-                                        contentColor = if (orderType.contains("BUY")) Color.Black else Color.White
-                                    ),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        when {
-                                            !isConnected -> "Connect MetaApi First"
-                                            !cfg.allowTrading -> "Enable 'Allow Direct Trading' Above"
-                                            state.isSubmittingMt5Order -> "Sending Order…"
-                                            else -> "Send $orderType ($orderVol lots)"
-                                        },
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }

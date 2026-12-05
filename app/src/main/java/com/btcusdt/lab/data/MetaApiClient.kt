@@ -5,6 +5,7 @@ import com.btcusdt.lab.model.Mt5AutoEvent
 import com.btcusdt.lab.model.Mt5AutoPlan
 import com.btcusdt.lab.model.Mt5AutoRunner
 import com.btcusdt.lab.model.Mt5AutoStatus
+import com.btcusdt.lab.model.Mt5ParkedOrder
 import com.btcusdt.lab.model.Mt5BridgeHealth
 import com.btcusdt.lab.model.Mt5DealHistory
 import com.btcusdt.lab.model.Mt5MetaApiConfig
@@ -339,11 +340,59 @@ class MetaApiClient {
                     tp = p.optDouble("tp", 0.0),
                     lots = p.optDouble("lots", 0.0),
                     estRiskUsd = p.optDouble("estRiskUsd", 0.0),
-                    comment = p.optString("comment", "")
+                    comment = p.optString("comment", ""),
+                    aiScore = if (p.has("aiScore")) p.optInt("aiScore") else null,
+                    aiGrade = p.optString("aiGrade", ""),
+                    aiReason = p.optString("aiReason", "")
                 )
             }
             val placedArr = s.optJSONArray("placedZones") ?: JSONArray()
             val placed = (0 until placedArr.length()).map { placedArr.optString(it) }
+            val parkedList = mutableListOf<Mt5ParkedOrder>()
+            val runnerStatesObj = s.optJSONObject("runnerStates") ?: JSONObject()
+            for (rk in runnerStatesObj.keys()) {
+                val rs = runnerStatesObj.optJSONObject(rk) ?: continue
+                val rPlans = rs.optJSONObject("plans") ?: JSONObject()
+                val pzArr = rs.optJSONArray("parkedZones") ?: JSONArray()
+                for (pi in 0 until pzArr.length()) {
+                    val zk = pzArr.optString(pi)
+                    val p = rPlans.optJSONObject(zk) ?: continue
+                    parkedList += Mt5ParkedOrder(
+                        zone = p.optString("zone", zk),
+                        side = p.optString("side", ""),
+                        orderType = p.optString("orderType", ""),
+                        entry = p.optDouble("entry", 0.0),
+                        sl = p.optDouble("sl", 0.0),
+                        tp = p.optDouble("tp", 0.0),
+                        lots = p.optDouble("lots", 0.0),
+                        estRiskUsd = p.optDouble("estRiskUsd", 0.0),
+                        comment = p.optString("comment", ""),
+                        reason = "Margin Parked (>0.5% away)",
+                        aiScore = if (p.has("aiScore")) p.optInt("aiScore") else null,
+                        aiGrade = p.optString("aiGrade", ""),
+                        aiReason = p.optString("aiReason", "")
+                    )
+                }
+                val npObj = rs.optJSONObject("newsPausedZones") ?: JSONObject()
+                for (zk in npObj.keys()) {
+                    val p = npObj.optJSONObject(zk) ?: continue
+                    parkedList += Mt5ParkedOrder(
+                        zone = p.optString("zone", zk),
+                        side = p.optString("side", ""),
+                        orderType = p.optString("orderType", ""),
+                        entry = p.optDouble("entry", 0.0),
+                        sl = p.optDouble("sl", 0.0),
+                        tp = p.optDouble("tp", 0.0),
+                        lots = p.optDouble("lots", 0.0),
+                        estRiskUsd = p.optDouble("estRiskUsd", 0.0),
+                        comment = p.optString("comment", ""),
+                        reason = "USD News Blackout",
+                        aiScore = if (p.has("aiScore")) p.optInt("aiScore") else null,
+                        aiGrade = p.optString("aiGrade", ""),
+                        aiReason = p.optString("aiReason", "")
+                    )
+                }
+            }
             val evArr = s.optJSONArray("events") ?: JSONArray()
             val events = (0 until evArr.length()).mapNotNull { i ->
                 val e = evArr.optJSONObject(i) ?: return@mapNotNull null
@@ -379,9 +428,13 @@ class MetaApiClient {
                 runners = runners,
                 plans = plans.sortedBy { it.zone },
                 placedZones = placed,
+                parkedOrders = parkedList,
                 events = events,
                 lastUpdateUtc = s.optString("lastUpdateUtc", ""),
-                lastError = if (s.has("lastError") && !s.isNull("lastError")) s.optString("lastError") else null
+                lastError = if (s.has("lastError") && !s.isNull("lastError")) s.optString("lastError") else null,
+                newsBlackoutActive = s.optJSONObject("newsBlackout")?.optBoolean("active", false) ?: false,
+                newsBlackoutTitle = s.optJSONObject("newsBlackout")?.optString("title", "") ?: "",
+                newsBlackoutEndsAtMs = s.optJSONObject("newsBlackout")?.optLong("endsAtMs", 0L) ?: 0L
             )
         }.getOrNull()
     }
@@ -393,6 +446,7 @@ class MetaApiClient {
         riskUsd: Double? = null,
         triggerSync: Boolean = false,
         strategySpec: JSONObject? = null,
+        strategySpecs: org.json.JSONArray? = null,
         toggleRunner: JSONObject? = null,
         removeRunnerId: String? = null
     ): Result<String> = withContext(Dispatchers.IO) {
@@ -404,10 +458,39 @@ class MetaApiClient {
             if (riskUsd != null) put("riskUsd", riskUsd)
             if (triggerSync) put("syncRequestedAt", System.currentTimeMillis())
             if (strategySpec != null) put("strategySpec", strategySpec)
+            if (strategySpecs != null) put("strategySpecs", strategySpecs)
             if (toggleRunner != null) put("toggleRunner", toggleRunner)
             if (removeRunnerId != null) put("removeRunner", removeRunnerId)
         }
         request("$url/mt5/auto/config", cfg.token, method = "POST", jsonBody = body)
+    }
+
+    suspend fun analyzeWithAi(
+        cfg: Mt5MetaApiConfig,
+        task: String,
+        payload: JSONObject
+    ): Result<com.btcusdt.lab.model.AiAnalyzeResult> = withContext(Dispatchers.IO) {
+        if (!cfg.useLocalBridge) return@withContext Result.failure(IllegalStateException("Local Bridge required for AI"))
+        val url = cfg.localBridgeUrl.trim().trimEnd('/')
+        val body = JSONObject().put("task", task).put("payload", payload)
+        request("$url/mt5/ai/analyze", cfg.token, method = "POST", jsonBody = body).map { raw ->
+            val obj = JSONObject(raw)
+            com.btcusdt.lab.model.AiAnalyzeResult(
+                ok = obj.optBoolean("ok", false),
+                provider = obj.optString("provider", ""),
+                text = obj.optString("text", ""),
+                pineCode = obj.optString("pineCode", "")
+            )
+        }
+    }
+
+    suspend fun saveGeminiKey(cfg: Mt5MetaApiConfig, apiKey: String): Result<Boolean> = withContext(Dispatchers.IO) {
+        if (!cfg.useLocalBridge) return@withContext Result.failure(IllegalStateException("Local Bridge required"))
+        val url = cfg.localBridgeUrl.trim().trimEnd('/')
+        val body = JSONObject().put("apiKey", apiKey.trim())
+        request("$url/mt5/ai/config", cfg.token, method = "POST", jsonBody = body).map { raw ->
+            JSONObject(raw).optBoolean("configured", false)
+        }
     }
 
     suspend fun fetchBridgeHealth(cfg: Mt5MetaApiConfig): Mt5BridgeHealth = withContext(Dispatchers.IO) {

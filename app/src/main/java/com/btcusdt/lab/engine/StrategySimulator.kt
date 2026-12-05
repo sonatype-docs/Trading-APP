@@ -5,15 +5,23 @@ import com.btcusdt.lab.model.BoxKind
 import com.btcusdt.lab.model.Candle
 import com.btcusdt.lab.model.CarryPolicy
 import com.btcusdt.lab.model.FourZoneConfig
+import com.btcusdt.lab.model.FourZoneMatrixConfig
 import com.btcusdt.lab.model.HeatmapCell
 import com.btcusdt.lab.model.HeatmapData
+import com.btcusdt.lab.model.OptimizerCandidate
+import com.btcusdt.lab.model.PeriodMetricSnapshot
 import com.btcusdt.lab.model.RawTradeLeg
 import com.btcusdt.lab.model.SessionBox
 import com.btcusdt.lab.model.StrategyRunPayload
 import com.btcusdt.lab.model.ZoneParamConfig
 import com.btcusdt.lab.model.ZonePlan
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import java.util.concurrent.atomic.AtomicInteger
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -44,6 +52,8 @@ object StrategySimulator {
     suspend fun runFourZone(
         candles: List<Candle>,
         config: FourZoneConfig,
+        commissionPercent: Double = 0.01,
+        spreadPoints: Double = 0.0,
         onProgress: (Float) -> Unit = {}
     ): StrategyRunPayload {
         val startMs = parseDateStartMs(config.startDateIso)
@@ -57,7 +67,20 @@ object StrategySimulator {
         val plans = ArrayList<ZonePlan>(filtered.size / 6)
         val rawLegs = ArrayList<RawTradeLeg>(3200)
 
-        // State for current trading day's Tokyo & Gap ranges
+        var feeRate = (commissionPercent / 100.0).coerceAtLeast(0.0)
+        val spreadPts = spreadPoints.coerceAtLeast(0.0)
+        fun makeLeg(
+            id: String,
+            isBuy: Boolean,
+            entryPrice: Double,
+            entryMs: Long,
+            qty: Double,
+            exitMs: Long,
+            exitPrice: Double,
+            comment: String,
+            highWhileOpen: Double,
+            lowWhileOpen: Double
+        ): RawTradeLeg = buildClosedLeg(id, isBuy, entryPrice, entryMs, qty, exitMs, exitPrice, comment, highWhileOpen, lowWhileOpen, feeRate, spreadPts)
         var tokyoHigh = Double.NEGATIVE_INFINITY
         var tokyoLow = Double.POSITIVE_INFINITY
         var tokyoStart = 0L
@@ -172,7 +195,7 @@ object StrategySimulator {
                     }
                     if (shouldClose) {
                         rawLegs.add(
-                            buildClosedLeg(pos.order.id, pos.order.zoneCfg.isBuy, pos.order.entry, pos.entryMs, pos.remainingQty, bar.openTimeMs, bar.open, "04:30 CLOSE", pos.highWhileOpen, pos.lowWhileOpen)
+                            makeLeg(pos.order.id, pos.order.zoneCfg.isBuy, pos.order.entry, pos.entryMs, pos.remainingQty, bar.openTimeMs, bar.open, "04:30 CLOSE", pos.highWhileOpen, pos.lowWhileOpen)
                         )
                         openPos = null
                     }
@@ -193,7 +216,7 @@ object StrategySimulator {
                 val carried = openPos
                 if (carried != null) {
                     rawLegs.add(
-                        buildClosedLeg(carried.order.id, carried.order.zoneCfg.isBuy, carried.order.entry, carried.entryMs, carried.remainingQty, bar.openTimeMs, bar.open, "NEW ZONE", carried.highWhileOpen, carried.lowWhileOpen)
+                        makeLeg(carried.order.id, carried.order.zoneCfg.isBuy, carried.order.entry, carried.entryMs, carried.remainingQty, bar.openTimeMs, bar.open, "NEW ZONE", carried.highWhileOpen, carried.lowWhileOpen)
                     )
                     openPos = null
                 }
@@ -203,16 +226,25 @@ object StrategySimulator {
                     boxes.add(SessionBox(gapStart, bar.openTimeMs, gapHigh, gapLow, BoxKind.GAP, "Gap"))
                     val gapRange = gapHigh - gapLow
                     val gapPct = if (gapClose > 0.0) (gapRange / gapClose) * 100.0 else 0.0
+                    val tokyoRange = if (tokyoHigh > tokyoLow) (tokyoHigh - tokyoLow) else 0.0
+                    val tokyoPct = if (gapClose > 0.0) (tokyoRange / gapClose) * 100.0 else 0.0
+                    val gapTokyoRatio = if (tokyoRange > 0.0) gapRange / tokyoRange else 0.0
+                    val confluenceOk =
+                        (config.minTokyoRangePct <= 0.0 || tokyoPct >= config.minTokyoRangePct) &&
+                        (config.maxGapTokyoRatio <= 0.0 || gapTokyoRatio <= config.maxGapTokyoRatio) &&
+                        (config.maxGapRangePct <= 0.0 || gapPct <= config.maxGapRangePct)
 
-                    if (isWeekday && gapRange > 1.0) {
+                    if (isWeekday && gapRange > 1.0 && confluenceOk) {
                         val sessionExpiryMs = bar.openTimeMs + 16L * 3_600_000L // 04:30 IST next day
                         for (z in config.zones) {
                             if (!z.enabled) continue
                             if (z.maxGapPct > 0.0 && gapPct > z.maxGapPct) continue
 
-                            val rawEntry = gapLow + z.entryRatio * gapRange
-                            val rawStop = gapLow + z.stopRatio * gapRange
-                            val rawTarget = gapLow + z.targetRatio * gapRange
+                            val baseLow = if (config.useTokyoFib && tokyoHigh > tokyoLow) tokyoLow else gapLow
+                            val baseRange = if (config.useTokyoFib && tokyoHigh > tokyoLow) tokyoRange else gapRange
+                            val rawEntry = baseLow + z.entryRatio * baseRange
+                            val rawStop = baseLow + z.stopRatio * baseRange
+                            val rawTarget = baseLow + z.targetRatio * baseRange
 
                             val buf = config.bufferPoints
                             val entry = if (z.isBuy) rawEntry + buf else rawEntry - buf
@@ -287,7 +319,7 @@ object StrategySimulator {
                 if (hitStop) {
                     val comment = if (active.beArmed) "BE" else "SL"
                     rawLegs.add(
-                        buildClosedLeg(active.order.id, isBuy, active.order.entry, active.entryMs, active.remainingQty, bar.openTimeMs, active.currentStop, comment, active.highWhileOpen, active.lowWhileOpen)
+                        makeLeg(active.order.id, isBuy, active.order.entry, active.entryMs, active.remainingQty, bar.openTimeMs, active.currentStop, comment, active.highWhileOpen, active.lowWhileOpen)
                     )
                     openPos = null
                 } else {
@@ -301,7 +333,7 @@ object StrategySimulator {
                             val remQty = active.remainingQty - pQty
                             if (pQty > 0.0 && remQty > 0.0) {
                                 rawLegs.add(
-                                    buildClosedLeg(active.order.id, isBuy, active.order.entry, active.entryMs, pQty, bar.openTimeMs, pTarget, "PARTIAL 1R", active.highWhileOpen, active.lowWhileOpen)
+                                    makeLeg(active.order.id, isBuy, active.order.entry, active.entryMs, pQty, bar.openTimeMs, pTarget, "PARTIAL 1R", active.highWhileOpen, active.lowWhileOpen)
                                 )
                                 active.remainingQty = remQty
                                 active.partialTaken = true
@@ -313,7 +345,7 @@ object StrategySimulator {
                     val hitTp = if (isBuy) bar.high >= active.order.target else bar.low <= active.order.target
                     if (hitTp) {
                         rawLegs.add(
-                            buildClosedLeg(active.order.id, isBuy, active.order.entry, active.entryMs, active.remainingQty, bar.openTimeMs, active.order.target, "TP", active.highWhileOpen, active.lowWhileOpen)
+                            makeLeg(active.order.id, isBuy, active.order.entry, active.entryMs, active.remainingQty, bar.openTimeMs, active.order.target, "TP", active.highWhileOpen, active.lowWhileOpen)
                         )
                         openPos = null
                     } else if (!active.beArmed && idx > active.entryBarIndex && active.order.zoneCfg.breakEvenR > 0.0) {
@@ -360,7 +392,7 @@ object StrategySimulator {
                         }
                         if (stoppedSameBar) {
                             rawLegs.add(
-                                buildClosedLeg(candidate.id, candidate.zoneCfg.isBuy, candidate.entry, bar.openTimeMs, qty, bar.openTimeMs, candidate.stop, "SL", bar.high, bar.low)
+                                makeLeg(candidate.id, candidate.zoneCfg.isBuy, candidate.entry, bar.openTimeMs, qty, bar.openTimeMs, candidate.stop, "SL", bar.high, bar.low)
                             )
                         } else {
                             openPos = pos
@@ -414,10 +446,12 @@ object StrategySimulator {
         exitPrice: Double,
         comment: String,
         highWhileOpen: Double,
-        lowWhileOpen: Double
+        lowWhileOpen: Double,
+        feeRate: Double = COMMISSION_RATE,
+        spreadPts: Double = 0.0
     ): RawTradeLeg {
         val gross = if (isBuy) (exitPrice - entryPrice) * qty else (entryPrice - exitPrice) * qty
-        val fees = (entryPrice + exitPrice) * qty * COMMISSION_RATE
+        val fees = (entryPrice + exitPrice) * qty * feeRate + spreadPts * qty
         val net = gross - fees
         val mfe = if (isBuy) max(0.0, (highWhileOpen - entryPrice) * qty) else max(0.0, (entryPrice - lowWhileOpen) * qty)
         val mae = if (isBuy) max(0.0, (entryPrice - lowWhileOpen) * qty) else max(0.0, (highWhileOpen - entryPrice) * qty)
@@ -492,6 +526,320 @@ object StrategySimulator {
             yLabels = bufValues.map { "${it.toInt()}pt" },
             cells = cells
         )
+    }
+
+    /**
+     * Live interactive Fib ABCD (Four-Zone) Matrix sweep over ALL combinations
+     * (or sampled to budget when budget > 0), using pre-indexed sessions + parallel CPU workers.
+     */
+    suspend fun runFourZoneMatrixSweep(
+        candles: List<Candle>,
+        matrixCfg: FourZoneMatrixConfig,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): List<OptimizerCandidate> = coroutineScope {
+        if (candles.isEmpty()) return@coroutineScope emptyList()
+
+        fun parseDoubles(raw: String, fallback: List<Double>): List<Double> =
+            raw.split(',').mapNotNull { it.trim().toDoubleOrNull() }.distinct().ifEmpty { fallback }
+
+        fun buildZoneVariants(zone: String, isBuy: Boolean, enabled: Boolean, eRaw: String, sRaw: String, tRaw: String, def: ZoneParamConfig): List<ZoneParamConfig> {
+            if (!enabled) return listOf(def.copy(enabled = false))
+            val entries = parseDoubles(eRaw, listOf(def.entryRatio))
+            val sls = parseDoubles(sRaw, listOf(def.stopRatio))
+            val tps = parseDoubles(tRaw, listOf(def.targetRatio))
+            val list = ArrayList<ZoneParamConfig>()
+            for (e in entries) {
+                for (s in sls) {
+                    for (t in tps) {
+                        val valid = if (isBuy) (e > s && t > e) else (e < s && t < e)
+                        if (valid) {
+                            list.add(ZoneParamConfig(zone = zone, isBuy = isBuy, enabled = true, entryRatio = e, stopRatio = s, targetRatio = t, breakEvenR = 1.5))
+                        }
+                    }
+                }
+            }
+            return list.ifEmpty { listOf(def.copy(enabled = true)) }
+        }
+
+        val p05 = FourZoneConfig.p05Zones()
+        val zA = buildZoneVariants("A", true, matrixCfg.includeA, matrixCfg.zoneAEntries, matrixCfg.zoneASls, matrixCfg.zoneATps, p05[0])
+        val zB = buildZoneVariants("B", true, matrixCfg.includeB, matrixCfg.zoneBEntries, matrixCfg.zoneBSls, matrixCfg.zoneBTps, p05[1])
+        val zC = buildZoneVariants("C", false, matrixCfg.includeC, matrixCfg.zoneCEntries, matrixCfg.zoneCSls, matrixCfg.zoneCTps, p05[2])
+        val zD = buildZoneVariants("D", false, matrixCfg.includeD, matrixCfg.zoneDEntries, matrixCfg.zoneDSls, matrixCfg.zoneDTps, p05[3])
+        if (!matrixCfg.includeA && !matrixCfg.includeB && !matrixCfg.includeC && !matrixCfg.includeD) {
+            return@coroutineScope emptyList()
+        }
+
+        val beList = parseDoubles(matrixCfg.beRange, listOf(1.5))
+        val bufList = parseDoubles(matrixCfg.bufferRange, listOf(0.0))
+
+        // 1. Pre-index daily sessions once (600x faster than re-scanning 43,832 bars per combo)
+        data class FastSession(
+            val sessionMs: Long,
+            val baseLow: Double,
+            val baseRange: Double,
+            val nBars: Int,
+            val h: DoubleArray,
+            val l: DoubleArray,
+            val carryOpen: Double
+        )
+        val fastSessions = ArrayList<FastSession>(2000)
+        var tokH = Double.NEGATIVE_INFINITY; var tokL = Double.POSITIVE_INFINITY
+        var gapH = Double.NEGATIVE_INFINITY; var gapL = Double.POSITIVE_INFINITY; var gapC = 0.0
+        var curDay = -1L
+        var sBars: ArrayList<Candle>? = null
+        var sMs = 0L; var sWd = false
+        for (bar in candles) {
+            val istMs = bar.openTimeMs + IST_OFFSET_MS
+            val zdt = Instant.ofEpochMilli(istMs).atZone(ZoneOffset.UTC)
+            val mIst = zdt.hour * 60 + zdt.minute
+            val dKey = zdt.toLocalDate().toEpochDay()
+            if (mIst in 240 until 600) {
+                if (dKey != curDay) {
+                    val prevBars = sBars
+                    if (prevBars != null && sWd && gapH > gapL && tokH > tokL) {
+                        val tr = tokH - tokL; val gr = gapH - gapL
+                        val tokPct = if (gapC > 0) (tr / gapC) * 100.0 else 0.0
+                        val gapPct = if (gapC > 0) (gr / gapC) * 100.0 else 0.0
+                        val gt = if (tr > 0) gr / tr else 0.0
+                        val ok = gr > 1.0 &&
+                            (matrixCfg.minTokyoRangePct <= 0.0 || tokPct >= matrixCfg.minTokyoRangePct) &&
+                            (matrixCfg.maxGapTokyoRatio <= 0.0 || gt <= matrixCfg.maxGapTokyoRatio) &&
+                            (matrixCfg.maxGapRangePct <= 0.0 || gapPct <= matrixCfg.maxGapRangePct)
+                        if (ok && prevBars.isNotEmpty()) {
+                            val bCnt = min(16, prevBars.size)
+                            val carryO = if (prevBars.size > 16) prevBars[16].open else prevBars.last().close
+                            fastSessions.add(
+                                FastSession(
+                                    sessionMs = sMs,
+                                    baseLow = if (matrixCfg.useTokyoFib) tokL else gapL,
+                                    baseRange = if (matrixCfg.useTokyoFib) tr else gr,
+                                    nBars = bCnt,
+                                    h = DoubleArray(bCnt) { prevBars[it].high },
+                                    l = DoubleArray(bCnt) { prevBars[it].low },
+                                    carryOpen = carryO
+                                )
+                            )
+                        }
+                    }
+                    curDay = dKey; tokH = bar.high; tokL = bar.low
+                    gapH = Double.NEGATIVE_INFINITY; gapL = Double.POSITIVE_INFINITY; gapC = 0.0
+                    sBars = null
+                } else {
+                    if (bar.high > tokH) tokH = bar.high
+                    if (bar.low < tokL) tokL = bar.low
+                }
+            } else if (mIst in 600 until 720) {
+                if (bar.high > gapH) gapH = bar.high
+                if (bar.low < gapL) gapL = bar.low
+                gapC = bar.close
+            } else {
+                if (mIst >= 720 && sBars == null) {
+                    sMs = bar.openTimeMs
+                    sWd = zdt.dayOfWeek != DayOfWeek.SATURDAY && zdt.dayOfWeek != DayOfWeek.SUNDAY
+                    sBars = ArrayList(20)
+                }
+                sBars?.add(bar)
+            }
+        }
+
+        val minMs = candles.first().openTimeMs
+        val maxMs = candles.last().openTimeMs
+        val spanMs = (maxMs - minMs).coerceAtLeast(1L)
+        val trainEndMs = minMs + (spanMs * 0.60).toLong()
+        val valEndMs = minMs + (spanMs * 0.80).toLong()
+
+        // 2. Build combo index list (ALL if budget <= 0, else evenly sampled)
+        data class ComboSpec(val a: ZoneParamConfig, val b: ZoneParamConfig, val c: ZoneParamConfig, val d: ZoneParamConfig, val be: Double, val buf: Double)
+        val totalCombosLong = zA.size.toLong() * zB.size * zC.size * zD.size * beList.size * bufList.size
+        val useBudget = matrixCfg.budget
+        val combos = ArrayList<ComboSpec>(min(totalCombosLong, 150_000L).toInt().coerceAtLeast(16))
+        for (a in zA) for (b in zB) for (c in zC) for (d in zD) for (be in beList) for (buf in bufList) {
+            combos.add(ComboSpec(a, b, c, d, be, buf))
+        }
+        val toRun = if (useBudget > 0 && combos.size > useBudget) {
+            val step = combos.size.toDouble() / useBudget.toDouble()
+            (0 until useBudget).map { idx -> combos[(idx * step).toInt().coerceIn(0, combos.lastIndex)] }
+        } else combos
+
+        val totalCount = toRun.size
+        val doneCount = AtomicInteger(0)
+        val commRate = (matrixCfg.commissionPercent / 100.0).coerceAtLeast(0.0)
+        val spreadPts = matrixCfg.spreadPoints.coerceAtLeast(0.0)
+        val riskUsdt = matrixCfg.riskUsdt
+
+        data class FastScore(
+            val spec: ComboSpec,
+            val valPf: Double,
+            val allPnl: Double,
+            val allPf: Double
+        )
+
+        fun evalComboFast(spec: ComboSpec): FastScore {
+            val enabledZones = listOf(spec.a, spec.b, spec.c, spec.d).filter { it.enabled }
+            var allGp = 0.0; var allGl = 0.0; var allPnl = 0.0
+            var valGp = 0.0; var valGl = 0.0
+            for (sess in fastSessions) {
+                var openZone: ZoneParamConfig? = null
+                var openEntry = 0.0; var openStop = 0.0; var openTarget = 0.0; var openQty = 0.0; var openRpts = 0.0
+                var openBar = -1; var beLocked = false
+                val consumed = BooleanArray(enabledZones.size)
+                var exitPnl = 0.0; var hasClosed = false
+                for (bi in 0 until sess.nBars) {
+                    val bh = sess.h[bi]; val bl = sess.l[bi]
+                    if (openZone != null) {
+                        val isBuy = openZone.isBuy
+                        val curSl = if (beLocked) openEntry else openStop
+                        val hitS = if (isBuy) bl <= curSl else bh >= curSl
+                        if (hitS) {
+                            val fees = (openEntry + curSl) * openQty * commRate + spreadPts * openQty
+                            exitPnl = if (beLocked) -fees else (-riskUsdt - fees)
+                            hasClosed = true; openZone = null; break
+                        }
+                        val hitT = if (isBuy) bh >= openTarget else bl <= openTarget
+                        if (hitT) {
+                            val gross = abs(openTarget - openEntry) * openQty
+                            val fees = (openEntry + openTarget) * openQty * commRate + spreadPts * openQty
+                            exitPnl = gross - fees
+                            hasClosed = true; openZone = null; break
+                        }
+                        if (spec.be > 0.0 && bi > openBar && !beLocked) {
+                            val trig = if (isBuy) openEntry + spec.be * openRpts else openEntry - spec.be * openRpts
+                            if (if (isBuy) bh >= trig else bl <= trig) beLocked = true
+                        }
+                    } else {
+                        for (zi in enabledZones.indices) {
+                            if (consumed[zi]) continue
+                            val z = enabledZones[zi]
+                            val rawE = sess.baseLow + z.entryRatio * sess.baseRange
+                            val rawS = sess.baseLow + z.stopRatio * sess.baseRange
+                            val rawT = sess.baseLow + z.targetRatio * sess.baseRange
+                            val entry = if (z.isBuy) rawE + spec.buf else rawE - spec.buf
+                            val stop = if (z.isBuy) rawS - spec.buf else rawS + spec.buf
+                            val rPts = abs(entry - stop)
+                            if (rPts < 1.0) { consumed[zi] = true; continue }
+                            val hitE = if (z.isBuy) bl <= entry else bh >= entry
+                            if (hitE) {
+                                consumed[zi] = true
+                                val qty = riskUsdt / rPts
+                                val sameBarSl = if (z.isBuy) bl <= stop else bh >= stop
+                                if (sameBarSl) {
+                                    val fees = (entry + stop) * qty * commRate + spreadPts * qty
+                                    exitPnl = -riskUsdt - fees
+                                    hasClosed = true; break
+                                }
+                                openZone = z; openEntry = entry; openStop = stop; openTarget = rawT; openQty = qty; openRpts = rPts; openBar = bi; beLocked = false
+                                break
+                            }
+                        }
+                        if (hasClosed) break
+                    }
+                }
+                if (!hasClosed && openZone != null) {
+                    val gross = (if (openZone.isBuy) (sess.carryOpen - openEntry) else (openEntry - sess.carryOpen)) * openQty
+                    val fees = (openEntry + sess.carryOpen) * openQty * commRate + spreadPts * openQty
+                    exitPnl = gross - fees
+                    hasClosed = true
+                }
+                if (hasClosed) {
+                    allPnl += exitPnl
+                    if (exitPnl > 0) allGp += exitPnl else allGl += -exitPnl
+                    if (sess.sessionMs in trainEndMs until valEndMs) {
+                        if (exitPnl > 0) valGp += exitPnl else valGl += -exitPnl
+                    }
+                }
+            }
+            val allPf = if (allGl > 0) allGp / allGl else if (allGp > 0) 99.0 else 0.0
+            val valPf = if (valGl > 0) valGp / valGl else if (valGp > 0) 99.0 else 0.0
+            return FastScore(spec, valPf, allPnl, allPf)
+        }
+
+        // 3. Run all combos across CPU cores in parallel
+        val workers = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+        val chunkSize = (totalCount / workers).coerceAtLeast(1)
+        val topScores = (0 until workers).map { w ->
+            val from = w * chunkSize
+            val to = if (w == workers - 1) totalCount else min(totalCount, (w + 1) * chunkSize)
+            async(Dispatchers.Default) {
+                val localList = ArrayList<FastScore>((to - from).coerceAtLeast(0))
+                for (i in from until to) {
+                    ensureActive()
+                    localList.add(evalComboFast(toRun[i]))
+                    val done = doneCount.incrementAndGet()
+                    if (done % 250 == 0 || done == totalCount) {
+                        onProgress(done.toFloat() / totalCount.toFloat(), "Swept $done / $totalCount combos...")
+                    }
+                }
+                localList.sortedWith(compareByDescending<FastScore> { it.valPf }.thenByDescending { it.allPnl }).take(80)
+            }
+        }.awaitAll().flatten()
+            .sortedWith(compareByDescending<FastScore> { it.valPf }.thenByDescending { it.allPnl })
+            .take(80)
+
+        // 4. Produce full OptimizerCandidate cards for the top 80 finalists
+        fun snapFor(legs: List<RawTradeLeg>): PeriodMetricSnapshot {
+            val (positions, openCnt) = TradeAccounting.groupPositions(legs)
+            val s = TradeAccounting.computeStats(positions, openPositions = openCnt)
+            return PeriodMetricSnapshot(
+                trades = s.closedPositions,
+                pnl = s.reportedNet,
+                wins = s.wins,
+                losses = s.losses,
+                flat = s.excluded,
+                maxWins = s.maxWinStreak,
+                maxLosses = s.maxLossStreak,
+                dd = s.closedDrawdown,
+                pf = s.profitFactor,
+                winRate = s.winRate
+            )
+        }
+
+        val finalists = ArrayList<OptimizerCandidate>(topScores.size)
+        for ((idx, fs) in topScores.withIndex()) {
+            ensureActive()
+            val zones = listOf(fs.spec.a, fs.spec.b, fs.spec.c, fs.spec.d).map { it.copy(breakEvenR = fs.spec.be) }
+            val cfg = FourZoneConfig(
+                name = "FZ-${idx + 1}",
+                riskUsdt = riskUsdt,
+                bufferPoints = fs.spec.buf,
+                zones = zones,
+                minTokyoRangePct = matrixCfg.minTokyoRangePct,
+                maxGapTokyoRatio = matrixCfg.maxGapTokyoRatio,
+                maxGapRangePct = matrixCfg.maxGapRangePct,
+                useTokyoFib = matrixCfg.useTokyoFib
+            )
+            val payload = runFourZone(
+                candles = candles,
+                config = cfg,
+                commissionPercent = matrixCfg.commissionPercent,
+                spreadPoints = matrixCfg.spreadPoints
+            )
+            val legs = payload.rawLegs
+            val allSnap = snapFor(legs)
+            val trainSnap = snapFor(legs.filter { it.entryMs < trainEndMs })
+            val valSnap = snapFor(legs.filter { it.entryMs in trainEndMs until valEndMs })
+            val holdSnap = snapFor(legs.filter { it.entryMs >= valEndMs })
+            val exitCounts = legs.groupingBy { it.exitComment?.ifBlank { "OTHER" } ?: "OTHER" }.eachCount()
+            val activeZonesStr = zones.filter { it.enabled }.joinToString("") { it.zone }
+            val beLbl = if (fs.spec.be == 0.0) "BE Off" else "BE ${fs.spec.be}R"
+            finalists.add(
+                OptimizerCandidate(
+                    rank = idx + 1,
+                    name = "L${(idx + 1).toString().padStart(3, '0')} • FZ-$activeZonesStr • ${fs.spec.buf.toInt()}pt • $beLbl",
+                    buffer = fs.spec.buf,
+                    breakEvenR = fs.spec.be,
+                    carryMode = "CLOSE_1230",
+                    all = allSnap,
+                    train = trainSnap,
+                    validation = valSnap,
+                    holdout = holdSnap,
+                    exitCounts = exitCounts,
+                    extraBpsPnl = null,
+                    zones = zones
+                )
+            )
+        }
+        finalists
     }
 
     /**

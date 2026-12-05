@@ -390,17 +390,20 @@ object TokyoBackgroundScheduler {
     suspend fun checkNoWickPossibilityBg(context: Context, loader: RepoDataLoader) {
         val appCtx = context.applicationContext
         if (!PriceTouchNotifier.isEnabled(appCtx)) return
+        val mt5Cfg = loader.loadMt5Config()
+        val autoSt = if (mt5Cfg.useLocalBridge && mt5Cfg.localBridgeUrl.isNotBlank()) {
+            runCatching { MetaApiClient().fetchAutoStatus(mt5Cfg) }.getOrNull()
+        } else null
+        if (autoSt != null && autoSt.runners.none { it.strategyType.equals("NO_WICK", ignoreCase = true) && it.enabled }) {
+            return
+        }
+        val macOnline = autoSt != null
         val nowMs = System.currentTimeMillis()
         val m5 = loader.fetchBinanceKlines("5m", limit = 500).getOrDefault(emptyList())
         val sig = NoWickWatchdogEngine.evaluateLatest(m5, nowMs) ?: return
 
         val prefs = appCtx.getSharedPreferences(WATCHDOG_PREFS, Context.MODE_PRIVATE)
         if (prefs.getString("last_nw_alert_key", null) == sig.key) return
-
-        val mt5Cfg = loader.loadMt5Config()
-        val macOnline = if (mt5Cfg.useLocalBridge && mt5Cfg.localBridgeUrl.isNotBlank()) {
-            runCatching { MetaApiClient().fetchAutoStatus(mt5Cfg) }.getOrNull() != null
-        } else false
 
         prefs.edit().putString("last_nw_alert_key", sig.key).apply()
         PriceTouchNotifier.ensureChannel(appCtx)

@@ -18,9 +18,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.MaterialTheme
@@ -427,14 +430,9 @@ private fun BtcLabRoot(viewModel: MainViewModel) {
                         onResetHourExclusions = viewModel::resetHourExclusions,
                         onSelectCustomScript = viewModel::selectCustomPineScript,
                         onAddCustomScript = viewModel::addCustomPineScript,
-                        onDeleteCustomScript = viewModel::deleteCustomPineScript
-                    )
-                    WorkspaceDestination.OPTIMIZER -> OptimizerScreen(
-                        state = state,
-                        onOpenDrawer = openDrawer,
-                        onSelectCandidate = viewModel::selectOptimizerCandidate,
-                        onOpenInPineEditor = viewModel::openCandidateInPineEditor,
-                        onExportCsv = viewModel::requestExportOptimizerCsv
+                        onDeleteCustomScript = viewModel::deleteCustomPineScript,
+                        onSelectSymbol = { sym -> viewModel.selectMarketSymbol(sym, openChartAfter = false) },
+                        onGeneratePineWithAi = viewModel::generatePineWithAi
                     )
                     WorkspaceDestination.RESEARCH -> ResearchScreen(
                         state = state,
@@ -467,7 +465,30 @@ private fun BtcLabRoot(viewModel: MainViewModel) {
                         onAddForwardPresets = viewModel::addForwardPresets,
                         onSetForwardStartDate = viewModel::setForwardStartDate,
                         onSetForwardSingleMode = viewModel::setForwardSingleMode,
-                        onRunForwardTest = viewModel::runForwardTest
+                        onRunForwardTest = viewModel::runForwardTest,
+                        onSelectSymbol = { sym -> viewModel.selectMarketSymbol(sym, openChartAfter = false) },
+                        onUpdateSweepConfig = viewModel::updateSweepMatrixConfig,
+                        onResetSweepConfig = viewModel::resetSweepMatrixConfig,
+                        onRunSweepMatrix = viewModel::runSweepMatrix,
+                        onCancelSweepMatrix = viewModel::cancelSweepMatrix,
+                        onApplySweepCandidate = { c, openChart ->
+                            viewModel.applySweepCandidate(c, if (openChart) WorkspaceDestination.MARKET else WorkspaceDestination.STRATEGY_TESTER)
+                        },
+                        onAuditWithAi = viewModel::auditCandidatesWithAi,
+                        onSelectMatrixScript = viewModel::selectMatrixScript,
+                        onRunUnifiedMatrix = viewModel::runUnifiedMatrix,
+                        onCancelUnifiedMatrix = viewModel::cancelUnifiedMatrix,
+                        onLoadMatrixLogEntry = viewModel::loadMatrixLogEntry,
+                        onDeleteMatrixLogEntry = viewModel::deleteMatrixLogEntry,
+                        onSelectOptimizerCandidate = viewModel::selectOptimizerCandidate,
+                        onOpenCandidateInPineEditor = viewModel::openCandidateInPineEditor,
+                        onExportOptimizerCsv = viewModel::requestExportOptimizerCsv,
+                        onUpdateFourZoneConfig = viewModel::updateFourZoneMatrixConfig,
+                        onResetFourZoneConfig = viewModel::resetFourZoneMatrixConfig,
+                        onApplyOptimizerToChart = { c -> viewModel.applyOptimizerCandidate(c, WorkspaceDestination.MARKET) },
+                        onOpenOptimizerStrategyPerf = { c -> viewModel.applyOptimizerCandidate(c, WorkspaceDestination.STRATEGY_TESTER) },
+                        onSaveOptimizerPreset = viewModel::saveOptimizerCandidate,
+                        onLoadSavedOptimizerPreset = viewModel::openSavedOptimizerPreset
                     )
                     WorkspaceDestination.JOURNAL -> JournalScreen(
                         state = state,
@@ -533,5 +554,66 @@ private fun BtcLabRoot(viewModel: MainViewModel) {
                 }
             }
         }
+    }
+
+    if (state.showAiDialog) {
+        var keyDraft by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+        var showKeyBox by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = viewModel::dismissAiDialog,
+            title = {
+                androidx.compose.foundation.layout.Column {
+                    androidx.compose.material3.Text(state.aiReportTitle.ifBlank { "AI Analysis" })
+                    if (state.aiReportProvider.isNotBlank()) {
+                        androidx.compose.material3.Text(
+                            "Provider: ${state.aiReportProvider}",
+                            style = androidx.compose.material3.MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+            },
+            text = {
+                androidx.compose.foundation.layout.Column(
+                    modifier = androidx.compose.ui.Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+                ) {
+                    if (state.aiBusy) {
+                        androidx.compose.material3.LinearProgressIndicator(modifier = androidx.compose.ui.Modifier.fillMaxWidth())
+                    }
+                    androidx.compose.material3.Text(
+                        text = state.aiReportText,
+                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall
+                    )
+                    if (showKeyBox) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = keyDraft,
+                            onValueChange = { keyDraft = it },
+                            label = { androidx.compose.material3.Text("Gemini API Key (saved on Mac)") },
+                            singleLine = true,
+                            modifier = androidx.compose.ui.Modifier.fillMaxWidth()
+                        )
+                        androidx.compose.material3.Button(
+                            onClick = {
+                                if (keyDraft.isNotBlank()) {
+                                    viewModel.saveAiGeminiKey(keyDraft)
+                                    showKeyBox = false
+                                }
+                            },
+                            modifier = androidx.compose.ui.Modifier.fillMaxWidth()
+                        ) { androidx.compose.material3.Text("Save Gemini Key") }
+                    }
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showKeyBox = !showKeyBox }) {
+                    androidx.compose.material3.Text(if (showKeyBox) "Hide Key" else "Gemini Key")
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = viewModel::dismissAiDialog) {
+                    androidx.compose.material3.Text("Close")
+                }
+            }
+        )
     }
 }

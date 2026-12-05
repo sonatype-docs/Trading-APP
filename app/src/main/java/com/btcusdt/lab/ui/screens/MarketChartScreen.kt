@@ -19,10 +19,15 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -363,6 +368,7 @@ fun MarketChartScreen(
     var showPaletteSheet by remember { mutableStateOf(false) }
     var showSessionPicker by remember { mutableStateOf(false) }
     var showSymbolMenu by remember { mutableStateOf(false) }
+    var showHeartbeatDialog by remember { mutableStateOf(false) }
     var lastTapMs by remember { mutableLongStateOf(0L) }
     var mt5DragKind by remember { mutableStateOf<String?>(null) }
     var mt5DragId by remember { mutableStateOf<String?>(null) }
@@ -589,6 +595,32 @@ fun MarketChartScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            Spacer(Modifier.width(4.dp))
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = lab.accentCyan.copy(alpha = 0.14f),
+                                border = BorderStroke(0.5.dp, lab.accentCyan.copy(alpha = 0.45f))
+                            ) {
+                                Text(
+                                    text = state.activeTimeframe.label,
+                                    fontFamily = MonoFont,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = lab.accentCyan,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                )
+                            }
+                            if (state.mt5Snapshot.quoteBid != null && state.mt5Snapshot.quoteAsk != null) {
+                                val sp = (state.mt5Snapshot.quoteAsk - state.mt5Snapshot.quoteBid).coerceAtLeast(0.0)
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Sp %.${state.activeSymbol.decimals}f".format(sp),
+                                    fontFamily = MonoFont,
+                                    fontSize = 8.5.sp,
+                                    color = lab.textMuted,
+                                    maxLines = 1
+                                )
+                            }
                             Icon(Icons.Default.ArrowDropDown, contentDescription = "Switch market", tint = lab.textSecondary, modifier = Modifier.size(15.dp))
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -643,7 +675,7 @@ fun MarketChartScreen(
                     }
                 }
 
-                // Keep only Refresh & Fullscreen in top-right header; other tools live in left drawing popout
+                // Heartbeat + Refresh & Fullscreen in top-right header
                 Row(
                     modifier = Modifier
                         .weight(1f)
@@ -651,6 +683,108 @@ fun MarketChartScreen(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val autoSt = state.mt5AutoStatus
+                    val hbUpdateMs = remember(autoSt?.lastUpdateUtc) {
+                        val raw = autoSt?.lastUpdateUtc?.trim().orEmpty()
+                        if (raw.isBlank()) null else runCatching {
+                            val fmt = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'")
+                            java.time.LocalDateTime.parse(raw, fmt).toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+                        }.getOrNull()
+                    }
+                    val hbAgeSec = if (hbUpdateMs != null) ((System.currentTimeMillis() - hbUpdateMs) / 1000L).coerceAtLeast(0L) else 9999L
+                    val mt5LiveOk = state.mt5Snapshot.account != null && state.mt5Snapshot.error == null
+                    val macOnline = autoSt != null && mt5LiveOk && hbAgeSec <= 90L
+                    val hbHealthy = macOnline && autoSt?.lastError.isNullOrBlank()
+                    val newsActive = autoSt?.newsBlackoutActive == true
+                    val hbColor = when {
+                        autoSt == null -> lab.bearish
+                        !hbHealthy -> lab.bearish
+                        newsActive -> lab.tokyoPurple
+                        !autoSt.armed -> lab.warningAmber
+                        else -> lab.bullish
+                    }
+                    val hbLabel = when {
+                        autoSt == null -> "OFF"
+                        !mt5LiveOk || !autoSt.lastError.isNullOrBlank() || hbAgeSec > 90L -> "ERR"
+                        newsActive -> "NEWS"
+                        !autoSt.armed -> "PAUSED"
+                        autoSt.parkedOrders.isNotEmpty() -> "WATCH ${autoSt.parkedOrders.size}P"
+                        else -> "WATCH"
+                    }
+                    val pulseAlpha = if (hbHealthy && autoSt?.armed == true) {
+                        val inf = rememberInfiniteTransition(label = "hb_pulse")
+                        inf.animateFloat(
+                            initialValue = 0.35f,
+                            targetValue = 1.0f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(900),
+                                repeatMode = RepeatMode.Reverse
+                            ),
+                            label = "hb_alpha"
+                        ).value
+                    } else 1.0f
+
+                    val macColor = if (macOnline) lab.bullish else lab.bearish
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        horizontalAlignment = Alignment.End,
+                        modifier = Modifier
+                            .clickable { showHeartbeatDialog = true }
+                            .padding(horizontal = 3.dp)
+                            .testTag("auto_trader_heartbeat")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.testTag("mac_online_heartbeat")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(macColor)
+                            )
+                            Text(
+                                text = if (macOnline) "MAC" else "NO MAC",
+                                style = androidx.compose.ui.text.TextStyle(
+                                    fontFamily = MonoFont,
+                                    fontSize = 8.sp,
+                                    lineHeight = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = macColor,
+                                    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+                                ),
+                                maxLines = 1
+                            )
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(hbColor.copy(alpha = pulseAlpha))
+                            )
+                            Text(
+                                text = hbLabel,
+                                style = androidx.compose.ui.text.TextStyle(
+                                    fontFamily = MonoFont,
+                                    fontSize = 8.sp,
+                                    lineHeight = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = hbColor,
+                                    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+                                ),
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.width(5.dp))
+
                     Surface(
                         shape = RoundedCornerShape(6.dp),
                         color = lab.panelElevated,
@@ -694,6 +828,71 @@ fun MarketChartScreen(
             }
         }
         HorizontalDivider(color = lab.subtleBorder, thickness = 1.dp)
+        }
+
+        val newsAutoSt = state.mt5AutoStatus
+        val newsEndsAtMs = newsAutoSt?.newsBlackoutEndsAtMs ?: 0L
+        var nowTickMs by remember { mutableStateOf(System.currentTimeMillis()) }
+        LaunchedEffect(newsAutoSt?.newsBlackoutActive, newsEndsAtMs) {
+            while (newsAutoSt?.newsBlackoutActive == true && newsEndsAtMs > 0L) {
+                nowTickMs = System.currentTimeMillis()
+                if (nowTickMs >= newsEndsAtMs) break
+                kotlinx.coroutines.delay(1000L)
+            }
+        }
+        val newsStillActive = newsAutoSt?.newsBlackoutActive == true && (newsEndsAtMs == 0L || nowTickMs < newsEndsAtMs)
+        if (!state.isChartFullscreen && newsStillActive) {
+            val autoSt = newsAutoSt
+            val endsAtMs = newsEndsAtMs
+            val remSec = if (endsAtMs > nowTickMs) (endsAtMs - nowTickMs) / 1000L else 0L
+            val timerLabel = if (endsAtMs > 0L) "${remSec / 60}m ${"%02d".format(remSec % 60)}s" else ""
+            val pendCnt = state.mt5Snapshot.orders.size
+            val openCnt = state.mt5Snapshot.positions.size
+            val warnSuffix = if (pendCnt > 0 || openCnt > 0) {
+                "   •   WARNING: $pendCnt pending order(s) & $openCnt open position(s) active on MT5"
+            } else ""
+            val bannerMsg = "⚠ NEWS BLOCK: ${autoSt?.newsBlackoutTitle?.ifBlank { "USD High-Impact News" }} — Automation & new orders paused$warnSuffix"
+            Surface(
+                color = lab.warningAmber.copy(alpha = 0.16f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showHeartbeatDialog = true }
+                    .testTag("news_blackout_banner")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp, horizontal = 8.dp)
+                ) {
+                    Text(
+                        text = bannerMsg,
+                        fontFamily = MonoFont,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = lab.warningAmber,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .weight(1f)
+                            .basicMarquee(
+                                iterations = Int.MAX_VALUE,
+                                velocity = 28.dp
+                            )
+                    )
+                    if (timerLabel.isNotBlank()) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = timerLabel,
+                            fontFamily = MonoFont,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = lab.warningAmber,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(color = lab.warningAmber.copy(alpha = 0.55f), thickness = 1.dp)
         }
 
         // 2. Full-bleed Vela Interactive Chart Stage
@@ -3280,6 +3479,44 @@ fun MarketChartScreen(
             onSave = { h, m ->
                 showEditReplayTimeDialog = false
                 onSetReplayTargetTime(h, m)
+            }
+        )
+    }
+
+    if (showHeartbeatDialog) {
+        val autoSt = state.mt5AutoStatus
+        AlertDialog(
+            onDismissRequest = { showHeartbeatDialog = false },
+            containerColor = lab.panelElevated,
+            title = { Text("Auto-Trader Heartbeat", style = MaterialTheme.typography.titleMedium, color = lab.accentCyan) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (autoSt == null) {
+                        Text("Bridge unreachable — auto-trader status unavailable.", fontFamily = MonoFont, fontSize = 11.sp, color = lab.bearish)
+                    } else {
+                        val mt5Ok = state.mt5Snapshot.account != null && state.mt5Snapshot.error == null
+                        Text("Mac Bridge: ${if (autoSt != null) "ONLINE" else "OFFLINE"}", fontFamily = MonoFont, fontSize = 11.sp, color = if (autoSt != null) lab.bullish else lab.bearish)
+                        Text("MT5 Terminal: ${if (mt5Ok) "CONNECTED" else "DISCONNECTED"}", fontFamily = MonoFont, fontSize = 11.sp, color = if (mt5Ok) lab.bullish else lab.bearish)
+                        Text("Armed: ${if (autoSt.armed) "YES" else "NO"} • Mode: ${if (autoSt.dryRun) "DRY" else "LIVE"}", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textPrimary)
+                        Text("News Guard: ${if (autoSt.newsBlackoutActive) "BLACKOUT (${autoSt.newsBlackoutTitle})" else "CLEAR"}", fontFamily = MonoFont, fontSize = 11.sp, color = if (autoSt.newsBlackoutActive) lab.tokyoPurple else lab.bullish)
+                        Text("Live Market WS: ${if (state.wsConnected) "CONNECTED" else "RECONNECTING"}", fontFamily = MonoFont, fontSize = 11.sp, color = if (state.wsConnected) lab.bullish else lab.warningAmber)
+                        Text("Phase: ${autoSt.phase.ifBlank { "—" }}", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
+                        Text("Last Heartbeat: ${autoSt.lastUpdateUtc.ifBlank { "—" }}", fontFamily = MonoFont, fontSize = 10.5.sp, color = lab.textSecondary)
+                        if (!autoSt.lastError.isNullOrBlank()) {
+                            Text("Error: ${autoSt.lastError}", fontFamily = MonoFont, fontSize = 10.5.sp, color = lab.bearish)
+                        }
+                        if (autoSt.parkedOrders.isNotEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text("Watching Parked Orders (${autoSt.parkedOrders.size}):", fontFamily = MonoFont, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = lab.accentCyan)
+                            autoSt.parkedOrders.forEach { pk ->
+                                Text("• Z-${pk.zone} ${pk.side} ${pk.lots} @ ${"%.2f".format(pk.entry)} (${pk.reason.substringBefore(" (")})", fontFamily = MonoFont, fontSize = 10.sp, color = lab.textPrimary)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showHeartbeatDialog = false }) { Text("Close") }
             }
         )
     }

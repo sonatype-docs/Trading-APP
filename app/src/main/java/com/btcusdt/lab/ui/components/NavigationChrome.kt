@@ -84,7 +84,6 @@ import com.btcusdt.lab.ui.theme.MonoFont
 fun iconForDestination(dest: WorkspaceDestination): ImageVector = when (dest) {
     WorkspaceDestination.MARKET -> Icons.AutoMirrored.Filled.ShowChart
     WorkspaceDestination.STRATEGY_TESTER -> Icons.Default.Analytics
-    WorkspaceDestination.OPTIMIZER -> Icons.Default.Tune
     WorkspaceDestination.RESEARCH -> Icons.Default.Science
     WorkspaceDestination.MATRIX -> Icons.Default.GridOn
     WorkspaceDestination.JOURNAL -> Icons.AutoMirrored.Filled.MenuBook
@@ -449,8 +448,7 @@ fun LabDrawerSheet(
                         WorkspaceDestination.MARKET -> if (lastPrice > 0.0) "${state.activeSymbol.symbol} ${fmtPrice(lastPrice)}" else state.activeSymbol.displayPair
                         WorkspaceDestination.STRATEGY_TESTER -> "${state.stats?.closedPositions ?: 0} trd"
                         WorkspaceDestination.MT5_LIVE -> if (state.mt5Snapshot.positions.isNotEmpty()) fmtUsd(floatPnl) else "${state.mt5Snapshot.orders.size} ord"
-                        WorkspaceDestination.MATRIX -> "${state.noWickCandidates.size} presets"
-                        WorkspaceDestination.OPTIMIZER -> "${state.optimizerCandidates.size} ranks"
+                        WorkspaceDestination.MATRIX -> "${state.matrixRunLogs.size} runs"
                         WorkspaceDestination.RESEARCH -> "Custom"
                         WorkspaceDestination.JOURNAL -> "${state.journalNotes.size} notes"
                         WorkspaceDestination.TOKYO_ALERTS -> "Tokyo"
