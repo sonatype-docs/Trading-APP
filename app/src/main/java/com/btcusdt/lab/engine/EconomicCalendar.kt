@@ -116,6 +116,9 @@ object EconomicCalendar {
         return lo
     }
 
+    fun isNewsDay(ms: Long): Boolean =
+        Instant.ofEpochMilli(ms).atOffset(ZoneOffset.UTC).toLocalDate() in newsDateSet
+
     fun compareNewsVsClean(positions: List<AccountedPosition>): NewsDayComparison {
         val newsList = mutableListOf<AccountedPosition>()
         val cleanList = mutableListOf<AccountedPosition>()

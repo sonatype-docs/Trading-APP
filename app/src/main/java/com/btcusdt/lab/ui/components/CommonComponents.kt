@@ -3,6 +3,7 @@ package com.btcusdt.lab.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +25,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -38,9 +44,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.btcusdt.lab.model.EquityPoint
+import com.btcusdt.lab.model.Mt5AutoStatus
 import com.btcusdt.lab.ui.theme.LocalLabColors
 import com.btcusdt.lab.ui.theme.MonoFont
 import java.text.NumberFormat
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
 
@@ -439,5 +449,176 @@ private fun LegendDot(label: String, color: Color) {
         )
         Spacer(Modifier.width(4.dp))
         Text(label, style = MaterialTheme.typography.labelSmall, color = lab.textSecondary)
+    }
+}
+
+private data class NoTradeWindowInfo(
+    val title: String,
+    val endsAtMs: Long
+)
+
+private fun resolveActiveNoTradeWindow(
+    nowMs: Long,
+    autoStatus: Mt5AutoStatus?,
+    perfExcludedHours: Set<Int>,
+    perfExcludedWeekdays: Set<String>,
+    excludeWeekends: Boolean
+): NoTradeWindowInfo? {
+    val ist = ZoneId.of("Asia/Kolkata")
+    val enabledRunners = autoStatus?.runners?.filter { it.enabled }.orEmpty()
+    val runnerHours = enabledRunners.flatMap { it.excludedHours }.toSet()
+    val perfHours1h = perfExcludedHours.flatMap { listOf(it, (it + 1) % 24) }.toSet()
+    val exclHours = if (runnerHours.isNotEmpty()) runnerHours else perfHours1h
+
+    val runnerDays = enabledRunners.flatMap { it.excludedWeekdays }.toSet()
+    val perfDays = perfExcludedWeekdays.map { it.take(3).lowercase() }.toMutableSet().apply {
+        if (excludeWeekends) {
+            add("sat")
+            add("sun")
+        }
+    }
+    val exclDays = if (runnerDays.isNotEmpty()) runnerDays else perfDays
+
+    val zdt = Instant.ofEpochMilli(nowMs).atZone(ist)
+
+    // Session day follows Tokyo/Gap rollover at 12:30 IST (07:00 UTC)
+    val sessZdt = if (zdt.hour > 12 || (zdt.hour == 12 && zdt.minute >= 30)) {
+        zdt.toLocalDate()
+    } else {
+        zdt.toLocalDate().minusDays(1)
+    }
+    fun dayShort(dow: DayOfWeek): String = when (dow) {
+        DayOfWeek.MONDAY -> "mon"
+        DayOfWeek.TUESDAY -> "tue"
+        DayOfWeek.WEDNESDAY -> "wed"
+        DayOfWeek.THURSDAY -> "thu"
+        DayOfWeek.FRIDAY -> "fri"
+        DayOfWeek.SATURDAY -> "sat"
+        DayOfWeek.SUNDAY -> "sun"
+    }
+    val sessDayKey = dayShort(sessZdt.dayOfWeek)
+    if (sessDayKey in exclDays) {
+        var nextActiveDate = sessZdt.plusDays(1)
+        var guard = 0
+        while (dayShort(nextActiveDate.dayOfWeek) in exclDays && guard < 7) {
+            nextActiveDate = nextActiveDate.plusDays(1)
+            guard++
+        }
+        val nextSessionMs = nextActiveDate.atTime(12, 30, 0).atZone(ist).toInstant().toEpochMilli()
+        if (nowMs < nextSessionMs) {
+            val nextLabel = nextActiveDate.dayOfWeek.name.take(3).lowercase().replaceFirstChar { it.uppercase() }
+            return NoTradeWindowInfo(
+                title = "⛔ NO-TRADE DAY (${sessDayKey.uppercase()}) — Excluded by tuning • Next session $nextLabel 12:30 IST",
+                endsAtMs = nextSessionMs
+            )
+        }
+    }
+
+    val curH = zdt.hour
+    if (curH in exclHours && exclHours.size < 24) {
+        var startH = curH
+        while (((startH - 1 + 24) % 24) in exclHours) {
+            startH = (startH - 1 + 24) % 24
+            if (startH == curH) break
+        }
+        var endSteps = 1
+        while (((curH + endSteps) % 24) in exclHours && endSteps < 24) {
+            endSteps++
+        }
+        val endZdt = zdt.withMinute(0).withSecond(0).withNano(0).plusHours(endSteps.toLong())
+        val endsAtMs = endZdt.toInstant().toEpochMilli()
+        if (nowMs < endsAtMs) {
+            val endHourDisplay = (curH + endSteps) % 24
+            val winLbl = "${"%02d:00".format(startH)}–${"%02d:00".format(endHourDisplay)} IST"
+            return NoTradeWindowInfo(
+                title = "⛔ NO-TRADE WINDOW ($winLbl) — New entries paused by tuning",
+                endsAtMs = endsAtMs
+            )
+        }
+    }
+
+    return null
+}
+
+@Composable
+fun NoTradeWindowBanner(
+    autoStatus: Mt5AutoStatus?,
+    perfExcludedHours: Set<Int> = emptySet(),
+    perfExcludedWeekdays: Set<String> = emptySet(),
+    excludeWeekends: Boolean = false,
+    onClick: (() -> Unit)? = null
+) {
+    val lab = LocalLabColors.current
+    var nowTickMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val activeInfo = resolveActiveNoTradeWindow(
+        nowMs = nowTickMs,
+        autoStatus = autoStatus,
+        perfExcludedHours = perfExcludedHours,
+        perfExcludedWeekdays = perfExcludedWeekdays,
+        excludeWeekends = excludeWeekends
+    )
+    LaunchedEffect(activeInfo?.title, activeInfo?.endsAtMs) {
+        while (activeInfo != null) {
+            nowTickMs = System.currentTimeMillis()
+            if (nowTickMs >= activeInfo.endsAtMs) break
+            kotlinx.coroutines.delay(1000L)
+        }
+    }
+    val visibleInfo = resolveActiveNoTradeWindow(
+        nowMs = nowTickMs,
+        autoStatus = autoStatus,
+        perfExcludedHours = perfExcludedHours,
+        perfExcludedWeekdays = perfExcludedWeekdays,
+        excludeWeekends = excludeWeekends
+    )
+    if (visibleInfo != null && nowTickMs < visibleInfo.endsAtMs) {
+        val remSec = ((visibleInfo.endsAtMs - nowTickMs) / 1000L).coerceAtLeast(0L)
+        val hrs = remSec / 3600L
+        val mins = (remSec % 3600L) / 60L
+        val secs = remSec % 60L
+        val timerLabel = if (hrs > 0L) {
+            "${hrs}h ${"%02d".format(mins)}m ${"%02d".format(secs)}s"
+        } else {
+            "${mins}m ${"%02d".format(secs)}s"
+        }
+        Surface(
+            color = lab.tokyoPurple.copy(alpha = 0.16f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .let { if (onClick != null) it.clickable { onClick() } else it }
+                .testTag("no_trade_window_banner")
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp, horizontal = 8.dp)
+            ) {
+                Text(
+                    text = visibleInfo.title,
+                    fontFamily = MonoFont,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = lab.tokyoPurple,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .weight(1f)
+                        .basicMarquee(
+                            iterations = Int.MAX_VALUE,
+                            velocity = 28.dp
+                        )
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = timerLabel,
+                    fontFamily = MonoFont,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = lab.tokyoPurple,
+                    maxLines = 1
+                )
+            }
+        }
+        androidx.compose.material3.HorizontalDivider(color = lab.tokyoPurple.copy(alpha = 0.35f), thickness = 1.dp)
     }
 }

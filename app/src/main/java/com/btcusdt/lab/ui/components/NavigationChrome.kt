@@ -86,6 +86,8 @@ fun iconForDestination(dest: WorkspaceDestination): ImageVector = when (dest) {
     WorkspaceDestination.STRATEGY_TESTER -> Icons.Default.Analytics
     WorkspaceDestination.RESEARCH -> Icons.Default.Science
     WorkspaceDestination.MATRIX -> Icons.Default.GridOn
+    WorkspaceDestination.LIQUIDITY_SWEEP -> Icons.Default.CandlestickChart
+    WorkspaceDestination.PROP_FIRM -> Icons.Default.VerifiedUser
     WorkspaceDestination.JOURNAL -> Icons.AutoMirrored.Filled.MenuBook
     WorkspaceDestination.TOKYO_ALERTS -> Icons.Default.NotificationsActive
     WorkspaceDestination.VELA -> Icons.Default.CandlestickChart
@@ -449,6 +451,8 @@ fun LabDrawerSheet(
                         WorkspaceDestination.STRATEGY_TESTER -> "${state.stats?.closedPositions ?: 0} trd"
                         WorkspaceDestination.MT5_LIVE -> if (state.mt5Snapshot.positions.isNotEmpty()) fmtUsd(floatPnl) else "${state.mt5Snapshot.orders.size} ord"
                         WorkspaceDestination.MATRIX -> "${state.matrixRunLogs.size} runs"
+                        WorkspaceDestination.LIQUIDITY_SWEEP -> "${state.liquiditySweepSymbol.badgeIcon} ${state.liquiditySweepResults.size}"
+                        WorkspaceDestination.PROP_FIRM -> state.propFirmResult?.let { "${String.format("%.1f", it.passRatePct)}% pass" } ?: "Monte Carlo"
                         WorkspaceDestination.RESEARCH -> "Custom"
                         WorkspaceDestination.JOURNAL -> "${state.journalNotes.size} notes"
                         WorkspaceDestination.TOKYO_ALERTS -> "Tokyo"

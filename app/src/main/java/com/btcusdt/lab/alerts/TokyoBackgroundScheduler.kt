@@ -467,10 +467,21 @@ object TokyoBackgroundScheduler {
             }
         }
         checkNoWickPossibilityBg(appCtx, loader)
-        val mt5Cfg = loader.loadMt5Config()
+        var mt5Cfg = loader.loadMt5Config()
         if (mt5Cfg.useLocalBridge && mt5Cfg.localBridgeUrl.isNotBlank()) {
-            runCatching { MetaApiClient().fetchSnapshot(mt5Cfg, historyDays = 2) }.getOrNull()?.let { snap ->
-                PriceTouchNotifier.checkMt5Milestones(appCtx, snap)
+            val client = MetaApiClient()
+            var snap = runCatching { client.fetchSnapshot(mt5Cfg, historyDays = 2) }.getOrNull()
+            if ((snap == null || snap.error != null) && mt5Cfg.ntfyTopic.isNotBlank()) {
+                val discovered = runCatching { client.discoverLatestTunnelUrl(mt5Cfg.ntfyTopic) }.getOrNull()
+                if (!discovered.isNullOrBlank() && discovered != mt5Cfg.localBridgeUrl.trim().trimEnd('/')) {
+                    mt5Cfg = mt5Cfg.copy(localBridgeUrl = discovered)
+                    loader.saveMt5Config(mt5Cfg)
+                    snap = runCatching { client.fetchSnapshot(mt5Cfg, historyDays = 2) }.getOrNull()
+                }
+            }
+            snap?.let { PriceTouchNotifier.checkMt5Milestones(appCtx, it) }
+            runCatching { client.fetchAutoStatus(mt5Cfg) }.getOrNull()?.events?.let {
+                PriceTouchNotifier.notifyAutoEvents(appCtx, it)
             }
         }
         BtcLabWidgetProvider.updateAllWidgets(appCtx)
@@ -493,10 +504,21 @@ object TokyoBackgroundScheduler {
             }
         }
         checkNoWickPossibilityBg(appCtx, loader)
-        val mt5Cfg = loader.loadMt5Config()
+        var mt5Cfg = loader.loadMt5Config()
         if (mt5Cfg.useLocalBridge && mt5Cfg.localBridgeUrl.isNotBlank()) {
-            runCatching { MetaApiClient().fetchSnapshot(mt5Cfg, historyDays = 2) }.getOrNull()?.let { snap ->
-                PriceTouchNotifier.checkMt5Milestones(appCtx, snap)
+            val client = MetaApiClient()
+            var snap = runCatching { client.fetchSnapshot(mt5Cfg, historyDays = 2) }.getOrNull()
+            if ((snap == null || snap.error != null) && mt5Cfg.ntfyTopic.isNotBlank()) {
+                val discovered = runCatching { client.discoverLatestTunnelUrl(mt5Cfg.ntfyTopic) }.getOrNull()
+                if (!discovered.isNullOrBlank() && discovered != mt5Cfg.localBridgeUrl.trim().trimEnd('/')) {
+                    mt5Cfg = mt5Cfg.copy(localBridgeUrl = discovered)
+                    loader.saveMt5Config(mt5Cfg)
+                    snap = runCatching { client.fetchSnapshot(mt5Cfg, historyDays = 2) }.getOrNull()
+                }
+            }
+            snap?.let { PriceTouchNotifier.checkMt5Milestones(appCtx, it) }
+            runCatching { client.fetchAutoStatus(mt5Cfg) }.getOrNull()?.events?.let {
+                PriceTouchNotifier.notifyAutoEvents(appCtx, it)
             }
         }
         BtcLabWidgetProvider.updateAllWidgets(appCtx)

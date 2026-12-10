@@ -7,6 +7,8 @@ enum class WorkspaceDestination(val label: String, val shortLabel: String) {
     STRATEGY_TESTER("Strategy Tester", "Strategy"),
     MT5_LIVE("MT5 Live", "MT5"),
     MATRIX("Matrix Lab", "Matrix"),
+    LIQUIDITY_SWEEP("Liquidity Sweep", "Liq Sweep"),
+    PROP_FIRM("Prop Firm", "Prop Firm"),
     RESEARCH("Research Lab", "Research"),
     JOURNAL("Journal", "Journal"),
     TOKYO_ALERTS("Tokyo Alerts", "Alerts"),
@@ -465,7 +467,8 @@ data class Mt5Snapshot(
     val lastSyncMs: Long = 0L,
     val error: String? = null,
     val quoteBid: Double? = null,
-    val quoteAsk: Double? = null
+    val quoteAsk: Double? = null,
+    val liveSpreads: Map<String, Double> = emptyMap()
 )
 
 @Immutable
@@ -612,6 +615,20 @@ data class AiAnalyzeResult(
 )
 
 @Immutable
+data class Mt5RunnerZoneRule(
+    val zone: String,
+    val isBuy: Boolean,
+    val enabled: Boolean,
+    val entryRatio: Double,
+    val stopRatio: Double,
+    val targetRatio: Double,
+    val beRatio: Double,
+    val partialPct: Double,
+    val partialR: Double,
+    val bufferPoints: Double
+)
+
+@Immutable
 data class Mt5AutoRunner(
     val id: String,
     val name: String,
@@ -619,7 +636,11 @@ data class Mt5AutoRunner(
     val enabled: Boolean = true,
     val dryRun: Boolean = true,
     val riskUsd: Double = 10.0,
-    val schedule: String = ""
+    val schedule: String = "",
+    val zoneRules: List<Mt5RunnerZoneRule> = emptyList(),
+    val rulesLines: List<String> = emptyList(),
+    val excludedHours: Set<Int> = emptySet(),
+    val excludedWeekdays: Set<String> = emptySet()
 )
 
 @Immutable
@@ -884,7 +905,143 @@ data class SweepCandidateResult(
 enum class MatrixScriptOption(val label: String, val shortLabel: String) {
     NO_WICK("No-Wick Retest (16D)", "No-Wick"),
     FIB_ABCD("Fib ABCD Four-Zone", "Fib ABCD"),
-    EMA_SWEEP("EMA Sweep Trail", "EMA Sweep")
+    EMA_SWEEP("EMA Sweep Trail", "EMA Sweep"),
+    LIQUIDITY_SWEEP("Liquidity Sweep Breakout", "Liq Sweep")
+}
+
+@Immutable
+data class LiquiditySweepConfig(
+    val timeframeMinutes: Int = 15,
+    val strictInside: Boolean = true,
+    val longsEnabled: Boolean = true,
+    val shortsEnabled: Boolean = true,
+    val minSweepTicks: Int = 0,
+    val tickSize: Double = 0.01,
+    val entryMode: String = "Stop order on wick break",
+    val rewardRisk: Double = 5.0,
+    val pendingExpiry: Int = 1,
+    val sizingMode: String = "Fixed quantity", // "Fixed quantity" or "Risk per trade"
+    val orderQuantity: Double = 0.10, // MT5 lots: 0.10 = 10 Pine units, 0.01 = 1 Pine unit
+    val riskPerTrade: Double = 100.0,
+    val quantityStep: Double = 1.0,
+    val moveStopToBreakEven: Boolean = false,
+    val breakEvenTriggerR: Double = 1.0,
+    val enableTrailingStop: Boolean = false,
+    val trailStartR: Double = 1.0,
+    val trailingDistance: Double = 1.0,
+    val useTrendFilter: Boolean = true,
+    val trendTimeframeMinutes: Int = 60,
+    val trendEmaLength: Int = 100,
+    val startDate: String = "",
+    val endDate: String = "",
+    val useIntrabar1m: Boolean = true,
+    val weekdaysOnly: Boolean = false,
+    val commissionPercent: Double = 0.0,
+    val spreadPoints: Double = 30.0,
+    val sessionFilter: String = "ALL", // "ALL", "LDN_NY", "NY", "TOKYO_LDN"
+    val dailyMaxTrades: Int = 0, // 0 = unlimited
+    val dailyMaxLosses: Int = 0  // 0 = unlimited
+)
+
+@Immutable
+data class LiquiditySweepMatrixConfig(
+    val timeframesRange: String = "30,60,120",
+    val rrRange: String = "0.8,1.0,1.2,1.5",
+    val strictInsideRange: String = "true",
+    val entryModesRange: String = "Stop order on wick break",
+    val pendingExpiryRange: String = "1,2,3",
+    val minSweepTicksRange: String = "0",
+    val directionsRange: String = "BOTH",
+    val sizingModesRange: String = "Risk per trade",
+    val moveBeRange: String = "true",
+    val beTriggerRRange: String = "0.6,0.75,1.0",
+    val enableTrailRange: String = "false",
+    val trailStartRRange: String = "1.0",
+    val trailingDistRange: String = "1.0",
+    val useTrendFilterRange: String = "true",
+    val trendTimeframesRange: String = "60",
+    val trendEmaLengthsRange: String = "50,100,150,200",
+    val sessionFiltersRange: String = "ALL,LDN_NY",
+    val dailyMaxLossesRange: String = "0,2",
+    val startDate: String = "",
+    val endDate: String = "",
+    val orderQuantity: Double = 0.10,
+    val riskPerTrade: Double = 100.0,
+    val quantityStep: Double = 1.0,
+    val useIntrabar1m: Boolean = false,
+    val weekdaysOnly: Boolean = false,
+    val tickSize: Double = 0.01,
+    val commissionPercent: Double = 0.0,
+    val spreadPoints: Double = 30.0,
+    val budget: Int = 2500
+) {
+    fun theoreticalCombinations(): Long {
+        fun cnt(s: String) = s.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct().size.coerceAtLeast(1).toLong()
+        val hasBeOn = moveBeRange.split(',').any { it.trim().lowercase() in listOf("true", "1", "yes") }
+        val beMult = if (hasBeOn) cnt(beTriggerRRange) else 1L
+        return cnt(timeframesRange) * cnt(rrRange) * cnt(strictInsideRange) *
+            cnt(entryModesRange) * cnt(pendingExpiryRange) * cnt(minSweepTicksRange) *
+            cnt(directionsRange) * cnt(sizingModesRange) * cnt(moveBeRange) * beMult *
+            cnt(enableTrailRange) * cnt(useTrendFilterRange) *
+            cnt(trendTimeframesRange) * cnt(trendEmaLengthsRange) *
+            cnt(sessionFiltersRange) * cnt(dailyMaxLossesRange)
+    }
+}
+
+@Immutable
+data class LiquiditySweepCandidateResult(
+    val rank: Int,
+    val name: String,
+    val timeframeMinutes: Int,
+    val rewardRisk: Double,
+    val strictInside: Boolean,
+    val entryMode: String,
+    val pendingExpiry: Int,
+    val minSweepTicks: Int,
+    val directionMode: String,
+    val sizingMode: String = "Fixed quantity",
+    val orderQuantity: Double = 0.10,
+    val riskPerTrade: Double = 100.0,
+    val moveStopToBreakEven: Boolean = false,
+    val breakEvenTriggerR: Double = 1.0,
+    val enableTrailingStop: Boolean = false,
+    val trailStartR: Double = 1.0,
+    val trailingDistance: Double = 1.0,
+    val useTrendFilter: Boolean,
+    val trendTimeframeMinutes: Int,
+    val trendEmaLength: Int,
+    val weekdaysOnly: Boolean = false,
+    val sessionFilter: String = "ALL",
+    val dailyMaxLosses: Int = 0,
+    val all: PeriodMetricSnapshot,
+    val train: PeriodMetricSnapshot,
+    val validation: PeriodMetricSnapshot,
+    val holdout: PeriodMetricSnapshot
+) {
+    fun toConfig(base: LiquiditySweepConfig): LiquiditySweepConfig = base.copy(
+        timeframeMinutes = timeframeMinutes,
+        rewardRisk = rewardRisk,
+        strictInside = strictInside,
+        entryMode = entryMode,
+        pendingExpiry = pendingExpiry,
+        minSweepTicks = minSweepTicks,
+        longsEnabled = directionMode != "SHORT",
+        shortsEnabled = directionMode != "LONG",
+        sizingMode = sizingMode,
+        orderQuantity = orderQuantity,
+        riskPerTrade = riskPerTrade,
+        moveStopToBreakEven = moveStopToBreakEven,
+        breakEvenTriggerR = breakEvenTriggerR,
+        enableTrailingStop = enableTrailingStop,
+        trailStartR = trailStartR,
+        trailingDistance = trailingDistance,
+        useTrendFilter = useTrendFilter,
+        trendTimeframeMinutes = trendTimeframeMinutes,
+        trendEmaLength = trendEmaLength,
+        weekdaysOnly = weekdaysOnly,
+        sessionFilter = sessionFilter,
+        dailyMaxLosses = dailyMaxLosses
+    )
 }
 
 @Immutable
@@ -973,7 +1130,7 @@ data class TokyoAlertsConfig(
     val enabled: Boolean = false,
     val fridayFlat: Boolean = true,
     val brokerSymbol: String = "BTCUSD",
-    val riskUsdt: Double = 10.0,
+    val riskUsdt: Double = 7.5,
     val bufferPoints: Double = 0.0,
     val lateMinutes: Int = 60,
     val bEnabled: Boolean = true,
@@ -1515,4 +1672,140 @@ class PackedMinuteArchive(
     val firstMs: Long get() = if (openMs.isNotEmpty()) openMs[0] else 0L
     val lastMs: Long get() = if (openMs.isNotEmpty()) openMs[openMs.lastIndex] else 0L
 }
+
+// =====================================================================
+// Prop Firm Monte Carlo Simulator (LuxAlgo prop-firm-sim port)
+// =====================================================================
+
+enum class PropFirmMaxLossMode(val label: String) {
+    STATIC("Static (Initial Balance)"),
+    EOD_TRAILING("EOD Trailing High"),
+    INTRADAY_TRAILING("Intraday Peak Trailing"),
+    TRAILING_LOCK_BE("Trailing (Locks at BE)")
+}
+
+enum class PropFirmSizingBasis(val label: String) {
+    NORMALIZED_R_RISK_PCT("Normalized R-Multiple (Risk %)"),
+    STRATEGY_ACTUAL_PNL("Strategy Actual P&L ($)")
+}
+
+@Immutable
+data class PropFirmRulesPreset(
+    val id: String,
+    val name: String,
+    val category: String,
+    val accountSize: Double = 100_000.0,
+    val phasesCount: Int = 2,
+    val phase1TargetPct: Double = 10.0,
+    val phase2TargetPct: Double = 5.0,
+    val phase3TargetPct: Double = 5.0,
+    val maxLossPct: Double = 10.0,
+    val maxLossMode: PropFirmMaxLossMode = PropFirmMaxLossMode.STATIC,
+    val dailyLossPct: Double = 5.0,
+    val minTradingDays: Int = 4,
+    val maxTradingDays: Int = 0, // 0 = unlimited
+    val challengeFeeUsd: Double = 540.0,
+    val refundFeeOnPass: Boolean = true,
+    val fundedTargetPayoutPct: Double = 5.0,
+    val profitSplitPct: Double = 80.0
+)
+
+@Immutable
+data class PropFirmSimConfig(
+    val presetId: String = "custom",
+    val accountSize: Double = 100_000.0,
+    val phasesCount: Int = 1,
+    val phase1TargetPct: Double = 5.0,
+    val phase2TargetPct: Double = 5.0,
+    val phase3TargetPct: Double = 5.0,
+    val maxLossPct: Double = 3.0,
+    val maxLossMode: PropFirmMaxLossMode = PropFirmMaxLossMode.STATIC,
+    val dailyLossPct: Double = 1.0,
+    val minTradingDays: Int = 0,
+    val maxTradingDays: Int = 0,
+    val challengeFeeUsd: Double = 100.0,
+    val refundFeeOnPass: Boolean = true,
+    val fundedTargetPayoutPct: Double = 5.0,
+    val profitSplitPct: Double = 85.0,
+    val sizingBasis: PropFirmSizingBasis = PropFirmSizingBasis.NORMALIZED_R_RISK_PCT,
+    val riskPerTradePct: Double = 1.0,
+    val simulationsCount: Int = 10_000,
+    val seed: Long = 42L,
+    val blockSize: Int = 5,
+    val runRiskSweep: Boolean = true,
+    val manualWinRatePct: Double = 40.0,
+    val manualAvgWinR: Double = 2.0,
+    val manualAvgLossR: Double = 1.0,
+    val manualTradesPerDay: Double = 2.5
+) {
+    fun applyPreset(p: PropFirmRulesPreset): PropFirmSimConfig = copy(
+        presetId = p.id,
+        accountSize = p.accountSize,
+        phasesCount = p.phasesCount,
+        phase1TargetPct = p.phase1TargetPct,
+        phase2TargetPct = p.phase2TargetPct,
+        phase3TargetPct = p.phase3TargetPct,
+        maxLossPct = p.maxLossPct,
+        maxLossMode = p.maxLossMode,
+        dailyLossPct = p.dailyLossPct,
+        minTradingDays = p.minTradingDays,
+        maxTradingDays = p.maxTradingDays,
+        challengeFeeUsd = p.challengeFeeUsd,
+        refundFeeOnPass = p.refundFeeOnPass,
+        fundedTargetPayoutPct = p.fundedTargetPayoutPct,
+        profitSplitPct = p.profitSplitPct
+    )
+}
+
+@Immutable
+data class PropFirmSourceOption(
+    val id: String,
+    val label: String,
+    val group: String,
+    val detail: String
+)
+
+@Immutable
+data class PropFirmRiskSweepPoint(
+    val riskPct: Double,
+    val passRatePct: Double,
+    val expectedValueUsd: Double,
+    val expectedAttempts: Double,
+    val medianDays: Int,
+    val fundedSurvivalPct: Double
+)
+
+@Immutable
+data class PropFirmSimResult(
+    val sourceId: String,
+    val sourceLabel: String,
+    val tradeCount: Int,
+    val winRatePct: Double,
+    val avgWinR: Double,
+    val avgLossR: Double,
+    val tradesPerDay: Double,
+    val passRatePct: Double,
+    val passRateCiLowPct: Double,
+    val passRateCiHighPct: Double,
+    val phase1PassPct: Double,
+    val phase2PassPct: Double,
+    val phase3PassPct: Double,
+    val expectedAttempts: Double,
+    val expectedCostUsd: Double,
+    val expectedValueUsd: Double,
+    val medianDaysToFund: Int,
+    val fundedPayoutRatePct: Double,
+    val dailyBreachPct: Double,
+    val maxDdBreachPct: Double,
+    val timeBreachPct: Double,
+    val samplePassedPaths: List<List<Double>>,
+    val sampleFailedPaths: List<List<Double>>,
+    val p5Path: List<Double>,
+    val p50Path: List<Double>,
+    val p95Path: List<Double>,
+    val riskSweep: List<PropFirmRiskSweepPoint>,
+    val optimalRiskPct: Double?,
+    val durationMs: Long
+)
+
 

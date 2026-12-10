@@ -1,7 +1,10 @@
 package com.btcusdt.lab
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -84,6 +87,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (intent?.getBooleanExtra(EXTRA_OPEN_PANIC_DIALOG, false) == true) {
             viewModel.triggerPanicDialogFromWidget()
+        }
+        com.btcusdt.lab.alerts.TokyoBackgroundScheduler.ensureChannel(this)
+        com.btcusdt.lab.alerts.TokyoBackgroundScheduler.scheduleAll(this)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4109)
         }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -405,6 +415,8 @@ private fun BtcLabRoot(viewModel: MainViewModel) {
                         onOpenDrawer = openDrawer,
                         onToggleZone = viewModel::toggleZoneFilter,
                         onSetZones = viewModel::setIncludedZones,
+                        onToggleExcludeWeekends = viewModel::toggleExcludeWeekends,
+                        onUpdatePerfTuning = viewModel::updatePerfTuning,
                         onPushToAutoTrader = viewModel::pushActiveStrategyToAutoTrader,
                         onFocusTrade = viewModel::focusTradeOnChart,
                         onFitAllTrades = viewModel::fitAllTradesOnChart,
@@ -490,6 +502,37 @@ private fun BtcLabRoot(viewModel: MainViewModel) {
                         onSaveOptimizerPreset = viewModel::saveOptimizerCandidate,
                         onLoadSavedOptimizerPreset = viewModel::openSavedOptimizerPreset
                     )
+                    WorkspaceDestination.LIQUIDITY_SWEEP -> com.btcusdt.lab.ui.screens.LiquiditySweepScreen(
+                        state = state,
+                        onOpenDrawer = openDrawer,
+                        onSelectSymbol = viewModel::selectLiquiditySweepSymbol,
+                        onSyncArchive = viewModel::syncLiquiditySweepArchive,
+                        onUpdateConfig = viewModel::updateLiquiditySweepConfig,
+                        onResetToPineDefaults = viewModel::resetLiquiditySweepConfigToPineDefaults,
+                        onUpdateMatrixConfig = viewModel::updateLiquiditySweepMatrixConfig,
+                        onResetMatrixConfig = viewModel::resetLiquiditySweepMatrixConfig,
+                        onRunSingle = viewModel::runLiquiditySweepSingle,
+                        onRunMatrix = viewModel::runLiquiditySweepMatrix,
+                        onRunAll3Tickers1Y1M = viewModel::runAllLiquiditySweepTickers1Y1M,
+                        onCancelMatrix = viewModel::cancelLiquiditySweepMatrix,
+                        onApplyCandidate = viewModel::applyLiquiditySweepCandidate,
+                        onLoadCandidateInputs = { cand ->
+                            viewModel.updateLiquiditySweepConfig { cand.toConfig(it) }
+                            viewModel.showSnackbar("Loaded '${cand.name}' inputs")
+                        },
+                        onSaveCandidate = viewModel::saveLiquiditySweepCandidate,
+                        onPushToLive = viewModel::pushLiquiditySweepToLive
+                    )
+                    WorkspaceDestination.PROP_FIRM -> com.btcusdt.lab.ui.screens.PropFirmScreen(
+                        state = state,
+                        sources = viewModel.availablePropFirmSources(state),
+                        onSelectSource = viewModel::selectPropFirmSource,
+                        onSelectPreset = viewModel::selectPropFirmPreset,
+                        onUpdateConfig = viewModel::updatePropFirmConfig,
+                        onRunSimulation = viewModel::runPropFirmSimulation,
+                        onCancelSimulation = viewModel::cancelPropFirmSimulation,
+                        onOpenDrawer = openDrawer
+                    )
                     WorkspaceDestination.JOURNAL -> JournalScreen(
                         state = state,
                         onOpenDrawer = openDrawer,
@@ -497,7 +540,8 @@ private fun BtcLabRoot(viewModel: MainViewModel) {
                         onFocusTrade = viewModel::focusTradeOnChart,
                         onAddNote = viewModel::addJournalNote,
                         onDeleteNote = viewModel::deleteJournalNote,
-                        onExportCsv = viewModel::requestExportTradesCsv
+                        onExportCsv = viewModel::requestExportTradesCsv,
+                        onSyncMt5Now = viewModel::syncMt5Now
                     )
                     WorkspaceDestination.TOKYO_ALERTS -> TokyoAlertsScreen(
                         state = state,

@@ -277,6 +277,12 @@ fun Mt5LiveScreen(
             .fillMaxSize()
             .background(lab.chartBg)
     ) {
+        com.btcusdt.lab.ui.components.NoTradeWindowBanner(
+            autoStatus = state.mt5AutoStatus,
+            perfExcludedHours = state.perfExcludedHours,
+            perfExcludedWeekdays = state.perfExcludedWeekdays,
+            excludeWeekends = state.excludeWeekends
+        )
         Surface(color = lab.panelBg) {
             Row(
                 modifier = Modifier
@@ -1119,7 +1125,7 @@ fun Mt5LiveScreen(
             if (cfg.useLocalBridge) {
                 val autoSt = state.mt5AutoStatus
                 item {
-                    var showAutoDetails by rememberSaveable { mutableStateOf(false) }
+                    var showAutoDetails by rememberSaveable { mutableStateOf(true) }
                     Card(
                         shape = RoundedCornerShape(12.dp),
                         colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
@@ -1143,7 +1149,10 @@ fun Mt5LiveScreen(
                                     Text(autoSt?.strategyName ?: "Auto-Trader (Mac)", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
                                         if (autoSt == null) "Tap Sync to load Mac daemon status"
-                                        else "${if (autoSt.armed) "ARMED" else "PAUSED"} • ${if (autoSt.dryRun) "DRY RUN" else "LIVE"} • ${autoSt.phase} • Risk $${autoSt.riskUsd.toInt()}",
+                                        else {
+                                            val rStr = if (autoSt.riskUsd % 1.0 == 0.0) "$${autoSt.riskUsd.toInt()}" else "$${"%.2f".format(autoSt.riskUsd)}"
+                                            "${if (autoSt.armed) "ARMED" else "PAUSED"} • ${if (autoSt.dryRun) "DRY RUN" else "LIVE"} • ${autoSt.phase} • Risk $rStr"
+                                        },
                                         fontFamily = MonoFont,
                                         fontSize = 10.sp,
                                         color = when {
@@ -1183,92 +1192,140 @@ fun Mt5LiveScreen(
                                         if (st.runners.isNotEmpty()) {
                                             Text("Automation Runners (${st.runners.count { it.enabled }}/${st.runners.size} active)", style = MaterialTheme.typography.labelMedium, color = lab.accentCyan)
                                             for (r in st.runners) {
+                                                var showRules by rememberSaveable(r.id) { mutableStateOf(r.enabled) }
+                                                val rRiskStr = if (r.riskUsd % 1.0 == 0.0) "$${r.riskUsd.toInt()}" else "$${"%.2f".format(r.riskUsd)}"
                                                 Surface(
                                                     shape = RoundedCornerShape(8.dp),
                                                     color = lab.panelBg,
                                                     border = BorderStroke(1.dp, if (r.enabled) lab.accentCyan.copy(alpha = 0.45f) else lab.subtleBorder),
                                                     modifier = Modifier.fillMaxWidth()
                                                 ) {
-                                                    Row(
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                    ) {
-                                                        Checkbox(
-                                                            checked = r.enabled,
-                                                            onCheckedChange = { checked -> onToggleAutoRunner(r.id, checked, null, false) }
-                                                        )
-                                                        Column(modifier = Modifier.weight(1f)) {
-                                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                                                val eh = state.runnerEdgeHealth[r.id]
-                                                                if (eh != null && eh.status != com.btcusdt.lab.model.EdgeHealthStatus.INSUFFICIENT_DATA) {
-                                                                    val dotCol = when (eh.status) {
-                                                                        com.btcusdt.lab.model.EdgeHealthStatus.HEALTHY -> lab.bullish
-                                                                        com.btcusdt.lab.model.EdgeHealthStatus.WATCH -> lab.warningAmber
-                                                                        com.btcusdt.lab.model.EdgeHealthStatus.DECAY_WARNING -> lab.bearish
-                                                                        else -> lab.textMuted
+                                                    Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            Checkbox(
+                                                                checked = r.enabled,
+                                                                onCheckedChange = { checked -> onToggleAutoRunner(r.id, checked, null, false) }
+                                                            )
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                                    val eh = state.runnerEdgeHealth[r.id]
+                                                                    if (eh != null && eh.status != com.btcusdt.lab.model.EdgeHealthStatus.INSUFFICIENT_DATA) {
+                                                                        val dotCol = when (eh.status) {
+                                                                            com.btcusdt.lab.model.EdgeHealthStatus.HEALTHY -> lab.bullish
+                                                                            com.btcusdt.lab.model.EdgeHealthStatus.WATCH -> lab.warningAmber
+                                                                            com.btcusdt.lab.model.EdgeHealthStatus.DECAY_WARNING -> lab.bearish
+                                                                            else -> lab.textMuted
+                                                                        }
+                                                                        androidx.compose.foundation.Canvas(modifier = Modifier.size(7.dp)) {
+                                                                            drawCircle(color = dotCol)
+                                                                        }
                                                                     }
-                                                                    androidx.compose.foundation.Canvas(modifier = Modifier.size(7.dp)) {
-                                                                        drawCircle(color = dotCol)
-                                                                    }
+                                                                    Text(
+                                                                        r.name,
+                                                                        fontFamily = MonoFont,
+                                                                        fontSize = 11.sp,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        color = if (r.enabled) lab.textPrimary else lab.textMuted,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis
+                                                                    )
                                                                 }
                                                                 Text(
-                                                                    r.name,
+                                                                    "${r.strategyType} • Risk $rRiskStr",
                                                                     fontFamily = MonoFont,
-                                                                    fontSize = 11.sp,
+                                                                    fontSize = 9.5.sp,
+                                                                    color = lab.textSecondary
+                                                                )
+                                                                if (r.schedule.isNotBlank()) {
+                                                                    Text(
+                                                                        r.schedule,
+                                                                        fontFamily = MonoFont,
+                                                                        fontSize = 9.sp,
+                                                                        color = lab.accentCyan,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis
+                                                                    )
+                                                                }
+                                                                state.runnerLiveStats[r.id]?.let { rs ->
+                                                                    val syncTag = if (state.lastStrategySyncLabel.isNotBlank()) " • ${state.lastStrategySyncLabel}" else ""
+                                                                    Text(
+                                                                        "5Y+Live: ${fmtUsd(rs.reportedNet)} • ${rs.closedPositions}T • ${"%.1f".format(rs.winRate)}% WR$syncTag",
+                                                                        fontFamily = MonoFont,
+                                                                        fontSize = 9.sp,
+                                                                        color = if (rs.reportedNet >= 0) lab.bullish else lab.bearish,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis
+                                                                    )
+                                                                }
+                                                            }
+                                                            if (r.rulesLines.isNotEmpty() || r.zoneRules.isNotEmpty()) {
+                                                                Surface(
+                                                                    shape = RoundedCornerShape(4.dp),
+                                                                    color = lab.accentCyan.copy(alpha = 0.14f),
+                                                                    modifier = Modifier.clickable { showRules = !showRules }
+                                                                ) {
+                                                                    Text(
+                                                                        if (showRules) "Rules ▲" else "Rules ▼",
+                                                                        fontFamily = MonoFont,
+                                                                        fontSize = 9.sp,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        color = lab.accentCyan,
+                                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                            Surface(
+                                                                shape = RoundedCornerShape(4.dp),
+                                                                color = if (r.dryRun) lab.warningAmber.copy(alpha = 0.16f) else lab.bullish.copy(alpha = 0.16f),
+                                                                modifier = Modifier.clickable { onToggleAutoRunner(r.id, null, !r.dryRun, false) }
+                                                            ) {
+                                                                Text(
+                                                                    if (r.dryRun) "DRY" else "LIVE",
+                                                                    fontFamily = MonoFont,
+                                                                    fontSize = 9.5.sp,
                                                                     fontWeight = FontWeight.Bold,
-                                                                    color = if (r.enabled) lab.textPrimary else lab.textMuted,
-                                                                    maxLines = 1,
-                                                                    overflow = TextOverflow.Ellipsis
+                                                                    color = if (r.dryRun) lab.warningAmber else lab.bullish,
+                                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                                                                 )
                                                             }
-                                                            Text(
-                                                                "${r.strategyType} • Risk $${r.riskUsd.toInt()}",
-                                                                fontFamily = MonoFont,
-                                                                fontSize = 9.5.sp,
-                                                                color = lab.textSecondary
-                                                            )
-                                                            if (r.schedule.isNotBlank()) {
-                                                                Text(
-                                                                    r.schedule,
-                                                                    fontFamily = MonoFont,
-                                                                    fontSize = 9.sp,
-                                                                    color = lab.accentCyan,
-                                                                    maxLines = 1,
-                                                                    overflow = TextOverflow.Ellipsis
-                                                                )
-                                                            }
-                                                            state.runnerLiveStats[r.id]?.let { rs ->
-                                                                val syncTag = if (state.lastStrategySyncLabel.isNotBlank()) " • ${state.lastStrategySyncLabel}" else ""
-                                                                Text(
-                                                                    "5Y+Live: ${fmtUsd(rs.reportedNet)} • ${rs.closedPositions}T • ${"%.1f".format(rs.winRate)}% WR$syncTag",
-                                                                    fontFamily = MonoFont,
-                                                                    fontSize = 9.sp,
-                                                                    color = if (rs.reportedNet >= 0) lab.bullish else lab.bearish,
-                                                                    maxLines = 1,
-                                                                    overflow = TextOverflow.Ellipsis
-                                                                )
+                                                            IconButton(
+                                                                onClick = { onToggleAutoRunner(r.id, null, null, true) },
+                                                                modifier = Modifier.size(28.dp)
+                                                            ) {
+                                                                Icon(Icons.Default.Close, contentDescription = "Remove runner", tint = lab.textMuted, modifier = Modifier.size(14.dp))
                                                             }
                                                         }
-                                                        Surface(
-                                                            shape = RoundedCornerShape(4.dp),
-                                                            color = if (r.dryRun) lab.warningAmber.copy(alpha = 0.16f) else lab.bullish.copy(alpha = 0.16f),
-                                                            modifier = Modifier.clickable { onToggleAutoRunner(r.id, null, !r.dryRun, false) }
-                                                        ) {
-                                                            Text(
-                                                                if (r.dryRun) "DRY" else "LIVE",
-                                                                fontFamily = MonoFont,
-                                                                fontSize = 9.5.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = if (r.dryRun) lab.warningAmber else lab.bullish,
-                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                                                            )
-                                                        }
-                                                        IconButton(
-                                                            onClick = { onToggleAutoRunner(r.id, null, null, true) },
-                                                            modifier = Modifier.size(28.dp)
-                                                        ) {
-                                                            Icon(Icons.Default.Close, contentDescription = "Remove runner", tint = lab.textMuted, modifier = Modifier.size(14.dp))
+                                                        if (showRules && (r.rulesLines.isNotEmpty() || r.zoneRules.isNotEmpty())) {
+                                                            HorizontalDivider(color = lab.subtleBorder)
+                                                            Column(
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                            ) {
+                                                                for (line in r.rulesLines) {
+                                                                    Text(
+                                                                        line,
+                                                                        fontFamily = MonoFont,
+                                                                        fontSize = 9.sp,
+                                                                        color = lab.textSecondary
+                                                                    )
+                                                                }
+                                                                if (r.zoneRules.isNotEmpty()) {
+                                                                    Spacer(Modifier.height(2.dp))
+                                                                    for (zr in r.zoneRules) {
+                                                                        val zCol = if (!zr.enabled) lab.textMuted else if (zr.isBuy) lab.bullish else lab.bearish
+                                                                        val partTxt = if (zr.partialPct > 0.0) "Part ${zr.partialPct.toInt()}%@ ${zr.partialR}R" else "No Partial"
+                                                                        Text(
+                                                                            "${zr.zone} ${if (zr.isBuy) "BUY" else "SELL"}: E ${zr.entryRatio} | SL ${zr.stopRatio} | TP ${zr.targetRatio} • $partTxt • BE ${zr.beRatio}R${if (zr.bufferPoints != 0.0) " • Buf ${zr.bufferPoints}" else ""}",
+                                                                            fontFamily = MonoFont,
+                                                                            fontSize = 9.sp,
+                                                                            color = zCol
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }

@@ -131,6 +131,11 @@ data class LabUiState(
     val openPositionsCount: Int = 0,
     val brokerEngineDrawdown: Double? = null,
     val includedZones: Set<String> = setOf("A", "B", "C", "D"),
+    val excludeWeekends: Boolean = false,
+    val perfExcludedWeekdays: Set<String> = emptySet(),
+    val perfExcludedHours: Set<Int> = emptySet(),
+    val perfSkipNewsDays: Boolean = false,
+    val perfDirectionFilter: String = "BOTH",
     val stats: StrategyStats? = null,
     val isCustomMatrixApplied: Boolean = false,
 
@@ -194,6 +199,24 @@ data class LabUiState(
     val selectedMatrixScript: com.btcusdt.lab.model.MatrixScriptOption = com.btcusdt.lab.model.MatrixScriptOption.NO_WICK,
     val matrixRunLogs: List<com.btcusdt.lab.model.MatrixRunLogEntry> = emptyList(),
     val lastMatrixCacheHit: Boolean = false,
+
+    // Liquidity Sweep Breakout Strategy
+    val liquiditySweepSymbol: MarketSymbol = MarketSymbol.BTCUSDT,
+    val liquiditySweepConfig: com.btcusdt.lab.model.LiquiditySweepConfig = com.btcusdt.lab.model.LiquiditySweepConfig(),
+    val liquiditySweepMatrixConfig: com.btcusdt.lab.model.LiquiditySweepMatrixConfig = com.btcusdt.lab.model.LiquiditySweepMatrixConfig(),
+    val liquiditySweepResults: List<com.btcusdt.lab.model.LiquiditySweepCandidateResult> = emptyList(),
+    val liquiditySweepSingleStats: StrategyStats? = null,
+    val isRunningLiquiditySweep: Boolean = false,
+    val liquiditySweepProgress: Float = 0f,
+    val liquiditySweepStatus: String = "",
+    val liquiditySweepArchiveInfo: String = "",
+
+    // Prop Firm Monte Carlo Simulator (LuxAlgo prop-firm-sim)
+    val propFirmConfig: com.btcusdt.lab.model.PropFirmSimConfig = com.btcusdt.lab.model.PropFirmSimConfig(),
+    val propFirmSourceId: String = "ACTIVE_TESTER",
+    val propFirmResult: com.btcusdt.lab.model.PropFirmSimResult? = null,
+    val isRunningPropFirm: Boolean = false,
+    val propFirmStatus: String = "",
 
     // No-Wick Matrix
     val noWickBenchmarks: List<NoWickBenchmarkRecord> = emptyList(),
@@ -318,7 +341,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             customThemePalette = loader.loadCustomThemePalette(),
             priceTouchEnabled = PriceTouchNotifier.isEnabled(application.applicationContext),
             brokerBasis = loader.loadBrokerBasisState(MarketSymbol.BTCUSDT.symbol),
-            shadowInterventions = loader.loadShadowInterventions()
+            shadowInterventions = loader.loadShadowInterventions(),
+            perfExcludedWeekdays = loader.loadPerfTuning().excludedWeekdays,
+            perfExcludedHours = loader.loadPerfTuning().excludedHours,
+            perfSkipNewsDays = loader.loadPerfTuning().skipNewsDays,
+            perfDirectionFilter = loader.loadPerfTuning().directionFilter
         )
     )
     val uiState: StateFlow<LabUiState> = _uiState.asStateFlow()
@@ -353,11 +380,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var selectedPayloadCache: StrategyRunPayload? = null
     private val dukascopyM1Cache = mutableMapOf<MarketSymbol, List<Candle>>()
+    private val symbolDisplayCache = mutableMapOf<MarketSymbol, Pair<List<Candle>, Timeframe>>()
     private var archive5mCache: List<Candle> = emptyList()
     private var archive3mCache: List<Candle> = emptyList()
     private var packedMinuteCache: com.btcusdt.lab.model.PackedMinuteArchive? = null
     private var xauPackedMinuteCache: com.btcusdt.lab.model.PackedMinuteArchive? = null
     private var xauHourlyCache: List<Candle> = emptyList()
+    private var nas100PackedMinuteCache: com.btcusdt.lab.model.PackedMinuteArchive? = null
+    private var nas100HourlyCache: List<Candle> = emptyList()
     private var symbolSwitchJob: Job? = null
     private var minuteArchiveSyncJob: Job? = null
     private var lastAlertedAutoEventKey: String? = null
@@ -446,6 +476,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         symbol: MarketSymbol,
         onStatus: (String) -> Unit = {}
     ): com.btcusdt.lab.model.PackedMinuteArchive? {
+        if (symbol == MarketSymbol.NAS100) {
+            nas100PackedMinuteCache?.takeIf { it.size >= 40 }?.let { cached ->
+                _uiState.update {
+                    if (it.activeSymbol == MarketSymbol.NAS100) {
+                        it.copy(
+                            minuteArchiveBarsCount = cached.size,
+                            minuteArchiveStartMs = cached.firstMs,
+                            minuteArchiveEndMs = cached.lastMs,
+                            isSyncingMinuteArchive = false,
+                            minuteArchiveStatus = "${cached.size} NAS100 1M bars ready (5Y)"
+                        )
+                    } else it
+                }
+                return cached
+            }
+            _uiState.update {
+                it.copy(isSyncingMinuteArchive = true, minuteArchiveStatus = "Loading 5Y NAS100 1M archive…")
+            }
+            val loaded = runCatching {
+                loader.loadOrFetchNas1005YearArchive(yearsBack = 5) { _, msg ->
+                    onStatus(msg)
+                    _uiState.update { it.copy(minuteArchiveStatus = msg) }
+                }
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                _uiState.update {
+                    it.copy(isSyncingMinuteArchive = false, minuteArchiveStatus = "NAS100 1M archive error: ${err.message}")
+                }
+            }.getOrNull()
+            if (loaded != null && loaded.size >= 40) {
+                nas100PackedMinuteCache = loaded
+                _uiState.update {
+                    if (it.activeSymbol == MarketSymbol.NAS100) {
+                        it.copy(
+                            minuteArchiveBarsCount = loaded.size,
+                            minuteArchiveStartMs = loaded.firstMs,
+                            minuteArchiveEndMs = loaded.lastMs,
+                            isSyncingMinuteArchive = false,
+                            minuteArchiveStatus = "${loaded.size} NAS100 1M bars synced (5Y)"
+                        )
+                    } else it.copy(isSyncingMinuteArchive = false)
+                }
+                return loaded
+            }
+            _uiState.update { it.copy(isSyncingMinuteArchive = false) }
+            return null
+        }
         if (symbol != MarketSymbol.XAUUSD) {
             return ensurePackedMinuteForMatrix(onStatus)
         }
@@ -500,6 +577,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         symbol: MarketSymbol,
         minuteArch: com.btcusdt.lab.model.PackedMinuteArchive?
     ): List<Candle> {
+        if (symbol == MarketSymbol.NAS100) {
+            if (nas100HourlyCache.isNotEmpty()) return nas100HourlyCache
+            val arch = minuteArch ?: ensurePackedMinuteForSymbol(MarketSymbol.NAS100) ?: return emptyList()
+            if (arch.size == 0) return emptyList()
+            val hourly = withContext(Dispatchers.Default) {
+                com.btcusdt.lab.engine.StrategyAnalyticsHelpers.aggregatePackedToHourly(arch)
+            }
+            nas100HourlyCache = hourly
+            return hourly
+        }
         if (symbol != MarketSymbol.XAUUSD) return _uiState.value.hourlyCandles
         if (xauHourlyCache.isNotEmpty()) return xauHourlyCache
         val arch = minuteArch ?: ensurePackedMinuteForSymbol(MarketSymbol.XAUUSD) ?: return emptyList()
@@ -625,6 +712,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val parsedInputs = PineInputParser.parsePineInputs(pineCode)
                 val minHeader = loader.readPackedMinuteArchiveHeader()
                 val savedChartScripts = loader.loadChartScriptsState()
+                val savedExcludeWeekends = loader.loadExcludeWeekends()
+                val savedPropFirmConfig = loader.loadPropFirmConfig()
                 var needRefreshVisibleCustom = false
                 _uiState.update { st ->
                     val initialScripts = if (savedChartScripts != null) {
@@ -704,11 +793,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val initPlans = initFourZone?.plans ?: emptyList()
                     val initHasCustomOnly = visibleStratInit.isEmpty() || visibleStratInit.all { it.template == null }
                     val initStats = if (savedChartScripts != null) {
+                        val effInitPos = applyAllPositionFilters(
+                            initPositions, savedExcludeWeekends, st.timezoneMode,
+                            st.perfExcludedWeekdays, st.perfExcludedHours, st.perfSkipNewsDays, st.perfDirectionFilter
+                        )
+                        val anyPerfFilter = st.perfExcludedWeekdays.isNotEmpty() || st.perfExcludedHours.isNotEmpty() || st.perfSkipNewsDays || st.perfDirectionFilter != "BOTH"
                         TradeAccounting.computeStats(
-                            allPositions = initPositions,
+                            allPositions = effInitPos,
                             includedZones = st.includedZones,
                             openPositions = initOpenLegs.size,
-                            brokerEngineDrawdown = if (visibleStratInit.size == 1) visibleStratInit.first().stats?.brokerEngineDrawdown else null
+                            brokerEngineDrawdown = if (!savedExcludeWeekends && !anyPerfFilter && visibleStratInit.size == 1) visibleStratInit.first().stats?.brokerEngineDrawdown else null
+                        )
+                    } else if (savedExcludeWeekends || st.perfExcludedWeekdays.isNotEmpty() || st.perfExcludedHours.isNotEmpty() || st.perfSkipNewsDays || st.perfDirectionFilter != "BOTH") {
+                        val effMerged = applyAllPositionFilters(
+                            mergedPositions, savedExcludeWeekends, st.timezoneMode,
+                            st.perfExcludedWeekdays, st.perfExcludedHours, st.perfSkipNewsDays, st.perfDirectionFilter
+                        )
+                        TradeAccounting.computeStats(
+                            allPositions = effMerged,
+                            includedZones = st.includedZones,
+                            openPositions = openCnt,
+                            brokerEngineDrawdown = null
                         )
                     } else stats
                     val initRunLabel = if (savedChartScripts != null) {
@@ -721,6 +826,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     } else selectedPayload.label
                     st.copy(
                         isBooting = false,
+                        excludeWeekends = savedExcludeWeekends,
+                        propFirmConfig = savedPropFirmConfig,
                         minuteArchiveBarsCount = minHeader?.first ?: 0,
                         minuteArchiveStartMs = minHeader?.second ?: 0L,
                         minuteArchiveEndMs = minHeader?.third ?: 0L,
@@ -790,6 +897,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     winRate = stats.winRate
                 )
                 viewModelScope.launch { pineTsEngine.prewarm() }
+                viewModelScope.launch {
+                    val latestLs = withContext(Dispatchers.IO) {
+                        matrixRunCache.loadLatestLiquiditySweepRun(_uiState.value.liquiditySweepSymbol.symbol)
+                    }
+                    if (latestLs != null) {
+                        _uiState.update { st ->
+                            if (st.liquiditySweepResults.isEmpty()) {
+                                st.copy(
+                                    liquiditySweepResults = latestLs.second,
+                                    liquiditySweepStatus = "Restored ${latestLs.second.size} ${latestLs.first.symbol} presets (${latestLs.first.timestampIst})"
+                                )
+                            } else st
+                        }
+                    }
+                }
                 viewModelScope.launch {
                     loader.loadMatrixSnapshot()?.let { cached ->
                         _uiState.update { st ->
@@ -1563,15 +1685,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectMarketSymbol(symbol: MarketSymbol, openChartAfter: Boolean = false) {
         val prevSymbol = _uiState.value.activeSymbol
+        val prevDisplay = _uiState.value.displayCandles
+        val curTf = _uiState.value.activeTimeframe
+        if (prevSymbol != symbol && prevDisplay.isNotEmpty()) {
+            symbolDisplayCache[prevSymbol] = prevDisplay to curTf
+        }
+        val cachedForNew = symbolDisplayCache[symbol]?.takeIf { it.second == curTf }?.first
         val savedDrawings = loader.loadUserDrawings(symbol.symbol)
         val savedAlerts = loader.loadPriceAlerts(symbol.symbol)
         _uiState.update {
             it.copy(
                 activeSymbol = symbol,
+                displayCandles = if (prevSymbol == symbol) it.displayCandles else (cachedForNew ?: emptyList()),
+                lastSyncedPrice = if (prevSymbol == symbol) it.lastSyncedPrice else cachedForNew?.lastOrNull()?.close,
+                priceChange24hPct = if (prevSymbol == symbol) it.priceChange24hPct else null,
+                boxes = if (prevSymbol == symbol) it.boxes else emptyList(),
+                plans = if (prevSymbol == symbol) it.plans else emptyList(),
+                syncStatusText = if (prevSymbol == symbol) it.syncStatusText else "Loading ${symbol.symbol}...",
                 userDrawings = savedDrawings,
                 priceAlerts = savedAlerts,
                 activeDrawingTool = VelaDrawingTool.CURSOR,
                 focusedPosition = null,
+                latestNonce = if (prevSymbol != symbol && cachedForNew != null) it.latestNonce + 1 else it.latestNonce,
                 destination = if (openChartAfter) WorkspaceDestination.MARKET else it.destination
             )
         }
@@ -1688,9 +1823,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         plans = payload.plans,
                         stats = stats
                     )
-                } else if (symbol == MarketSymbol.BTCUSDT && script.template != null && script.template != StrategyPresetTemplate.XAU_1400_FIB && script.template != StrategyPresetTemplate.IST_GOLD_FIB_SBM) {
+                } else if (script.template != null && script.template != StrategyPresetTemplate.XAU_1400_FIB && script.template != StrategyPresetTemplate.IST_GOLD_FIB_SBM) {
                     val tmplCfg = configForTemplate(script.template)
-                    val payload = if (script.template == StrategyPresetTemplate.SELECTED_PARTIAL && selectedPayloadCache != null) {
+                    val payload = if (symbol == MarketSymbol.BTCUSDT && script.template == StrategyPresetTemplate.SELECTED_PARTIAL && selectedPayloadCache != null) {
                         selectedPayloadCache!!
                     } else {
                         withContext(Dispatchers.Default) { StrategySimulator.runFourZone(symHourly, tmplCfg) }
@@ -1718,6 +1853,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         openLegs = liveLegs.filter { !it.isClosed },
                         stats = stats
                     )
+                } else if (script.id.startsWith("liq_sweep_") || com.btcusdt.lab.engine.LiquiditySweepEngine.decodeConfigComment(script.pineCode) != null) {
+                    val decoded = com.btcusdt.lab.engine.LiquiditySweepEngine.decodeConfigComment(script.pineCode)
+                    val lsCfg = decoded?.second ?: stNow.liquiditySweepConfig
+                    val legs = withContext(Dispatchers.Default) {
+                        com.btcusdt.lab.engine.LiquiditySweepEngine.simulateLegs(symHourly, minuteArch, lsCfg)
+                    }
+                    val (pos, openCnt) = TradeAccounting.groupPositions(legs)
+                    val stats = TradeAccounting.computeStats(pos, openPositions = openCnt)
+                    val newName = "Liq Sweep ${symbol.symbol} ${lsCfg.timeframeMinutes}m ${lsCfg.rewardRisk}R"
+                    script.copy(
+                        name = newName,
+                        subtitle = "${stats.closedPositions} trades • PF ${"%.2f".format(stats.profitFactor)}",
+                        positions = pos,
+                        openLegs = legs.filter { !it.isClosed },
+                        stats = stats
+                    )
                 } else {
                     script
                 }
@@ -1728,52 +1879,126 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun buildDisplayFromPackedTail(
+        arch: com.btcusdt.lab.model.PackedMinuteArchive,
+        targetMins: Int,
+        maxDisplayBars: Int = 10_000
+    ): List<Candle> {
+        if (arch.size == 0) return emptyList()
+        val step = targetMins.coerceAtLeast(1)
+        val stepMs = step * 60_000L
+        val startIdx = (arch.size - maxDisplayBars * step).coerceAtLeast(0)
+        val out = ArrayList<Candle>(minOf(maxDisplayBars + 16, arch.size - startIdx))
+        var curBucket = -1L
+        var bOpen = 0.0; var bHigh = 0.0; var bLow = 0.0; var bClose = 0.0
+        for (i in startIdx until arch.size) {
+            val ms = arch.openMs[i]
+            val bucket = (ms / stepMs) * stepMs
+            val o = arch.openCents[i] / 100.0
+            val h = arch.highCents[i] / 100.0
+            val l = arch.lowCents[i] / 100.0
+            val c = arch.closeCents[i] / 100.0
+            if (bucket != curBucket) {
+                if (curBucket >= 0L) {
+                    out.add(Candle(curBucket, bOpen, bHigh, bLow, bClose, 0.0, step, false))
+                }
+                curBucket = bucket; bOpen = o; bHigh = h; bLow = l; bClose = c
+            } else {
+                if (h > bHigh) bHigh = h
+                if (l < bLow) bLow = l
+                bClose = c
+            }
+        }
+        if (curBucket >= 0L) {
+            out.add(Candle(curBucket, bOpen, bHigh, bLow, bClose, 0.0, step, false))
+        }
+        return out
+    }
+
     private fun syncDukascopyMarket(symbol: MarketSymbol, silent: Boolean, forceNetwork: Boolean = false) {
         liveSyncJob?.cancel()
         liveSyncJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLiveSyncing = true, syncStatusText = "Loading ${symbol.symbol} Dukascopy BID…") }
-            val cached = dukascopyM1Cache[symbol]
-            val result = if (!forceNetwork && cached != null && cached.isNotEmpty()) {
-                Result.success(cached)
-            } else {
-                loader.fetchDukascopyRecentCandles(symbol, daysBack = 3)
+            _uiState.update { it.copy(isLiveSyncing = true, syncStatusText = "Loading ${symbol.symbol} 5Y + MT5 Live…") }
+            var arch = ensurePackedMinuteForSymbol(symbol)
+            val tf = _uiState.value.activeTimeframe
+            val targetMins = max(1, tf.minutes)
+            val maxBars = if (targetMins <= 3) 20_000 else if (targetMins <= 15) 14_000 else 10_000
+            if (arch != null && arch.size > 0 && _uiState.value.activeSymbol == symbol && !_uiState.value.replayState.active) {
+                val quickBase = withContext(Dispatchers.Default) {
+                    buildDisplayFromPackedTail(arch, targetMins, maxDisplayBars = maxBars)
+                }
+                if (quickBase.isNotEmpty()) {
+                    val qLast = quickBase.lastOrNull()
+                    val qPrev = quickBase.getOrNull((quickBase.size - 25).coerceAtLeast(0))
+                    val qChg = if (qLast != null && qPrev != null && qPrev.close > 0.0) ((qLast.close - qPrev.close) / qPrev.close) * 100.0 else null
+                    symbolDisplayCache[symbol] = quickBase to tf
+                    _uiState.update {
+                        if (it.activeSymbol != symbol) it else it.copy(
+                            displayCandles = quickBase,
+                            lastSyncedPrice = qLast?.close,
+                            priceChange24hPct = qChg,
+                            syncStatusText = "${symbol.symbol} • ${quickBase.size} ${tf.label} bars",
+                            latestNonce = if (!silent) it.latestNonce + 1 else it.latestNonce
+                        )
+                    }
+                }
             }
-            result.onSuccess { m1Bars ->
-                dukascopyM1Cache[symbol] = m1Bars
-                if (_uiState.value.replayState.active) {
-                    _uiState.update { it.copy(isLiveSyncing = false) }
-                    return@onSuccess
-                }
-                val tf = _uiState.value.activeTimeframe
-                val targetMins = max(1, tf.minutes)
-                val agg = if (targetMins == 1) m1Bars else loader.aggregateCandles(m1Bars, targetMins)
-                val last = agg.lastOrNull()
-                val prev = agg.getOrNull((agg.size - 25).coerceAtLeast(0))
-                val chg = if (last != null && prev != null && prev.close > 0.0) ((last.close - prev.close) / prev.close) * 100.0 else null
-                val (symBoxes, symPlans) = withContext(Dispatchers.Default) {
-                    StrategySimulator.buildCurrentDaySessionArt(agg, _uiState.value.editorConfig)
-                }
+            arch = appendBridgeTailToArchive(symbol, arch)
+            val cached = dukascopyM1Cache[symbol]
+            val liveTail = if (!forceNetwork && cached != null && cached.isNotEmpty()) {
+                cached
+            } else {
+                loader.fetchDukascopyRecentCandles(symbol, daysBack = 3).getOrNull() ?: emptyList()
+            }
+            if (liveTail.isNotEmpty()) {
+                dukascopyM1Cache[symbol] = liveTail
+            }
+            if (_uiState.value.replayState.active) {
+                _uiState.update { it.copy(isLiveSyncing = false) }
+                return@launch
+            }
+            val agg = withContext(Dispatchers.Default) {
+                val base = if (arch != null && arch.size > 0) {
+                    buildDisplayFromPackedTail(arch, targetMins, maxDisplayBars = maxBars)
+                } else emptyList()
+                val tailAgg = if (liveTail.isNotEmpty()) {
+                    val filteredTail = if (arch != null && arch.size > 0) liveTail.filter { it.openTimeMs > arch.lastMs } else liveTail
+                    if (filteredTail.isEmpty()) emptyList()
+                    else if (targetMins == 1) filteredTail
+                    else loader.aggregateCandles(filteredTail, targetMins)
+                } else emptyList()
+                if (base.isEmpty()) tailAgg
+                else if (tailAgg.isEmpty()) base
+                else base + tailAgg.filter { it.openTimeMs > base.last().openTimeMs }
+            }
+            if (agg.isEmpty()) {
                 _uiState.update {
                     it.copy(
-                        displayCandles = agg,
-                        boxes = symBoxes,
-                        plans = symPlans,
                         isLiveSyncing = false,
-                        lastSyncedPrice = last?.close,
-                        priceChange24hPct = chg,
-                        syncStatusText = "Vela ${symbol.symbol} • ${agg.size} ${tf.label} bars",
-                        latestNonce = if (!silent) it.latestNonce + 1 else it.latestNonce,
-                        snackbarMessage = if (!silent) "Loaded live Dukascopy ${symbol.symbol} (${agg.size} bars)" else it.snackbarMessage
+                        syncStatusText = "${symbol.symbol} offline (no archive)",
+                        snackbarMessage = if (!silent) "No local or live data for ${symbol.symbol}" else it.snackbarMessage
                     )
                 }
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        isLiveSyncing = false,
-                        syncStatusText = "${symbol.symbol} offline (${err.message ?: "unavailable"})",
-                        snackbarMessage = if (!silent) "Dukascopy fetch failed for ${symbol.symbol}: ${err.message}" else it.snackbarMessage
-                    )
-                }
+                return@launch
+            }
+            val last = agg.lastOrNull()
+            val prev = agg.getOrNull((agg.size - 25).coerceAtLeast(0))
+            val chg = if (last != null && prev != null && prev.close > 0.0) ((last.close - prev.close) / prev.close) * 100.0 else null
+            val (symBoxes, symPlans) = withContext(Dispatchers.Default) {
+                StrategySimulator.buildCurrentDaySessionArt(agg, _uiState.value.editorConfig)
+            }
+            _uiState.update {
+                it.copy(
+                    displayCandles = agg,
+                    boxes = symBoxes,
+                    plans = symPlans,
+                    isLiveSyncing = false,
+                    lastSyncedPrice = last?.close,
+                    priceChange24hPct = chg,
+                    syncStatusText = "${symbol.symbol} • ${agg.size} ${tf.label} bars",
+                    latestNonce = if (!silent) it.latestNonce + 1 else it.latestNonce,
+                    snackbarMessage = if (!silent) "Loaded ${symbol.symbol} (${agg.size} ${tf.label} bars)" else it.snackbarMessage
+                )
             }
         }
     }
@@ -1806,9 +2031,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // Load seamless contiguous intraday series (bridges any gap between cached history and latest 1,000 bars)
                 val res = loader.syncIntradaySeamless(interval, initialPages = 5)
                 res.onSuccess { liveBars ->
-                    val agg = if (tf == Timeframe.M2 || tf == Timeframe.M10 || tf == Timeframe.M45) {
+                    val rawAgg = if (tf == Timeframe.M2 || tf == Timeframe.M10 || tf == Timeframe.M45) {
                         loader.aggregateCandles(liveBars, tf.minutes)
                     } else liveBars
+                    val btcArch = packedMinuteCache
+                    val targetMins = max(1, tf.minutes)
+                    val agg = if (btcArch != null && btcArch.size > 0 && targetMins <= 30) {
+                        val maxBars = if (targetMins <= 3) 20_000 else if (targetMins <= 15) 14_000 else 10_000
+                        val archTail = withContext(Dispatchers.Default) {
+                            buildDisplayFromPackedTail(btcArch, targetMins, maxDisplayBars = maxBars)
+                        }
+                        if (archTail.isEmpty()) rawAgg
+                        else if (rawAgg.isEmpty()) archTail
+                        else archTail + rawAgg.filter { it.openTimeMs > archTail.last().openTimeMs }
+                    } else rawAgg
                     val last = agg.lastOrNull()
                     // Ensure live session drawings exist for intraday bars too
                     val hourlyFromIntraday = loader.aggregateCandles(liveBars, 60)
@@ -2184,13 +2420,101 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         recomputeStatsForZones(zones)
     }
 
+    fun toggleExcludeWeekends() {
+        val st = _uiState.value
+        val nextExclude = !st.excludeWeekends
+        loader.saveExcludeWeekends(nextExclude)
+        val filtered = applyAllPositionFilters(
+            st.allPositions, nextExclude, st.timezoneMode,
+            st.perfExcludedWeekdays, st.perfExcludedHours, st.perfSkipNewsDays, st.perfDirectionFilter
+        )
+        val anyPerf = st.perfExcludedWeekdays.isNotEmpty() || st.perfExcludedHours.isNotEmpty() || st.perfSkipNewsDays || st.perfDirectionFilter != "BOTH"
+        val newStats = TradeAccounting.computeStats(
+            allPositions = filtered,
+            includedZones = st.includedZones,
+            openPositions = st.openPositionsCount,
+            brokerEngineDrawdown = if (nextExclude || anyPerf) null else st.brokerEngineDrawdown
+        )
+        _uiState.update { it.copy(excludeWeekends = nextExclude, stats = newStats) }
+    }
+
+    fun updatePerfTuning(
+        excludedWeekdays: Set<String> = _uiState.value.perfExcludedWeekdays,
+        excludedHours: Set<Int> = _uiState.value.perfExcludedHours,
+        skipNewsDays: Boolean = _uiState.value.perfSkipNewsDays,
+        directionFilter: String = _uiState.value.perfDirectionFilter
+    ) {
+        val st = _uiState.value
+        loader.savePerfTuning(
+            RepoDataLoader.PerfTuningPrefs(excludedWeekdays, excludedHours, skipNewsDays, directionFilter)
+        )
+        val filtered = applyAllPositionFilters(
+            st.allPositions, st.excludeWeekends, st.timezoneMode,
+            excludedWeekdays, excludedHours, skipNewsDays, directionFilter
+        )
+        val anyPerf = excludedWeekdays.isNotEmpty() || excludedHours.isNotEmpty() || skipNewsDays || directionFilter != "BOTH"
+        val newStats = TradeAccounting.computeStats(
+            allPositions = filtered,
+            includedZones = st.includedZones,
+            openPositions = st.openPositionsCount,
+            brokerEngineDrawdown = if (st.excludeWeekends || anyPerf) null else st.brokerEngineDrawdown
+        )
+        _uiState.update {
+            it.copy(
+                perfExcludedWeekdays = excludedWeekdays,
+                perfExcludedHours = excludedHours,
+                perfSkipNewsDays = skipNewsDays,
+                perfDirectionFilter = directionFilter,
+                stats = newStats
+            )
+        }
+    }
+
+    private fun applyAllPositionFilters(
+        positions: List<AccountedPosition>,
+        excludeWeekends: Boolean,
+        tz: TimezoneMode,
+        excludedWeekdays: Set<String>,
+        excludedHours: Set<Int>,
+        skipNewsDays: Boolean,
+        directionFilter: String
+    ): List<AccountedPosition> {
+        val wkndFiltered = filterWeekendPositions(positions, excludeWeekends, tz)
+        return TradeAccounting.filterByPerfTuning(
+            positions = wkndFiltered,
+            excludedWeekdays = excludedWeekdays,
+            excludedHours = excludedHours,
+            skipNewsDays = skipNewsDays,
+            directionFilter = directionFilter
+        )
+    }
+
+    private fun filterWeekendPositions(
+        positions: List<AccountedPosition>,
+        excludeWeekends: Boolean,
+        tz: TimezoneMode
+    ): List<AccountedPosition> {
+        if (!excludeWeekends) return positions
+        val offsetMs = if (tz == TimezoneMode.IST) 19_800_000L else 0L
+        return positions.filter { p ->
+            val day = ((p.entryMs + offsetMs) / 86_400_000L).toInt()
+            val dow = ((day + 4) % 7 + 7) % 7
+            dow != 0 && dow != 6
+        }
+    }
+
     private fun recomputeStatsForZones(zones: Set<String>) {
         val st = _uiState.value
+        val filtered = applyAllPositionFilters(
+            st.allPositions, st.excludeWeekends, st.timezoneMode,
+            st.perfExcludedWeekdays, st.perfExcludedHours, st.perfSkipNewsDays, st.perfDirectionFilter
+        )
+        val anyPerf = st.perfExcludedWeekdays.isNotEmpty() || st.perfExcludedHours.isNotEmpty() || st.perfSkipNewsDays || st.perfDirectionFilter != "BOTH"
         val newStats = TradeAccounting.computeStats(
-            allPositions = st.allPositions,
+            allPositions = filtered,
             includedZones = zones,
             openPositions = st.openPositionsCount,
-            brokerEngineDrawdown = st.brokerEngineDrawdown
+            brokerEngineDrawdown = if (st.excludeWeekends || anyPerf) null else st.brokerEngineDrawdown
         )
         _uiState.update { it.copy(includedZones = zones, stats = newStats) }
     }
@@ -3327,6 +3651,847 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // --- Liquidity Sweep Breakout Strategy Actions ---
+
+    private var liquiditySweepJob: Job? = null
+
+    private suspend fun appendBridgeTailToArchive(
+        sym: MarketSymbol,
+        baseArch: com.btcusdt.lab.model.PackedMinuteArchive?
+    ): com.btcusdt.lab.model.PackedMinuteArchive? {
+        if (sym != MarketSymbol.XAUUSD && sym != MarketSymbol.NAS100) return baseArch
+        val mt5Sym = if (sym == MarketSymbol.XAUUSD) "XAUUSD" else "NAS100"
+        val tail = metaApiClient.fetchBridgeCandles(_uiState.value.mt5Config, mt5Sym, stepMinutes = 1, limit = 30_000).getOrNull()
+        if (tail.isNullOrEmpty()) return baseArch
+        val merged = loader.appendTailToPackedArchive(sym, tail) ?: return baseArch
+        if (sym == MarketSymbol.XAUUSD) {
+            xauPackedMinuteCache = merged
+            xauHourlyCache = emptyList()
+        } else {
+            nas100PackedMinuteCache = merged
+            nas100HourlyCache = emptyList()
+        }
+        return merged
+    }
+
+    fun selectLiquiditySweepSymbol(sym: MarketSymbol) {
+        val cachedRun = matrixRunCache.loadLatestLiquiditySweepRun(sym.symbol)
+        val snapNow = _uiState.value.mt5Snapshot
+        val defSpread = snapNow.liveSpreads[sym.symbol] ?: com.btcusdt.lab.engine.LiquiditySweepEngine.defaultSpreadFor(sym)
+        _uiState.update {
+            it.copy(
+                liquiditySweepSymbol = sym,
+                liquiditySweepConfig = it.liquiditySweepConfig.copy(spreadPoints = defSpread),
+                liquiditySweepMatrixConfig = it.liquiditySweepMatrixConfig.copy(spreadPoints = defSpread),
+                liquiditySweepResults = cachedRun?.second ?: it.liquiditySweepResults,
+                liquiditySweepStatus = cachedRun?.let { (entry, list) ->
+                    "Restored ${list.size} ${sym.symbol} presets (${entry.timestampIst})"
+                } ?: "Loading ${sym.symbol} 1M archive..."
+            )
+        }
+        viewModelScope.launch {
+            val mt5Cfg = _uiState.value.mt5Config
+            if (mt5Cfg.useLocalBridge && mt5Cfg.localBridgeUrl.isNotBlank()) {
+                val freshSnap = runCatching { metaApiClient.fetchSnapshot(mt5Cfg, 1) }.getOrNull()
+                if (freshSnap != null && freshSnap.error == null) {
+                    val liveSp = freshSnap.liveSpreads[sym.symbol]
+                    _uiState.update { cur ->
+                        val nextCfg = if (liveSp != null && cur.liquiditySweepSymbol == sym) cur.liquiditySweepConfig.copy(spreadPoints = liveSp) else cur.liquiditySweepConfig
+                        val nextMCfg = if (liveSp != null && cur.liquiditySweepSymbol == sym) cur.liquiditySweepMatrixConfig.copy(spreadPoints = liveSp) else cur.liquiditySweepMatrixConfig
+                        cur.copy(mt5Snapshot = freshSnap, liquiditySweepConfig = nextCfg, liquiditySweepMatrixConfig = nextMCfg)
+                    }
+                }
+            }
+            var arch = ensurePackedMinuteForSymbol(sym)
+            arch = appendBridgeTailToArchive(sym, arch)
+            val count = arch?.size ?: 0
+            val span = if (arch != null && arch.size > 0) {
+                val s = java.time.Instant.ofEpochMilli(arch.firstMs).atZone(java.time.ZoneOffset.UTC).toLocalDate()
+                val e = java.time.Instant.ofEpochMilli(arch.lastMs).atZone(java.time.ZoneOffset.UTC).toLocalDate()
+                "$s → $e"
+            } else ""
+            _uiState.update {
+                it.copy(
+                    liquiditySweepArchiveInfo = if (count > 0) "${sym.symbol}: %,d 1M bars ($span)".format(count) else "${sym.symbol}: 1M archive unavailable",
+                    liquiditySweepStatus = if (count > 0) "Ready (${sym.symbol} • %,d 1M bars • $span)".format(count) else "Tap Sync 1M to download ${sym.symbol} data"
+                )
+            }
+        }
+    }
+
+    fun syncLiquiditySweepArchive() {
+        val sym = _uiState.value.liquiditySweepSymbol
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRunningLiquiditySweep = true, liquiditySweepProgress = 0.05f, liquiditySweepStatus = "Syncing ${sym.symbol} 1M + latest candles...") }
+            var arch = when (sym) {
+                MarketSymbol.NAS100 -> runCatching {
+                    loader.loadOrFetchNas1005YearArchive(yearsBack = 5, forceRefresh = false) { p, msg ->
+                        _uiState.update { it.copy(liquiditySweepProgress = p, liquiditySweepStatus = msg) }
+                    }
+                }.getOrNull()
+                MarketSymbol.XAUUSD -> runCatching {
+                    loader.loadOrFetchXauUsd5YearArchive(yearsBack = 5, forceRefresh = false) { p, msg ->
+                        _uiState.update { it.copy(liquiditySweepProgress = p, liquiditySweepStatus = msg) }
+                    }
+                }.getOrNull()
+                else -> ensurePackedMinuteForSymbol(sym) { msg ->
+                    _uiState.update { it.copy(liquiditySweepStatus = msg) }
+                }
+            }
+            arch = appendBridgeTailToArchive(sym, arch)
+            val count = arch?.size ?: 0
+            val span = if (arch != null && arch.size > 0) {
+                val s = java.time.Instant.ofEpochMilli(arch.firstMs).atZone(java.time.ZoneOffset.UTC).toLocalDate()
+                val e = java.time.Instant.ofEpochMilli(arch.lastMs).atZone(java.time.ZoneOffset.UTC).toLocalDate()
+                "$s → $e"
+            } else ""
+            _uiState.update {
+                it.copy(
+                    isRunningLiquiditySweep = false,
+                    liquiditySweepProgress = 1f,
+                    liquiditySweepArchiveInfo = if (count > 0) "${sym.symbol}: %,d 1M bars ($span)".format(count) else "No 1M bars",
+                    liquiditySweepStatus = if (count > 0) "Synced ${sym.symbol} (%,d 1M bars • $span)".format(count) else "Sync failed for ${sym.symbol}",
+                    snackbarMessage = if (count > 0) "${sym.symbol}: %,d 1M bars ($span)".format(count) else "Sync failed"
+                )
+            }
+        }
+    }
+
+    fun updateLiquiditySweepConfig(transform: (com.btcusdt.lab.model.LiquiditySweepConfig) -> com.btcusdt.lab.model.LiquiditySweepConfig) {
+        _uiState.update { it.copy(liquiditySweepConfig = transform(it.liquiditySweepConfig)) }
+    }
+
+    fun resetLiquiditySweepConfigToPineDefaults() {
+        _uiState.update {
+            it.copy(
+                liquiditySweepConfig = com.btcusdt.lab.model.LiquiditySweepConfig(
+                    timeframeMinutes = 15,
+                    strictInside = false,
+                    longsEnabled = true,
+                    shortsEnabled = true,
+                    minSweepTicks = 0,
+                    entryMode = "Stop order on wick break",
+                    rewardRisk = 1.5,
+                    pendingExpiry = 0,
+                    orderQuantity = 0.01, // 0.01 MT5 lots = 1 Pine unit
+                    moveStopToBreakEven = false,
+                    breakEvenTriggerR = 1.0,
+                    enableTrailingStop = false,
+                    trailStartR = 1.0,
+                    trailingDistance = 1.0,
+                    useTrendFilter = false,
+                    trendTimeframeMinutes = 60,
+                    trendEmaLength = 50
+                ),
+                snackbarMessage = "Reset to PineScript 1.5R defaults (0.01 lots)"
+            )
+        }
+    }
+
+    fun updateLiquiditySweepMatrixConfig(transform: (com.btcusdt.lab.model.LiquiditySweepMatrixConfig) -> com.btcusdt.lab.model.LiquiditySweepMatrixConfig) {
+        _uiState.update { it.copy(liquiditySweepMatrixConfig = transform(it.liquiditySweepMatrixConfig)) }
+    }
+
+    fun resetLiquiditySweepMatrixConfig() {
+        _uiState.update { it.copy(liquiditySweepMatrixConfig = com.btcusdt.lab.model.LiquiditySweepMatrixConfig()) }
+    }
+
+    fun runLiquiditySweepSingle(destination: WorkspaceDestination? = null) {
+        val sym = _uiState.value.liquiditySweepSymbol
+        val cfg = _uiState.value.liquiditySweepConfig
+        liquiditySweepJob?.cancel()
+        _uiState.update { it.copy(isRunningLiquiditySweep = true, liquiditySweepProgress = 0.2f, liquiditySweepStatus = "Running ${sym.symbol} ${cfg.timeframeMinutes}m (${cfg.rewardRisk}R)...") }
+        liquiditySweepJob = viewModelScope.launch {
+            runCatching {
+                val arch = ensurePackedMinuteForSymbol(sym)
+                val hourly = ensureHourlyForSymbol(sym, arch)
+                val legs = withContext(Dispatchers.Default) {
+                    com.btcusdt.lab.engine.LiquiditySweepEngine.simulateLegs(hourly, arch, cfg)
+                }
+                val (positions, openCnt) = TradeAccounting.groupPositions(legs)
+                val effPositions = filterWeekendPositions(positions, _uiState.value.excludeWeekends, _uiState.value.timezoneMode)
+                val stats = TradeAccounting.computeStats(effPositions, openPositions = openCnt)
+                val rawPine = runCatching { loader.loadPineAssetContent("strategies/Liquidity-Sweep-Breakout.pine") }.getOrDefault("")
+                val pine = com.btcusdt.lab.engine.LiquiditySweepEngine.encodeConfigComment(sym, cfg) + "\n" + rawPine
+                if (destination != null) {
+                    symbolSwitchJob?.cancel()
+                    liveSyncJob?.cancel()
+                    val targetTf = Timeframe.entries.firstOrNull { it.minutes == cfg.timeframeMinutes } ?: Timeframe.M15
+                    val chartBars = withContext(Dispatchers.Default) {
+                        when {
+                            arch != null && arch.size > 0 -> buildDisplayFromPackedTail(arch, targetTf.minutes, maxDisplayBars = 10_000)
+                            hourly.isNotEmpty() -> buildDisplayCandlesFor(hourly, targetTf)
+                            else -> _uiState.value.displayCandles
+                        }
+                    }
+                    val label = "Liq Sweep ${sym.symbol} ${cfg.timeframeMinutes}m ${cfg.rewardRisk}R"
+                    val overlay = ChartScriptAttachment(
+                        id = "liq_sweep_${sym.symbol}_${cfg.hashCode()}",
+                        name = label,
+                        subtitle = "${stats.closedPositions} trades • PF ${"%.2f".format(stats.profitFactor)}",
+                        kind = "strategy",
+                        pineCode = pine,
+                        visible = true,
+                        showStats = true,
+                        showBoxes = false,
+                        isMatrixPreset = true,
+                        positions = positions,
+                        openLegs = legs.filter { !it.isClosed },
+                        stats = stats
+                    )
+                    val newScripts = _uiState.value.chartScripts
+                        .filterNot { it.id == overlay.id || it.name == overlay.name }
+                        .map { if (it.kind == "strategy") it.copy(visible = false) else it } + overlay
+                    loader.saveChartScriptsState(newScripts)
+                    _uiState.update {
+                        it.copy(
+                            activeSymbol = sym,
+                            activeTimeframe = targetTf,
+                            displayCandles = if (chartBars.isNotEmpty()) chartBars else it.displayCandles,
+                            isRunningLiquiditySweep = false,
+                            liquiditySweepProgress = 1f,
+                            liquiditySweepSingleStats = stats,
+                            liquiditySweepStatus = "Done: ${stats.closedPositions} trd • Net ${"%.2f".format(stats.reportedNet)} • PF ${"%.2f".format(stats.profitFactor)}",
+                            activeRunLabel = label,
+                            isCustomMatrixApplied = true,
+                            includedZones = setOf("A", "B", "C", "D"),
+                            boxes = emptyList(),
+                            plans = emptyList(),
+                            focusedPosition = null,
+                            allPositions = positions,
+                            openLegs = legs.filter { l -> !l.isClosed },
+                            openPositionsCount = openCnt,
+                            brokerEngineDrawdown = null,
+                            stats = stats,
+                            savedPineCode = pine.ifBlank { it.savedPineCode },
+                            chartScripts = newScripts,
+                            latestNonce = it.latestNonce + 1,
+                            destination = destination,
+                            snackbarMessage = "Applied $label (${stats.closedPositions} trades)"
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isRunningLiquiditySweep = false,
+                            liquiditySweepProgress = 1f,
+                            liquiditySweepSingleStats = stats,
+                            liquiditySweepStatus = "Single Run: ${stats.closedPositions} trd • Net ${"%.2f".format(stats.reportedNet)} • WR ${"%.1f".format(stats.winRate)}% • PF ${"%.2f".format(stats.profitFactor)}"
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                _uiState.update {
+                    it.copy(isRunningLiquiditySweep = false, liquiditySweepStatus = "Error: ${err.message}")
+                }
+            }
+        }
+    }
+
+    fun runLiquiditySweepMatrix(forceRerun: Boolean = false) {
+        val sym = _uiState.value.liquiditySweepSymbol
+        val singleCfg = _uiState.value.liquiditySweepConfig
+        val mCfg = _uiState.value.liquiditySweepMatrixConfig.copy(
+            useIntrabar1m = singleCfg.useIntrabar1m,
+            weekdaysOnly = singleCfg.weekdaysOnly,
+            orderQuantity = singleCfg.orderQuantity,
+            riskPerTrade = singleCfg.riskPerTrade,
+            quantityStep = singleCfg.quantityStep,
+            commissionPercent = singleCfg.commissionPercent,
+            spreadPoints = singleCfg.spreadPoints
+        )
+        liquiditySweepJob?.cancel()
+        _uiState.update { it.copy(isRunningLiquiditySweep = true, liquiditySweepProgress = 0.05f, liquiditySweepStatus = "Checking cache / preparing ${sym.symbol} Matrix...") }
+        liquiditySweepJob = viewModelScope.launch {
+            com.btcusdt.lab.service.MatrixForegroundService.start(
+                getApplication(),
+                "Liq Sweep All-3 (1Y • 1M Real)",
+                "Starting BTC, XAU, NAS100..."
+            )
+            try {
+                val arch = ensurePackedMinuteForSymbol(sym)
+                val hourly = ensureHourlyForSymbol(sym, arch)
+                val endMs = arch?.lastMs?.takeIf { it > 0L } ?: hourly.lastOrNull()?.openTimeMs ?: 0L
+                val sig = com.btcusdt.lab.data.MatrixRunCache.signatureLiquiditySweep(sym.symbol, endMs, mCfg)
+                if (!forceRerun) {
+                    val cached = withContext(Dispatchers.IO) { matrixRunCache.loadLiquiditySweepRun(sig) }
+                    if (cached != null) {
+                        _uiState.update {
+                            it.copy(
+                                isRunningLiquiditySweep = false,
+                                liquiditySweepProgress = 1f,
+                                liquiditySweepResults = cached,
+                                lastMatrixCacheHit = true,
+                                liquiditySweepStatus = "Cache hit: loaded ${cached.size} ${sym.symbol} presets",
+                                snackbarMessage = "Cache hit! Loaded ${cached.size} ${sym.symbol} presets"
+                            )
+                        }
+                        return@launch
+                    }
+                }
+                val t0 = System.currentTimeMillis()
+                com.btcusdt.lab.service.MatrixForegroundService.start(
+                    getApplication(),
+                    "Liq Sweep Matrix (${sym.symbol})",
+                    "Running ${mCfg.budget} combos..."
+                )
+                val results = try {
+                    withContext(Dispatchers.Default) {
+                        com.btcusdt.lab.engine.LiquiditySweepEngine.runMatrixSweep(hourly, arch, mCfg) { p, msg ->
+                            com.btcusdt.lab.service.MatrixForegroundService.update(getApplication(), "Liq Sweep Matrix (${sym.symbol})", msg, p)
+                            _uiState.update { it.copy(liquiditySweepProgress = p, liquiditySweepStatus = msg) }
+                        }
+                    }
+                } finally {
+                    com.btcusdt.lab.service.MatrixForegroundService.stop(getApplication())
+                }
+                val logs = withContext(Dispatchers.IO) {
+                    matrixRunCache.saveLiquiditySweepRun(sig, sym.symbol, results.size, System.currentTimeMillis() - t0, results)
+                }
+                _uiState.update {
+                    it.copy(
+                        isRunningLiquiditySweep = false,
+                        liquiditySweepProgress = 1f,
+                        liquiditySweepResults = results,
+                        lastMatrixCacheHit = false,
+                        matrixRunLogs = logs,
+                        liquiditySweepStatus = "Completed ${results.size} ${sym.symbol} Liquidity Sweep presets",
+                        snackbarMessage = "Liquidity Sweep Matrix complete (${results.size} presets)"
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _uiState.update { it.copy(isRunningLiquiditySweep = false, liquiditySweepStatus = "Matrix cancelled") }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isRunningLiquiditySweep = false, liquiditySweepStatus = "Error: ${e.message}") }
+            }
+        }
+    }
+
+    fun runAllLiquiditySweepTickers1Y1M() {
+        val singleCfg = _uiState.value.liquiditySweepConfig
+        val baseMCfg = _uiState.value.liquiditySweepMatrixConfig.copy(
+            useIntrabar1m = true,
+            weekdaysOnly = singleCfg.weekdaysOnly,
+            orderQuantity = singleCfg.orderQuantity,
+            riskPerTrade = singleCfg.riskPerTrade,
+            quantityStep = singleCfg.quantityStep,
+            commissionPercent = singleCfg.commissionPercent
+        )
+        val tickers = listOf(MarketSymbol.BTCUSDT, MarketSymbol.XAUUSD, MarketSymbol.NAS100)
+        liquiditySweepJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isRunningLiquiditySweep = true,
+                liquiditySweepProgress = 0.02f,
+                liquiditySweepStatus = "Starting 1Y • 1M Real Matrix across BTC, XAU, NAS100..."
+            )
+        }
+        liquiditySweepJob = viewModelScope.launch {
+            com.btcusdt.lab.service.MatrixForegroundService.start(
+                getApplication(),
+                "Liq Sweep All-3 (1Y • 1M Real)",
+                "Starting BTC, XAU, NAS100..."
+            )
+            try {
+                val summaryParts = mutableListOf<String>()
+                var activeResults: List<com.btcusdt.lab.model.LiquiditySweepCandidateResult>? = null
+                var latestLogs = _uiState.value.matrixRunLogs
+
+                for ((idx, sym) in tickers.withIndex()) {
+                    _uiState.update {
+                        it.copy(
+                            liquiditySweepProgress = (idx.toFloat() / tickers.size.toFloat()).coerceAtLeast(0.03f),
+                            liquiditySweepStatus = "[${idx + 1}/3] Loading ${sym.symbol} 1M archive..."
+                        )
+                    }
+                    val arch = ensurePackedMinuteForSymbol(sym)
+                    val hourly = ensureHourlyForSymbol(sym, arch)
+                    val endMs = arch?.lastMs?.takeIf { it > 0L } ?: hourly.lastOrNull()?.openTimeMs ?: System.currentTimeMillis()
+                    val endDate = java.time.Instant.ofEpochMilli(endMs).atZone(java.time.ZoneOffset.UTC).toLocalDate()
+                    val startDate = endDate.minusYears(1)
+                    val symSpread = _uiState.value.mt5Snapshot.liveSpreads[sym.symbol]
+                        ?: com.btcusdt.lab.engine.LiquiditySweepEngine.defaultSpreadFor(sym)
+                    val symCfg = baseMCfg.copy(
+                        useIntrabar1m = true,
+                        startDate = startDate.toString(),
+                        endDate = endDate.toString(),
+                        spreadPoints = symSpread
+                    )
+                    val sig = com.btcusdt.lab.data.MatrixRunCache.signatureLiquiditySweep(sym.symbol, endMs, symCfg)
+                    val t0 = System.currentTimeMillis()
+                    val results = withContext(Dispatchers.Default) {
+                        com.btcusdt.lab.engine.LiquiditySweepEngine.runMatrixSweep(hourly, arch, symCfg) { p, msg ->
+                            val overall = (idx + p.coerceIn(0f, 1f)) / tickers.size.toFloat()
+                            val stText = "[${idx + 1}/3 ${sym.symbol} 1Y•1M Sp=$symSpread] $msg"
+                            com.btcusdt.lab.service.MatrixForegroundService.update(getApplication(), "Liq Sweep All-3 (1Y • 1M)", stText, overall)
+                            _uiState.update {
+                                it.copy(
+                                    liquiditySweepProgress = overall,
+                                    liquiditySweepStatus = stText
+                                )
+                            }
+                        }
+                    }
+                    latestLogs = withContext(Dispatchers.IO) {
+                        matrixRunCache.saveLiquiditySweepRun(sig, sym.symbol, results.size, System.currentTimeMillis() - t0, results)
+                    }
+                    if (sym == _uiState.value.liquiditySweepSymbol) {
+                        activeResults = results
+                    }
+                    val top = results.firstOrNull()
+                    summaryParts += if (top != null) {
+                        "${sym.symbol}: ${top.timeframeMinutes}m ${top.rewardRisk}R (PF ${"%.2f".format(top.all.pf)})"
+                    } else {
+                        "${sym.symbol}: 0 presets"
+                    }
+                }
+
+                val summaryText = "All 3 Tickers (1Y • 1M Real) Done — ${summaryParts.joinToString(" | ")}"
+                _uiState.update { cur ->
+                    cur.copy(
+                        isRunningLiquiditySweep = false,
+                        liquiditySweepProgress = 1f,
+                        liquiditySweepResults = activeResults ?: cur.liquiditySweepResults,
+                        lastMatrixCacheHit = false,
+                        matrixRunLogs = latestLogs,
+                        liquiditySweepStatus = summaryText,
+                        snackbarMessage = "1Y • 1M Real complete for BTC, XAU & NAS100"
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _uiState.update { it.copy(isRunningLiquiditySweep = false, liquiditySweepStatus = "All-3 Matrix cancelled") }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isRunningLiquiditySweep = false, liquiditySweepStatus = "Error: ${e.message}") }
+            } finally {
+                com.btcusdt.lab.service.MatrixForegroundService.stop(getApplication())
+            }
+        }
+    }
+
+    fun cancelLiquiditySweepMatrix() {
+        liquiditySweepJob?.cancel()
+        _uiState.update { it.copy(isRunningLiquiditySweep = false, liquiditySweepStatus = "Cancelled") }
+    }
+
+    // =========================================================================
+    // Prop Firm Monte Carlo Simulator (LuxAlgo prop-firm-sim)
+    // =========================================================================
+    private var propFirmJob: Job? = null
+
+    fun availablePropFirmSources(st: LabUiState = _uiState.value): List<com.btcusdt.lab.model.PropFirmSourceOption> {
+        val list = ArrayList<com.btcusdt.lab.model.PropFirmSourceOption>(32)
+        list.add(
+            com.btcusdt.lab.model.PropFirmSourceOption(
+                id = "ACTIVE_TESTER",
+                label = "Active Strategy Tester (${st.activeRunLabel})",
+                group = "Active",
+                detail = "${st.allPositions.size} positions"
+            )
+        )
+        list.add(
+            com.btcusdt.lab.model.PropFirmSourceOption(
+                id = "SCRIPT_FOUR_ZONE_PARTIAL",
+                label = "Tokyo Four-Zone (Selected Partial)",
+                group = "Scripts",
+                detail = "5Y BTCUSDT PineTS / Sim"
+            )
+        )
+        list.add(
+            com.btcusdt.lab.model.PropFirmSourceOption(
+                id = "SCRIPT_FOUR_ZONE_P05",
+                label = "Tokyo Four-Zone (P05 Baseline)",
+                group = "Scripts",
+                detail = "5Y BTCUSDT 4-Zone"
+            )
+        )
+        list.add(
+            com.btcusdt.lab.model.PropFirmSourceOption(
+                id = "SCRIPT_LIQ_SWEEP",
+                label = "Liquidity Sweep (${st.liquiditySweepSymbol.symbol} ${st.liquiditySweepConfig.timeframeMinutes}m ${st.liquiditySweepConfig.rewardRisk}R)",
+                group = "Scripts",
+                detail = if (st.liquiditySweepConfig.useIntrabar1m) "1M Real" else "Chart OHLC"
+            )
+        )
+        list.add(
+            com.btcusdt.lab.model.PropFirmSourceOption(
+                id = "SCRIPT_IST_GOLD",
+                label = "IST Gold Fib SBM (XAUUSD)",
+                group = "Scripts",
+                detail = "5Y XAUUSD"
+            )
+        )
+        list.add(
+            com.btcusdt.lab.model.PropFirmSourceOption(
+                id = "SCRIPT_XAU_1400",
+                label = "XAU 14:00 Fib (XAUUSD)",
+                group = "Scripts",
+                detail = "5Y XAUUSD"
+            )
+        )
+        st.chartScripts.filter { it.kind == "strategy" && it.template == null }.forEach { cs ->
+            list.add(
+                com.btcusdt.lab.model.PropFirmSourceOption(
+                    id = "CHART_SCRIPT:${cs.id}",
+                    label = cs.name,
+                    group = "Strategy Page Scripts",
+                    detail = cs.stats?.let { "PF ${String.format("%.2f", it.profitFactor)} • WR ${String.format("%.1f", it.winRate)}% • ${it.closedPositions} trd" } ?: cs.subtitle
+                )
+            )
+        }
+        st.customPineScripts.filter { saved ->
+            st.chartScripts.none { it.customScriptId == saved.id || it.name == saved.name }
+        }.forEach { saved ->
+            list.add(
+                com.btcusdt.lab.model.PropFirmSourceOption(
+                    id = "CUSTOM_SCRIPT:${saved.id}",
+                    label = saved.name,
+                    group = "Saved Scripts & Presets",
+                    detail = saved.subtitle
+                )
+            )
+        }
+        st.savedMatrixPresets.forEach { preset ->
+            list.add(
+                com.btcusdt.lab.model.PropFirmSourceOption(
+                    id = "SAVED_PRESET:${preset.id}",
+                    label = preset.name,
+                    group = "Saved Scripts & Presets",
+                    detail = preset.summary
+                )
+            )
+        }
+        list.add(
+            com.btcusdt.lab.model.PropFirmSourceOption(
+                id = "MANUAL_STATS",
+                label = "Custom Manual Stats (WR / Avg R / Trades-per-Day)",
+                group = "Manual",
+                detail = "Synthetic Monte Carlo"
+            )
+        )
+        return list
+    }
+
+    fun selectPropFirmSource(id: String) {
+        _uiState.update { it.copy(propFirmSourceId = id) }
+    }
+
+    fun updatePropFirmConfig(transform: (com.btcusdt.lab.model.PropFirmSimConfig) -> com.btcusdt.lab.model.PropFirmSimConfig) {
+        val next = transform(_uiState.value.propFirmConfig)
+        _uiState.update { it.copy(propFirmConfig = next) }
+        loader.savePropFirmConfig(next)
+    }
+
+    fun selectPropFirmPreset(preset: com.btcusdt.lab.model.PropFirmRulesPreset) {
+        val next = _uiState.value.propFirmConfig.applyPreset(preset)
+        _uiState.update { it.copy(propFirmConfig = next) }
+        loader.savePropFirmConfig(next)
+    }
+
+    fun cancelPropFirmSimulation() {
+        propFirmJob?.cancel()
+        _uiState.update { it.copy(isRunningPropFirm = false, propFirmStatus = "Cancelled") }
+    }
+
+    fun runPropFirmSimulation() {
+        val st = _uiState.value
+        val sourceId = st.propFirmSourceId
+        val cfg = st.propFirmConfig
+        val sourceOpt = availablePropFirmSources(st).firstOrNull { it.id == sourceId }
+        val sourceLabel = sourceOpt?.label ?: sourceId
+
+        propFirmJob?.cancel()
+        _uiState.update { it.copy(isRunningPropFirm = true, propFirmStatus = "Loading trades for $sourceLabel...") }
+        propFirmJob = viewModelScope.launch {
+            try {
+                val legs: List<RawTradeLeg> = when {
+                    sourceId == "MANUAL_STATS" -> emptyList()
+                    sourceId == "ACTIVE_TESTER" -> st.allPositions.flatMap { it.legs }
+                    sourceId == "SCRIPT_FOUR_ZONE_PARTIAL" -> {
+                        selectedPayloadCache?.rawLegs ?: withContext(Dispatchers.Default) {
+                            StrategySimulator.runFourZone(st.hourlyCandles, configForTemplate(StrategyPresetTemplate.SELECTED_PARTIAL)).rawLegs
+                        }
+                    }
+                    sourceId == "SCRIPT_FOUR_ZONE_P05" -> withContext(Dispatchers.Default) {
+                        StrategySimulator.runFourZone(st.hourlyCandles, configForTemplate(StrategyPresetTemplate.P05)).rawLegs
+                    }
+                    sourceId == "SCRIPT_LIQ_SWEEP" -> {
+                        val sym = st.liquiditySweepSymbol
+                        val arch = ensurePackedMinuteForSymbol(sym)
+                        val hourly = ensureHourlyForSymbol(sym, arch)
+                        withContext(Dispatchers.Default) {
+                            com.btcusdt.lab.engine.LiquiditySweepEngine.simulateLegs(hourly, arch, st.liquiditySweepConfig)
+                        }
+                    }
+                    sourceId == "SCRIPT_IST_GOLD" -> {
+                        val xau = loader.loadOrFetchXauUsd5YearArchive(yearsBack = 5)
+                        val code = loader.loadPineScript(StrategyPresetTemplate.IST_GOLD_FIB_SBM)
+                        withContext(Dispatchers.Default) { IstGoldFibSbmEngine.simulate(xau, pineCode = code).rawLegs }
+                    }
+                    sourceId == "SCRIPT_XAU_1400" -> {
+                        val xau = loader.loadOrFetchXauUsd5YearArchive(yearsBack = 5)
+                        withContext(Dispatchers.Default) { Xau1400FibEngine.simulate(xau, riskUsdt = st.editorConfig.riskUsdt).rawLegs }
+                    }
+                    sourceId.startsWith("CHART_SCRIPT:") -> {
+                        val id = sourceId.removePrefix("CHART_SCRIPT:")
+                        val cs = st.chartScripts.firstOrNull { it.id == id } ?: error("Chart script not found")
+                        val decodedLs = com.btcusdt.lab.engine.LiquiditySweepEngine.decodeConfigComment(cs.pineCode)
+                        if (cs.positions.isNotEmpty()) {
+                            cs.positions.flatMap { it.legs }
+                        } else if (decodedLs != null) {
+                            val arch = ensurePackedMinuteForSymbol(decodedLs.first)
+                            val hourly = ensureHourlyForSymbol(decodedLs.first, arch)
+                            withContext(Dispatchers.Default) {
+                                com.btcusdt.lab.engine.LiquiditySweepEngine.simulateLegs(hourly, arch, decodedLs.second)
+                            }
+                        } else {
+                            val arch = ensurePackedMinuteForSymbol(st.activeSymbol)
+                            val hourly = ensureHourlyForSymbol(st.activeSymbol, arch)
+                            pineTsEngine.runScript(
+                                code = cs.pineCode,
+                                candles = hourly,
+                                stepMinutes = 60,
+                                marketSymbol = st.activeSymbol.symbol,
+                                useMagnifier = false,
+                                onProgress = { _, msg -> _uiState.update { cur -> cur.copy(propFirmStatus = msg) } }
+                            ).rawLegs
+                        }
+                    }
+                    sourceId.startsWith("CUSTOM_SCRIPT:") -> {
+                        val id = sourceId.removePrefix("CUSTOM_SCRIPT:")
+                        val saved = st.customPineScripts.firstOrNull { it.id == id } ?: error("Saved script not found")
+                        val decodedLs = com.btcusdt.lab.engine.LiquiditySweepEngine.decodeConfigComment(saved.code)
+                        if (decodedLs != null) {
+                            val arch = ensurePackedMinuteForSymbol(decodedLs.first)
+                            val hourly = ensureHourlyForSymbol(decodedLs.first, arch)
+                            withContext(Dispatchers.Default) {
+                                com.btcusdt.lab.engine.LiquiditySweepEngine.simulateLegs(hourly, arch, decodedLs.second)
+                            }
+                        } else {
+                            val arch = ensurePackedMinuteForSymbol(st.activeSymbol)
+                            val hourly = ensureHourlyForSymbol(st.activeSymbol, arch)
+                            pineTsEngine.runScript(
+                                code = saved.code,
+                                candles = hourly,
+                                stepMinutes = 60,
+                                marketSymbol = st.activeSymbol.symbol,
+                                useMagnifier = false,
+                                onProgress = { _, msg -> _uiState.update { cur -> cur.copy(propFirmStatus = msg) } }
+                            ).rawLegs
+                        }
+                    }
+                    sourceId.startsWith("SAVED_PRESET:") -> {
+                        val id = sourceId.removePrefix("SAVED_PRESET:")
+                        val preset = st.savedMatrixPresets.firstOrNull { it.id == id }
+                            ?: error("Saved preset not found")
+                        val arch = ensurePackedMinuteForSymbol(st.activeSymbol)
+                        val hourly = ensureHourlyForSymbol(st.activeSymbol, arch)
+                        pineTsEngine.runScript(
+                            code = preset.pineCode,
+                            candles = hourly,
+                            stepMinutes = 60,
+                            marketSymbol = st.activeSymbol.symbol,
+                            useMagnifier = false,
+                            onProgress = { _, msg -> _uiState.update { cur -> cur.copy(propFirmStatus = msg) } }
+                        ).rawLegs
+                    }
+                    sourceId.startsWith("LS_CAND:") -> {
+                        val idx = sourceId.removePrefix("LS_CAND:").toIntOrNull() ?: -1
+                        val cand = st.liquiditySweepResults.getOrNull(idx) ?: error("Liquidity Sweep preset not found")
+                        val sym = st.liquiditySweepSymbol
+                        val arch = ensurePackedMinuteForSymbol(sym)
+                        val hourly = ensureHourlyForSymbol(sym, arch)
+                        val runCfg = cand.toConfig(st.liquiditySweepConfig)
+                        withContext(Dispatchers.Default) {
+                            com.btcusdt.lab.engine.LiquiditySweepEngine.simulateLegs(hourly, arch, runCfg)
+                        }
+                    }
+                    sourceId.startsWith("NW_CAND:") -> {
+                        val idx = sourceId.removePrefix("NW_CAND:").toIntOrNull() ?: -1
+                        val cand = st.noWickCandidates.getOrNull(idx) ?: error("No-Wick preset not found")
+                        val p = cand.preset
+                        if (p != null) {
+                            val sym = st.activeSymbol
+                            val (barsByStep, minuteArch) = ensureMatrixArchivesFor(listOf(p), sym)
+                            val symHourly = ensureHourlyForSymbol(sym, minuteArch)
+                            withContext(Dispatchers.Default) {
+                                NoWickMatrixEngine.evaluatePresetFullLegs(symHourly, p, st.noWickSearchConfig, barsByStep = barsByStep, minuteArchive = minuteArch)
+                            }
+                        } else cand.sampleTrades
+                    }
+                    sourceId.startsWith("EMA_CAND:") -> {
+                        val idx = sourceId.removePrefix("EMA_CAND:").toIntOrNull() ?: -1
+                        val cand = st.sweepMatrixResults.getOrNull(idx) ?: error("EMA Sweep preset not found")
+                        val sym = st.activeSymbol
+                        val arch = ensurePackedMinuteForSymbol(sym)
+                        val hourly = ensureHourlyForSymbol(sym, arch)
+                        val smCfg = st.sweepMatrixConfig
+                        withContext(Dispatchers.Default) {
+                            com.btcusdt.lab.engine.SweepMatrixEngine.simulateLegs(
+                                hourly = hourly,
+                                minuteArchive = arch,
+                                stepMinutes = cand.timeframeMinutes,
+                                emaLen = cand.emaLen,
+                                rr = cand.rr,
+                                bufferPts = cand.bufferPts,
+                                directionMode = cand.directionMode,
+                                trailMode = cand.trailMode,
+                                beR = cand.beR,
+                                sessionWindow = cand.sessionWindow,
+                                weekdaysOnly = cand.weekdaysOnly,
+                                dailyCap = cand.dailyCap,
+                                pendExpiryBars = cand.pendExpiryBars,
+                                minRiskAtr = cand.minRiskAtr,
+                                maxRiskAtr = cand.maxRiskAtr,
+                                riskUsdt = smCfg.riskUsdt,
+                                commissionPercent = smCfg.commissionPercent,
+                                spreadPoints = smCfg.spreadPoints
+                            )
+                        }
+                    }
+                    else -> st.allPositions.flatMap { it.legs }
+                }
+
+                if (sourceId != "MANUAL_STATS" && legs.isEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            isRunningPropFirm = false,
+                            propFirmStatus = "Selected source has 0 trades — run it first or pick another source."
+                        )
+                    }
+                    return@launch
+                }
+
+                _uiState.update {
+                    it.copy(propFirmStatus = "Running ${cfg.simulationsCount} Monte Carlo journeys...")
+                }
+
+                val result = com.btcusdt.lab.engine.PropFirmSimEngine.simulate(
+                    sourceId = sourceId,
+                    sourceLabel = sourceLabel,
+                    legs = legs,
+                    cfg = cfg
+                )
+
+                _uiState.update {
+                    it.copy(
+                        isRunningPropFirm = false,
+                        propFirmResult = result,
+                        propFirmStatus = "Done in ${result.durationMs}ms • Pass ${String.format("%.1f", result.passRatePct)}% • EV ${fmtUsdSimple(result.expectedValueUsd)}",
+                        snackbarMessage = "Prop Firm Sim: ${String.format("%.1f", result.passRatePct)}% pass rate"
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _uiState.update { it.copy(isRunningPropFirm = false, propFirmStatus = "Cancelled") }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isRunningPropFirm = false, propFirmStatus = "Error: ${e.message}") }
+            }
+        }
+    }
+
+    private fun fmtUsdSimple(v: Double): String = if (v >= 0) "+\$${String.format("%.0f", v)}" else "-\$${String.format("%.0f", kotlin.math.abs(v))}"
+
+    fun applyLiquiditySweepCandidate(
+        cand: com.btcusdt.lab.model.LiquiditySweepCandidateResult,
+        destination: WorkspaceDestination = WorkspaceDestination.MARKET
+    ) {
+        _uiState.update { it.copy(liquiditySweepConfig = cand.toConfig(it.liquiditySweepConfig)) }
+        runLiquiditySweepSingle(destination)
+    }
+
+    fun saveLiquiditySweepCandidate(cand: com.btcusdt.lab.model.LiquiditySweepCandidateResult) {
+        val st = _uiState.value
+        val sym = st.liquiditySweepSymbol
+        val lCfg = cand.toConfig(st.liquiditySweepConfig)
+        viewModelScope.launch {
+            val rawPine = runCatching { loader.loadPineAssetContent("strategies/Liquidity-Sweep-Breakout.pine") }.getOrDefault("")
+            val pine = com.btcusdt.lab.engine.LiquiditySweepEngine.encodeConfigComment(sym, lCfg) + "\n" + rawPine
+            val name = "Liq Sweep ${sym.symbol} ${cand.timeframeMinutes}m ${cand.rewardRisk}R"
+            val sub = "${cand.name} • PF ${"%.2f".format(cand.all.pf)} • WR ${"%.1f".format(cand.all.winRate)}%"
+            val script = SavedPineScript(
+                id = "saved_ls_${sym.symbol}_${cand.name.hashCode()}",
+                name = name,
+                subtitle = sub,
+                kind = "strategy",
+                code = pine,
+                createdAtMs = System.currentTimeMillis()
+            )
+            val updated = _uiState.value.customPineScripts.filterNot { it.id == script.id || it.name == script.name } + script
+            loader.saveCustomPineScripts(updated)
+            _uiState.update {
+                it.copy(
+                    customPineScripts = updated,
+                    snackbarMessage = "Saved '$name' to Strategy & Prop Firm"
+                )
+            }
+        }
+    }
+
+    fun pushLiquiditySweepToLive(customQty: Double, dryRun: Boolean, armed: Boolean) {
+        val st = _uiState.value
+        val sym = st.liquiditySweepSymbol
+        val lCfg = st.liquiditySweepConfig.copy(orderQuantity = customQty.coerceAtLeast(0.001))
+        val mt5Sym = when (sym) {
+            MarketSymbol.XAUUSD -> "XAUUSD"
+            MarketSymbol.NAS100 -> "NAS100"
+            else -> "BTCUSD"
+        }
+        val runnerName = "LiqSweep ${sym.symbol} ${lCfg.timeframeMinutes}m"
+        val specJson = org.json.JSONObject().apply {
+            put("name", runnerName)
+            put("strategyType", "LIQUIDITY_SWEEP")
+            put("symbol", mt5Sym)
+            put("marketSymbol", sym.symbol)
+            put("weekdaysOnly", lCfg.weekdaysOnly || sym != MarketSymbol.BTCUSDT)
+            put("inputs", org.json.JSONObject().apply {
+                put("timeframeMinutes", lCfg.timeframeMinutes)
+                put("strictInside", lCfg.strictInside)
+                put("longsEnabled", lCfg.longsEnabled)
+                put("shortsEnabled", lCfg.shortsEnabled)
+                put("minSweepTicks", lCfg.minSweepTicks)
+                put("tickSize", lCfg.tickSize)
+                put("entryMode", lCfg.entryMode)
+                put("rewardRisk", lCfg.rewardRisk)
+                put("pendingExpiry", lCfg.pendingExpiry)
+                put("orderQuantity", lCfg.orderQuantity)
+                put("moveStopToBreakEven", lCfg.moveStopToBreakEven)
+                put("breakEvenTriggerR", lCfg.breakEvenTriggerR)
+                put("enableTrailingStop", lCfg.enableTrailingStop)
+                put("trailStartR", lCfg.trailStartR)
+                put("trailingDistance", lCfg.trailingDistance)
+                put("useTrendFilter", lCfg.useTrendFilter)
+                put("trendTimeframeMinutes", lCfg.trendTimeframeMinutes)
+                put("trendEmaLength", lCfg.trendEmaLength)
+                put("spreadPoints", lCfg.spreadPoints)
+                put("sessionFilter", lCfg.sessionFilter)
+                put("dailyMaxLosses", lCfg.dailyMaxLosses)
+            })
+        }
+        viewModelScope.launch {
+            val res = metaApiClient.updateAutoConfig(
+                cfg = st.mt5Config,
+                armed = armed,
+                dryRun = dryRun,
+                riskUsd = 100.0,
+                triggerSync = true,
+                strategySpec = specJson
+            )
+            if (res.isSuccess) {
+                kotlinx.coroutines.delay(1200L)
+                val autoSt = metaApiClient.fetchAutoStatus(st.mt5Config)
+                _uiState.update {
+                    it.copy(
+                        mt5AutoStatus = autoSt ?: it.mt5AutoStatus,
+                        liquiditySweepConfig = lCfg,
+                        snackbarMessage = "Pushed '$runnerName' (qty=${lCfg.orderQuantity}) to MT5 (${if (dryRun) "DRY" else "LIVE"})"
+                    )
+                }
+            } else {
+                _uiState.update { it.copy(snackbarMessage = "Push failed: ${res.exceptionOrNull()?.message}") }
+            }
+        }
+    }
+
     fun openCandidateInPineEditor(candidate: OptimizerCandidate) {
         val cfg = FourZoneConfig(
             name = candidate.name,
@@ -3571,6 +4736,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             com.btcusdt.lab.model.MatrixScriptOption.NO_WICK -> runNoWickMatrixSweep(forceRerun)
             com.btcusdt.lab.model.MatrixScriptOption.FIB_ABCD -> runFourZoneMatrix(forceRerun)
             com.btcusdt.lab.model.MatrixScriptOption.EMA_SWEEP -> runSweepMatrix(forceRerun)
+            com.btcusdt.lab.model.MatrixScriptOption.LIQUIDITY_SWEEP -> runLiquiditySweepMatrix(forceRerun)
         }
     }
 
@@ -3579,6 +4745,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             com.btcusdt.lab.model.MatrixScriptOption.NO_WICK -> cancelNoWickMatrixSweep()
             com.btcusdt.lab.model.MatrixScriptOption.FIB_ABCD -> cancelFourZoneMatrix()
             com.btcusdt.lab.model.MatrixScriptOption.EMA_SWEEP -> cancelSweepMatrix()
+            com.btcusdt.lab.model.MatrixScriptOption.LIQUIDITY_SWEEP -> cancelLiquiditySweepMatrix()
         }
     }
 
@@ -3625,6 +4792,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 lastMatrixCacheHit = true,
                                 sweepMatrixStatus = "Loaded ${cached.size} logged EMA Sweep presets",
                                 snackbarMessage = "Loaded ${cached.size} EMA Sweep presets from Run Log"
+                            )
+                        }
+                    }
+                }
+                com.btcusdt.lab.model.MatrixScriptOption.LIQUIDITY_SWEEP -> {
+                    val cached = withContext(Dispatchers.IO) { matrixRunCache.loadLiquiditySweepRun(entry.signature) }
+                    if (cached != null) {
+                        _uiState.update {
+                            it.copy(
+                                selectedMatrixScript = opt,
+                                liquiditySweepResults = cached,
+                                lastMatrixCacheHit = true,
+                                liquiditySweepStatus = "Loaded ${cached.size} logged Liquidity Sweep presets",
+                                snackbarMessage = "Loaded ${cached.size} Liquidity Sweep presets from Run Log"
                             )
                         }
                     }
@@ -3895,23 +5076,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             autoSt?.events?.firstOrNull()?.let { latestEv ->
                 val latestKey = "${latestEv.timeIst}_${latestEv.kind}_${latestEv.message}"
                 if (lastAlertedAutoEventKey != null && lastAlertedAutoEventKey != latestKey &&
-                    latestEv.kind in setOf("NW_PLACED", "PLACED", "BE_MOVED", "NW_BE", "CARRY_CLOSE", "NEWS_PAUSE", "NEWS_RESUME")
+                    latestEv.kind in PriceTouchNotifier.ALERTABLE_AUTO_KINDS
                 ) {
                     LabAlertNotifier.triggerTradeFeedback(getApplication(), latestEv.kind)
                 }
                 lastAlertedAutoEventKey = latestKey
             }
-            autoSt?.events?.take(5)?.forEach { ev ->
-                if (ev.kind in setOf("NW_PLAN", "NW_PLACED", "PLACED", "DRY_PLACE", "DRY_NW", "BE_MOVED", "NW_BE")) {
-                    val key = "${ev.timeIst}_${ev.kind}_${ev.message}"
-                    PriceTouchNotifier.notifyAutoEvent(
-                        getApplication(),
-                        key,
-                        "BTC Lab Auto • ${ev.kind}",
-                        ev.message
-                    )
-                }
-            }
+            autoSt?.events?.let { PriceTouchNotifier.notifyAutoEvents(getApplication(), it) }
             PriceTouchNotifier.checkMt5Milestones(getApplication(), snap)
             val stNow = _uiState.value
             val feedBar = stNow.displayCandles.lastOrNull() ?: stNow.hourlyCandles.lastOrNull()
@@ -3981,6 +5152,72 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun pushActiveStrategyToAutoTrader(riskUsd: Double, dryRun: Boolean, armed: Boolean) {
         val st = _uiState.value
         val cfg = st.mt5Config
+        val activeLiqSweep = st.chartScripts.firstOrNull {
+            it.visible && (it.id.startsWith("liq_sweep_") || it.id.startsWith("asset_Liquidity-Sweep") || com.btcusdt.lab.engine.LiquiditySweepEngine.decodeConfigComment(it.pineCode) != null)
+        }
+        if (activeLiqSweep != null || st.activeRunLabel.startsWith("Liq Sweep")) {
+            val decoded = activeLiqSweep?.let { com.btcusdt.lab.engine.LiquiditySweepEngine.decodeConfigComment(it.pineCode) }
+            val lsSym = decoded?.first ?: st.activeSymbol
+            val lsCfg = decoded?.second ?: st.liquiditySweepConfig
+            val mt5Sym = when (lsSym) {
+                MarketSymbol.XAUUSD -> "XAUUSD"
+                MarketSymbol.NAS100 -> "NAS100"
+                else -> "BTCUSD"
+            }
+            val runnerName = "LiqSweep ${lsSym.symbol} ${lsCfg.timeframeMinutes}m"
+            val specJson = org.json.JSONObject().apply {
+                put("name", runnerName)
+                put("strategyType", "LIQUIDITY_SWEEP")
+                put("symbol", mt5Sym)
+                put("marketSymbol", lsSym.symbol)
+                put("weekdaysOnly", lsCfg.weekdaysOnly || lsSym != MarketSymbol.BTCUSDT)
+                put("inputs", org.json.JSONObject().apply {
+                    put("timeframeMinutes", lsCfg.timeframeMinutes)
+                    put("strictInside", lsCfg.strictInside)
+                    put("longsEnabled", lsCfg.longsEnabled)
+                    put("shortsEnabled", lsCfg.shortsEnabled)
+                    put("minSweepTicks", lsCfg.minSweepTicks)
+                    put("tickSize", lsCfg.tickSize)
+                    put("entryMode", lsCfg.entryMode)
+                    put("rewardRisk", lsCfg.rewardRisk)
+                    put("pendingExpiry", lsCfg.pendingExpiry)
+                    put("orderQuantity", lsCfg.orderQuantity)
+                    put("sizingMode", lsCfg.sizingMode)
+                    put("riskPerTrade", lsCfg.riskPerTrade)
+                    put("moveStopToBreakEven", lsCfg.moveStopToBreakEven)
+                    put("breakEvenTriggerR", lsCfg.breakEvenTriggerR)
+                    put("enableTrailingStop", lsCfg.enableTrailingStop)
+                    put("trailStartR", lsCfg.trailStartR)
+                    put("trailingDistance", lsCfg.trailingDistance)
+                    put("useTrendFilter", lsCfg.useTrendFilter)
+                    put("trendTimeframeMinutes", lsCfg.trendTimeframeMinutes)
+                    put("trendEmaLength", lsCfg.trendEmaLength)
+                })
+            }
+            viewModelScope.launch {
+                val res = metaApiClient.updateAutoConfig(
+                    cfg = cfg,
+                    armed = armed,
+                    dryRun = dryRun,
+                    riskUsd = riskUsd,
+                    triggerSync = true,
+                    strategySpec = specJson
+                )
+                if (res.isSuccess) {
+                    kotlinx.coroutines.delay(1200L)
+                    val autoSt = metaApiClient.fetchAutoStatus(cfg)
+                    _uiState.update {
+                        it.copy(
+                            mt5AutoStatus = autoSt ?: it.mt5AutoStatus,
+                            snackbarMessage = "Pushed '$runnerName' (LIQUIDITY_SWEEP on $mt5Sym) to MT5 (${if (dryRun) "DRY" else "LIVE"})"
+                        )
+                    }
+                } else {
+                    _uiState.update { it.copy(snackbarMessage = "Push failed: ${res.exceptionOrNull()?.message}") }
+                }
+            }
+            return
+        }
         val customScript = st.activeCustomScriptId?.let { id -> st.customPineScripts.firstOrNull { it.id == id } }
         val isNoWick = st.isCustomMatrixApplied || (customScript?.kind?.contains("no_wick", ignoreCase = true) == true)
         val stratName = st.activeRunLabel.ifBlank { st.editorConfig.name }
@@ -3993,12 +5230,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ): org.json.JSONObject = org.json.JSONObject().apply {
             put("name", name)
             put("strategyType", if (isNw) "NO_WICK" else "FOUR_ZONE")
-            put("symbol", if (st.activeSymbol == MarketSymbol.XAUUSD) "XAUUSD" else "BTCUSD")
+            put("symbol", when (st.activeSymbol) {
+                MarketSymbol.XAUUSD -> "XAUUSD"
+                MarketSymbol.NAS100 -> "NAS100"
+                else -> "BTCUSD"
+            })
             put("marketSymbol", st.activeSymbol.symbol)
             put("bufferPoints", st.editorConfig.bufferPoints)
             put("timezoneMode", st.timezoneMode.name)
             put("hourBucketSize", st.hourBucketSize)
-            put("excludedHours", org.json.JSONArray(st.excludedHours.sorted()))
+            val mergedExclHours = (st.excludedHours + st.perfExcludedHours.flatMap { listOf(it, (it + 1) % 24) }).distinct().sorted()
+            val mergedExclDays = (st.perfExcludedWeekdays + (if (st.excludeWeekends) setOf("Sat", "Sun") else emptySet())).toList()
+            put("excludedHours", org.json.JSONArray(mergedExclHours))
+            put("excludeWeekends", st.excludeWeekends || ("Sat" in mergedExclDays && "Sun" in mergedExclDays))
+            put("excludedWeekdays", org.json.JSONArray(mergedExclDays))
             if (!isNw) {
                 val zArr = org.json.JSONArray()
                 for (z in st.editorConfig.zones) {
@@ -4632,11 +5877,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             combinedPositions.any { it.id == f.id && it.entryMs == f.entryMs }
         } == true
 
+        val effCombined = applyAllPositionFilters(
+            combinedPositions,
+            baseState.excludeWeekends,
+            baseState.timezoneMode,
+            baseState.perfExcludedWeekdays,
+            baseState.perfExcludedHours,
+            baseState.perfSkipNewsDays,
+            baseState.perfDirectionFilter
+        )
+        val anyPerf = baseState.perfExcludedWeekdays.isNotEmpty() || baseState.perfExcludedHours.isNotEmpty() || baseState.perfSkipNewsDays || baseState.perfDirectionFilter != "BOTH"
         val updatedStats = TradeAccounting.computeStats(
-            allPositions = combinedPositions,
+            allPositions = effCombined,
             includedZones = effectiveZones,
             openPositions = combinedOpenLegs.size,
-            brokerEngineDrawdown = brokerDd
+            brokerEngineDrawdown = if (baseState.excludeWeekends || anyPerf) null else brokerDd
         )
         val activeCode = activeStrat?.pineCode?.takeIf { it.isNotBlank() }
         val activeParsed = activeCode?.let { PineInputParser.parsePineInputs(it) }
@@ -4759,6 +6014,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             plans = livePlans,
                             positions = positions,
                             openLegs = liveLegs.filter { !it.isClosed },
+                            stats = stats
+                        )
+                    } else if (script.id.startsWith("liq_sweep_") || com.btcusdt.lab.engine.LiquiditySweepEngine.decodeConfigComment(script.pineCode) != null) {
+                        val decoded = com.btcusdt.lab.engine.LiquiditySweepEngine.decodeConfigComment(script.pineCode)
+                        val lsSym = decoded?.first ?: when {
+                            script.id.contains("NAS100") || script.name.contains("NAS100") -> MarketSymbol.NAS100
+                            script.id.contains("XAUUSD") || script.name.contains("XAUUSD") -> MarketSymbol.XAUUSD
+                            script.id.contains("BTCUSDT") || script.name.contains("BTCUSDT") -> MarketSymbol.BTCUSDT
+                            else -> st.liquiditySweepSymbol
+                        }
+                        val lsCfg = decoded?.second ?: st.liquiditySweepConfig
+                        val lsArch = ensurePackedMinuteForSymbol(lsSym)
+                        val lsHourly = ensureHourlyForSymbol(lsSym, lsArch)
+                        val legs = com.btcusdt.lab.engine.LiquiditySweepEngine.simulateLegs(lsHourly, lsArch, lsCfg)
+                        val (positions, openCnt) = TradeAccounting.groupPositions(legs)
+                        val stats = TradeAccounting.computeStats(positions, openPositions = openCnt)
+                        changed = true
+                        script.copy(
+                            name = "Liq Sweep ${lsSym.symbol} ${lsCfg.timeframeMinutes}m ${lsCfg.rewardRisk}R",
+                            subtitle = "${stats.closedPositions} trades • PF ${"%.2f".format(stats.profitFactor)}",
+                            positions = positions,
+                            openLegs = legs.filter { !it.isClosed },
                             stats = stats
                         )
                     } else {
@@ -5204,6 +6481,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
+            suspend fun activateLiquiditySweepScript(
+                attId: String,
+                lsSym: MarketSymbol,
+                lsCfg: com.btcusdt.lab.model.LiquiditySweepConfig,
+                keepOthersVisible: Boolean = isToggleCombine
+            ) {
+                _uiState.update {
+                    it.copy(
+                        isRunningStrategy = true,
+                        strategyRunProgress = 0.15f,
+                        strategyRunMessage = "Running Liq Sweep ${lsSym.symbol} ${lsCfg.timeframeMinutes}m (${lsCfg.rewardRisk}R)..."
+                    )
+                }
+                val arch = ensurePackedMinuteForSymbol(lsSym)
+                val symHourly = ensureHourlyForSymbol(lsSym, arch)
+                val legs = withContext(Dispatchers.Default) {
+                    com.btcusdt.lab.engine.LiquiditySweepEngine.simulateLegs(symHourly, arch, lsCfg)
+                }
+                val (pos, openCnt) = TradeAccounting.groupPositions(legs)
+                val stats = TradeAccounting.computeStats(pos, openPositions = openCnt)
+                val rawPine = runCatching { loader.loadPineAssetContent("strategies/Liquidity-Sweep-Breakout.pine") }.getOrDefault("")
+                val pine = com.btcusdt.lab.engine.LiquiditySweepEngine.encodeConfigComment(lsSym, lsCfg) + "\n" + rawPine
+                val label = "Liq Sweep ${lsSym.symbol} ${lsCfg.timeframeMinutes}m ${lsCfg.rewardRisk}R"
+                val newAtt = ChartScriptAttachment(
+                    id = attId,
+                    name = label,
+                    subtitle = "${stats.closedPositions} trades • PF ${"%.2f".format(stats.profitFactor)}",
+                    kind = "strategy",
+                    pineCode = pine,
+                    visible = true,
+                    showStats = true,
+                    showBoxes = false,
+                    isMatrixPreset = true,
+                    positions = pos,
+                    openLegs = legs.filter { !it.isClosed },
+                    stats = stats
+                )
+                val nextScripts = _uiState.value.chartScripts
+                    .filterNot { it.id == attId }
+                    .map { if (!keepOthersVisible && it.kind == "strategy") it.copy(visible = false) else it } + newAtt
+                syncStateFromVisibleScripts(nextScripts, _uiState.value, primaryScriptOverride = newAtt, resetZones = true)
+                _uiState.update {
+                    it.copy(
+                        activeSymbol = lsSym,
+                        isRunningStrategy = false,
+                        strategyRunProgress = 1f,
+                        pinePlots = emptyList(),
+                        strategyRunMessage = "Active: $label (${pos.size} trades)"
+                    )
+                }
+            }
+
             when {
                 rawOption.startsWith("tpl:") -> {
                     val id = rawOption.removePrefix("tpl:")
@@ -5213,8 +6542,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 rawOption.startsWith("chart:") -> {
                     val id = rawOption.removePrefix("chart:")
                     val target = _uiState.value.chartScripts.firstOrNull { it.id == id } ?: return@launch
+                    val decodedLs = com.btcusdt.lab.engine.LiquiditySweepEngine.decodeConfigComment(target.pineCode)
                     if (target.template != null) {
                         activateFourZoneTemplate(target.template)
+                    } else if (target.id.startsWith("liq_sweep_") || decodedLs != null) {
+                        val lsSym = decodedLs?.first ?: when {
+                            target.id.contains("NAS100") || target.name.contains("NAS100") -> MarketSymbol.NAS100
+                            target.id.contains("XAUUSD") || target.name.contains("XAUUSD") -> MarketSymbol.XAUUSD
+                            target.id.contains("BTCUSDT") || target.name.contains("BTCUSDT") -> MarketSymbol.BTCUSDT
+                            else -> _uiState.value.liquiditySweepSymbol
+                        }
+                        val lsCfg = decodedLs?.second ?: _uiState.value.liquiditySweepConfig
+                        activateLiquiditySweepScript(target.id, lsSym, lsCfg)
                     } else {
                         val mParams = target.matrixParams.ifEmpty { NoWickMatrixEngine.parsePresetParamsFromPine(target.pineCode) }
                         if (mParams.isNotEmpty()) {
@@ -5230,7 +6569,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val code = loader.loadPineAssetContent(asset.assetPath)
                     val attId = "asset_${asset.fileName}"
                     val mParams = NoWickMatrixEngine.parsePresetParamsFromPine(code)
-                    if (mParams.isNotEmpty()) {
+                    if (fileName.contains("Liquidity-Sweep", ignoreCase = true) || code.contains("Liquidity Sweep Breakout Strategy")) {
+                        activateLiquiditySweepScript(attId, _uiState.value.liquiditySweepSymbol, _uiState.value.liquiditySweepConfig)
+                    } else if (mParams.isNotEmpty()) {
                         activateMatrixScript(attId, asset.title, code, mParams, null)
                     } else {
                         activateCustomPineVm(attId, asset.title, "${asset.fileName} • ${asset.version}", code, null)
@@ -5243,8 +6584,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.customScriptId == cid || it.id == "custom_$cid" || it.name == saved.name
                     }
                     val attId = existingAtt?.id ?: "custom_${saved.id}"
+                    val decodedLs = com.btcusdt.lab.engine.LiquiditySweepEngine.decodeConfigComment(saved.code)
                     val mParams = NoWickMatrixEngine.parsePresetParamsFromPine(saved.code)
-                    if (mParams.isNotEmpty()) {
+                    if (decodedLs != null) {
+                        activateLiquiditySweepScript(attId, decodedLs.first, decodedLs.second)
+                    } else if (mParams.isNotEmpty()) {
                         activateMatrixScript(attId, saved.name, saved.code, mParams, saved.id)
                     } else {
                         activateCustomPineVm(attId, saved.name, saved.subtitle, saved.code, saved.id)

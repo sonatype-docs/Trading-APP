@@ -1,0 +1,340 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/ MPL-2.0
+//@version=6
+strategy("Liquidity Sweep Breakout Strategy (1.5R)", overlay = true, initial_capital = 1000000, default_qty_type = strategy.fixed, default_qty_value = 1, pyramiding = 0, calc_on_order_fills = true)
+
+// --- Trade logic inputs ---
+strictInsideInput = input.bool(false, "Close strictly inside", group = "Trade logic", tooltip = "On: close must be strictly between the previous candle's low and high. Off: a close exactly on either boundary is allowed.")
+longsEnabledInput = input.bool(true, "Enable long setups", group = "Trade logic", tooltip = "Allow a low sweep to set up a long after the trigger candle's high breaks.")
+shortsEnabledInput = input.bool(true, "Enable short setups", group = "Trade logic", tooltip = "Allow a high sweep to set up a short after the trigger candle's low breaks.")
+minSweepTicksInput = input.int(0, "Minimum sweep beyond prior level (ticks)", minval = 0, maxval = 1000, group = "Trade logic", tooltip = "Require the wick to exceed the previous candle's high or low by at least this many minimum ticks. Zero accepts any strict exceedance.")
+entryModeInput = input.string("Stop order on wick break", "Entry confirmation", options = ["Stop order on wick break", "Wait for close beyond trigger"], group = "Trade logic", tooltip = "Stop order enters as soon as price breaks the trigger candle's high/low. Close mode waits for a candle close beyond that level, then enters at market.")
+rewardRiskInput = input.float(1.5, "Target reward / risk", minval = 0.1, maxval = 20.0, step = 0.1, group = "Trade logic", tooltip = "The fixed first-candle target is kept; the stop is recalculated so target reward equals this multiple of stop risk. Default is 1.5R.")
+pendingExpiryInput = input.int(0, "Cancel pending setup after bars (0 = never)", minval = 0, maxval = 500, group = "Trade logic", tooltip = "Cancel an unfilled entry after this many bars from the sweep candle. Zero keeps it pending until filled.")
+sizingModeInput = input.string("Fixed quantity", "Position sizing", options = ["Fixed quantity", "Risk per trade"], group = "Risk", tooltip = "Fixed quantity preserves the original strategy. Risk per trade calculates quantity from the planned entry and stop.")
+orderQuantityInput = input.float(1.0, "Fixed order quantity", minval = 0.001, step = 0.1, group = "Risk", tooltip = "Used only in Fixed quantity mode.")
+riskPerTradeInput = input.float(100.0, "Risk per trade (account currency)", minval = 0.01, step = 10.0, group = "Risk", tooltip = "Maximum planned loss at the initial stop before fill differences, gaps, slippage, or fees.")
+quantityStepInput = input.float(1.0, "Quantity increment", minval = 0.001, step = 0.001, group = "Risk", tooltip = "Risk-sized quantity is rounded down to this tradable increment. Use the symbol or broker's minimum quantity step.")
+pointValueFallbackInput = input.float(1.0, "Fallback point value", minval = 0.000001, step = 0.1, group = "Risk", tooltip = "Used only when the symbol feed has no valid syminfo.pointvalue. Verify the account-currency value of a 1.0 price move per unit.")
+moveStopToBreakEvenInput = input.bool(false, "Move stop to break-even", group = "Risk", tooltip = "When enabled, move the protective stop to the actual entry price after price reaches the selected R multiple. The stop stays at break-even for the rest of that trade.")
+breakEvenTriggerRInput = input.float(1.0, "Break-even trigger (R)", minval = 0.1, maxval = 20.0, step = 0.1, group = "Risk", tooltip = "How many initial risk units in open profit are required before the stop moves to entry. Example: 1.0 means +1R.")
+enableTrailingStopInput = input.bool(false, "Enable trailing stop", group = "Risk", tooltip = "Start trailing after the selected R threshold. The stop follows the best favorable price by the configured price distance and only tightens.")
+trailStartRInput = input.float(1.0, "Start trailing after (R)", minval = 0.1, maxval = 20.0, step = 0.1, group = "Risk", tooltip = "Open profit in initial risk units required before trailing begins.")
+trailingDistanceInput = input.float(1.0, "Trailing distance (price units)", minval = 0.000001, step = 0.1, group = "Risk", tooltip = "Distance behind the best favorable price, measured in chart price units, not R or account currency.")
+
+// --- Optional trend filter: last confirmed higher-timeframe candle ---
+useTrendFilterInput = input.bool(false, "Require higher-timeframe EMA trend", group = "Trend filter", tooltip = "Allow longs only above the confirmed higher-timeframe EMA and shorts only below it. Off preserves the unfiltered strategy.")
+trendTimeframeInput = input.timeframe("60", "Trend timeframe", group = "Trend filter", tooltip = "Default is 1 hour for a 15-minute chart. Select a timeframe higher than the chart timeframe.")
+trendEmaLengthInput = input.int(50, "Trend EMA length", minval = 2, maxval = 300, group = "Trend filter", tooltip = "EMA calculated on the trend timeframe. Default is 50 hourly candles.")
+showTrendEmaInput = input.bool(true, "Show selected-timeframe EMA", group = "Trend filter", tooltip = "Plot the confirmed EMA from the selected trend timeframe on the active chart, such as the 15-minute chart.")
+
+// --- Visual inputs ---
+showTriggerMarkersInput = input.bool(true, "Show sweep trigger markers", group = "Visuals", tooltip = "Place an S or L label on each accepted sweep trigger candle.")
+colorTriggerCandlesInput = input.bool(true, "Color sweep trigger candles", group = "Visuals", tooltip = "Recolor accepted high-sweep short and low-sweep long trigger candles.")
+showEntryMarkersInput = input.bool(true, "Show filled-entry markers", group = "Visuals", tooltip = "Show entries, including trades that open and close within one chart bar.")
+showBlockedSweepInput = input.bool(true, "Show blocked sweep reasons", group = "Visuals", tooltip = "Label valid sweep candidates rejected by a disabled side, HTF trend, open position, unresolved pending setup, or same-bar round trip.")
+showPendingLevelInput = input.bool(true, "Show pending breakout level", group = "Visuals", tooltip = "Plot the trigger candle's high/low while its entry is still waiting to fill.")
+showZonesInput = input.bool(true, "Show target and stop zones", group = "Visuals", tooltip = "Draw green target and red stop boxes only after an entry fills, then keep them through the exit.")
+zoneTransparencyInput = input.int(82, "Zone transparency", minval = 0, maxval = 100, group = "Visuals", tooltip = "Zero is opaque; 100 is fully transparent.")
+
+// --- Style inputs ---
+highSweepColorInput = input.color(#FF9800, "High-sweep short", group = "Style", tooltip = "Color for a high-sweep trigger and its short marker.")
+lowSweepColorInput = input.color(#00BCD4, "Low-sweep long", group = "Style", tooltip = "Color for a low-sweep trigger and its long marker.")
+trendEmaColorInput = input.color(#5b9cf6, "Selected-timeframe EMA", group = "Style", tooltip = "Color of the confirmed EMA from the selected trend timeframe plotted on the chart.")
+profitZoneColorInput = input.color(#089981, "Target zone", group = "Style", tooltip = "Green target area between entry and the first-candle target.")
+stopZoneColorInput = input.color(#f23645, "Stop zone", group = "Style", tooltip = "Red risk area between entry and the automatically adjusted stop.")
+
+// --- Size by the planned entry-to-stop loss; retain fixed sizing for baseline comparisons ---
+f_orderQty(float plannedEntry, float plannedStop) =>
+    float effectivePointValue = not na(syminfo.pointvalue) and syminfo.pointvalue > 0 ? syminfo.pointvalue : pointValueFallbackInput
+    float riskPerUnit = math.abs(plannedEntry - plannedStop) * effectivePointValue
+    float rawQty = riskPerUnit > 0 ? riskPerTradeInput / riskPerUnit : 0.0
+    sizingModeInput == "Fixed quantity" ? orderQuantityInput : math.floor(rawQty / quantityStepInput) * quantityStepInput
+
+// --- Immediate-previous-candle sweep detection ---
+bool hasPrevious = not na(high[1]) and not na(low[1])
+bool closesInsidePrevious = hasPrevious and (strictInsideInput ? close > low[1] and close < high[1] : close >= low[1] and close <= high[1])
+float sweepBuffer = minSweepTicksInput * syminfo.mintick
+bool takesPreviousHigh = hasPrevious and high > high[1] and high - high[1] >= sweepBuffer
+bool takesPreviousLow = hasPrevious and low < low[1] and low[1] - low >= sweepBuffer
+bool sweptHighOnly = barstate.isconfirmed and closesInsidePrevious and takesPreviousHigh and not takesPreviousLow
+bool sweptLowOnly = barstate.isconfirmed and closesInsidePrevious and takesPreviousLow and not takesPreviousHigh
+bool shortSweep = sweptHighOnly and low > low[1]
+bool longSweep = sweptLowOnly and high < high[1]
+
+[confirmedTrendClose, confirmedTrendEma] = request.security(syminfo.tickerid, trendTimeframeInput, [close[1], ta.ema(close, trendEmaLengthInput)[1]], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_on)
+bool longTrendAllowed = not useTrendFilterInput or confirmedTrendClose > confirmedTrendEma
+bool shortTrendAllowed = not useTrendFilterInput or confirmedTrendClose < confirmedTrendEma
+
+// --- Single pending setup / single open trade state ---
+var bool setupPending = false
+var bool pendingIsLong = false
+var bool entryOrderSubmitted = false
+var float setupTarget = na
+var float setupTrigger = na
+var int setupSignalBar = na
+var box targetBox = na
+var box stopBox = na
+var int lastClosedTrades = 0
+var bool breakEvenTriggered = false
+var float favorableExtreme = na
+
+bool closedThisCalc = strategy.closedtrades > lastClosedTrades
+int latestClosedEntryBar = strategy.closedtrades > 0 ? strategy.closedtrades.entry_bar_index(strategy.closedtrades - 1) : na
+bool sameBarRoundTrip = closedThisCalc and not na(latestClosedEntryBar) and latestClosedEntryBar == bar_index
+if closedThisCalc
+    if showEntryMarkersInput
+        for tradeNumber = lastClosedTrades to strategy.closedtrades - 1
+            int entryBar = strategy.closedtrades.entry_bar_index(tradeNumber)
+            float entryPrice = strategy.closedtrades.entry_price(tradeNumber)
+            bool closedLong = strategy.closedtrades.entry_id(tradeNumber) == "Long"
+            label.new(entryBar, entryPrice, closedLong ? "BUY" : "SELL", xloc = xloc.bar_index, yloc = yloc.price, style = closedLong ? label.style_label_up : label.style_label_down, color = closedLong ? #089981 : #f23645, textcolor = color.white, size = size.tiny)
+    lastClosedTrades := strategy.closedtrades
+    breakEvenTriggered := false
+    favorableExtreme := na
+    setupPending := false
+    entryOrderSubmitted := false
+    setupTarget := na
+    setupTrigger := na
+    setupSignalBar := na
+    if not na(targetBox)
+        box.set_right(targetBox, bar_index + 1)
+    if not na(stopBox)
+        box.set_right(stopBox, bar_index + 1)
+    targetBox := na
+    stopBox := na
+
+if strategy.position_size != 0
+    setupPending := false
+    entryOrderSubmitted := false
+
+bool pendingExpired = setupPending and strategy.position_size == 0 and pendingExpiryInput > 0 and not na(setupSignalBar) and bar_index - setupSignalBar > pendingExpiryInput
+if pendingExpired
+    if entryOrderSubmitted
+        if pendingIsLong
+            strategy.cancel("Long")
+            strategy.cancel("Long TP/SL")
+        else
+            strategy.cancel("Short")
+            strategy.cancel("Short TP/SL")
+    setupPending := false
+    entryOrderSubmitted := false
+    setupTarget := na
+    setupTrigger := na
+    setupSignalBar := na
+
+// --- Replace an older unfilled setup when a newer valid sweep forms ---
+bool replacementShort = barstate.isconfirmed and setupPending and strategy.position_size == 0 and not closedThisCalc and not pendingExpired and shortsEnabledInput and shortSweep and shortTrendAllowed
+bool replacementLong = barstate.isconfirmed and setupPending and strategy.position_size == 0 and not closedThisCalc and not pendingExpired and longsEnabledInput and longSweep and longTrendAllowed
+bool replacePendingSetup = replacementShort or replacementLong
+if replacePendingSetup
+    if entryOrderSubmitted
+        if pendingIsLong
+            strategy.cancel("Long")
+            strategy.cancel("Long TP/SL")
+        else
+            strategy.cancel("Short")
+            strategy.cancel("Short TP/SL")
+    setupPending := false
+    entryOrderSubmitted := false
+    setupTarget := na
+    setupTrigger := na
+    setupSignalBar := na
+
+// --- Optional close-confirmed breakout entries ---
+if barstate.isconfirmed and setupPending and not entryOrderSubmitted and not pendingExpired and strategy.position_size == 0 and entryModeInput == "Wait for close beyond trigger"
+    if pendingIsLong and close > setupTrigger
+        if close < setupTarget
+            float plannedStop = close - (setupTarget - close) / rewardRiskInput
+            float plannedQty = f_orderQty(close, plannedStop)
+            if plannedQty > 0
+                strategy.entry("Long", strategy.long, qty = plannedQty, comment = "Close above sweep candle high")
+                strategy.exit("Long TP/SL", from_entry = "Long", stop = plannedStop, limit = setupTarget)
+                entryOrderSubmitted := true
+            else
+                setupPending := false
+                setupTarget := na
+                setupTrigger := na
+                setupSignalBar := na
+        else
+            setupPending := false
+            setupTarget := na
+            setupTrigger := na
+            setupSignalBar := na
+    if not pendingIsLong and close < setupTrigger
+        if close > setupTarget
+            float plannedStop = close + (close - setupTarget) / rewardRiskInput
+            float plannedQty = f_orderQty(close, plannedStop)
+            if plannedQty > 0
+                strategy.entry("Short", strategy.short, qty = plannedQty, comment = "Close below sweep candle low")
+                strategy.exit("Short TP/SL", from_entry = "Short", stop = plannedStop, limit = setupTarget)
+                entryOrderSubmitted := true
+            else
+                setupPending := false
+                setupTarget := na
+                setupTrigger := na
+                setupSignalBar := na
+        else
+            setupPending := false
+            setupTarget := na
+            setupTrigger := na
+            setupSignalBar := na
+
+// --- Arm a fresh sweep only when flat and without another pending setup ---
+bool canArmSetup = barstate.isconfirmed and strategy.position_size == 0 and not setupPending and not sameBarRoundTrip
+bool acceptedShort = canArmSetup and shortsEnabledInput and shortSweep and shortTrendAllowed
+bool acceptedLong = canArmSetup and longsEnabledInput and longSweep and longTrendAllowed
+
+bool blockedShortBySide = shortSweep and not shortsEnabledInput
+bool blockedLongBySide = longSweep and not longsEnabledInput
+bool blockedShortByTrend = shortSweep and shortsEnabledInput and not shortTrendAllowed
+bool blockedLongByTrend = longSweep and longsEnabledInput and not longTrendAllowed
+bool blockedShortByPosition = shortSweep and shortsEnabledInput and shortTrendAllowed and strategy.position_size != 0
+bool blockedLongByPosition = longSweep and longsEnabledInput and longTrendAllowed and strategy.position_size != 0
+bool blockedShortByPending = shortSweep and shortsEnabledInput and shortTrendAllowed and strategy.position_size == 0 and setupPending and not replacementShort
+bool blockedLongByPending = longSweep and longsEnabledInput and longTrendAllowed and strategy.position_size == 0 and setupPending and not replacementLong
+bool blockedShortBySameBarTrade = shortSweep and shortsEnabledInput and shortTrendAllowed and strategy.position_size == 0 and sameBarRoundTrip
+bool blockedLongBySameBarTrade = longSweep and longsEnabledInput and longTrendAllowed and strategy.position_size == 0 and sameBarRoundTrip
+
+if acceptedShort
+    breakEvenTriggered := false
+    favorableExtreme := na
+    float entryTrigger = low
+    float targetPrice = low[1]
+    float rewardDistance = entryTrigger - targetPrice
+    if rewardDistance > 0
+        setupPending := true
+        pendingIsLong := false
+        entryOrderSubmitted := false
+        setupTarget := targetPrice
+        setupTrigger := entryTrigger
+        setupSignalBar := bar_index
+        if entryModeInput == "Stop order on wick break"
+            float initialStop = entryTrigger + rewardDistance / rewardRiskInput
+            float plannedQty = f_orderQty(entryTrigger, initialStop)
+            if plannedQty > 0
+                strategy.entry("Short", strategy.short, qty = plannedQty, stop = entryTrigger, comment = "Break of high-sweep candle low")
+                strategy.exit("Short TP/SL", from_entry = "Short", stop = initialStop, limit = targetPrice)
+                entryOrderSubmitted := true
+            else
+                setupPending := false
+                setupTarget := na
+                setupTrigger := na
+                setupSignalBar := na
+
+if acceptedLong
+    breakEvenTriggered := false
+    favorableExtreme := na
+    float entryTrigger = high
+    float targetPrice = high[1]
+    float rewardDistance = targetPrice - entryTrigger
+    if rewardDistance > 0
+        setupPending := true
+        pendingIsLong := true
+        entryOrderSubmitted := false
+        setupTarget := targetPrice
+        setupTrigger := entryTrigger
+        setupSignalBar := bar_index
+        if entryModeInput == "Stop order on wick break"
+            float initialStop = entryTrigger - rewardDistance / rewardRiskInput
+            float plannedQty = f_orderQty(entryTrigger, initialStop)
+            if plannedQty > 0
+                strategy.entry("Long", strategy.long, qty = plannedQty, stop = entryTrigger, comment = "Break of low-sweep candle high")
+                strategy.exit("Long TP/SL", from_entry = "Long", stop = initialStop, limit = targetPrice)
+                entryOrderSubmitted := true
+            else
+                setupPending := false
+                setupTarget := na
+                setupTrigger := na
+                setupSignalBar := na
+
+// --- Recalculate the stop from the actual fill; keep the first-candle target fixed ---
+if strategy.position_size > 0 and not na(setupTarget)
+    float actualEntry = strategy.position_avg_price
+    if setupTarget > actualEntry
+        float initialStop = actualEntry - (setupTarget - actualEntry) / rewardRiskInput
+        float initialRisk = actualEntry - initialStop
+        int openEntryBar = strategy.opentrades.entry_bar_index(0)
+        if na(favorableExtreme) or bar_index <= openEntryBar
+            favorableExtreme := actualEntry
+        else
+            favorableExtreme := math.max(favorableExtreme, high)
+        bool breakEvenReached = moveStopToBreakEvenInput and not breakEvenTriggered and bar_index > openEntryBar and high >= actualEntry + initialRisk * breakEvenTriggerRInput
+        if breakEvenReached
+            breakEvenTriggered := true
+        float actualStop = initialStop
+        if moveStopToBreakEvenInput and breakEvenTriggered
+            actualStop := math.max(actualStop, actualEntry)
+        bool longTrailActive = enableTrailingStopInput and bar_index > openEntryBar and favorableExtreme >= actualEntry + initialRisk * trailStartRInput
+        if longTrailActive
+            float longTrailCandidate = math.min(favorableExtreme - trailingDistanceInput, setupTarget - syminfo.mintick)
+            actualStop := math.max(actualStop, longTrailCandidate)
+        strategy.exit("Long TP/SL", from_entry = "Long", stop = actualStop, limit = setupTarget)
+        if showZonesInput and na(targetBox) and na(stopBox)
+            targetBox := box.new(left = bar_index, top = setupTarget, right = bar_index + 1, bottom = actualEntry, xloc = xloc.bar_index, border_color = color.new(profitZoneColorInput, 100), bgcolor = color.new(profitZoneColorInput, zoneTransparencyInput), text = "TARGET", text_color = profitZoneColorInput, text_size = size.tiny)
+            stopBox := box.new(left = bar_index, top = actualEntry, right = bar_index + 1, bottom = actualStop, xloc = xloc.bar_index, border_color = color.new(stopZoneColorInput, 100), bgcolor = color.new(stopZoneColorInput, zoneTransparencyInput), text = "STOP", text_color = stopZoneColorInput, text_size = size.tiny)
+        if showZonesInput and not na(targetBox) and not na(stopBox)
+            box.set_top(targetBox, setupTarget)
+            box.set_bottom(targetBox, actualEntry)
+            box.set_top(stopBox, actualEntry)
+            box.set_bottom(stopBox, actualStop)
+    else
+        strategy.close("Long", comment = "Target no longer above entry")
+
+if strategy.position_size < 0 and not na(setupTarget)
+    float actualEntry = strategy.position_avg_price
+    if setupTarget < actualEntry
+        float initialStop = actualEntry + (actualEntry - setupTarget) / rewardRiskInput
+        float initialRisk = initialStop - actualEntry
+        int openEntryBar = strategy.opentrades.entry_bar_index(0)
+        if na(favorableExtreme) or bar_index <= openEntryBar
+            favorableExtreme := actualEntry
+        else
+            favorableExtreme := math.min(favorableExtreme, low)
+        bool breakEvenReached = moveStopToBreakEvenInput and not breakEvenTriggered and bar_index > openEntryBar and low <= actualEntry - initialRisk * breakEvenTriggerRInput
+        if breakEvenReached
+            breakEvenTriggered := true
+        float actualStop = initialStop
+        if moveStopToBreakEvenInput and breakEvenTriggered
+            actualStop := math.min(actualStop, actualEntry)
+        bool shortTrailActive = enableTrailingStopInput and bar_index > openEntryBar and favorableExtreme <= actualEntry - initialRisk * trailStartRInput
+        if shortTrailActive
+            float shortTrailCandidate = math.max(favorableExtreme + trailingDistanceInput, setupTarget + syminfo.mintick)
+            actualStop := math.min(actualStop, shortTrailCandidate)
+        strategy.exit("Short TP/SL", from_entry = "Short", stop = actualStop, limit = setupTarget)
+        if showZonesInput and na(targetBox) and na(stopBox)
+            targetBox := box.new(left = bar_index, top = actualEntry, right = bar_index + 1, bottom = setupTarget, xloc = xloc.bar_index, border_color = color.new(profitZoneColorInput, 100), bgcolor = color.new(profitZoneColorInput, zoneTransparencyInput), text = "TARGET", text_color = profitZoneColorInput, text_size = size.tiny)
+            stopBox := box.new(left = bar_index, top = actualStop, right = bar_index + 1, bottom = actualEntry, xloc = xloc.bar_index, border_color = color.new(stopZoneColorInput, 100), bgcolor = color.new(stopZoneColorInput, zoneTransparencyInput), text = "STOP", text_color = stopZoneColorInput, text_size = size.tiny)
+        if showZonesInput and not na(targetBox) and not na(stopBox)
+            box.set_top(targetBox, actualEntry)
+            box.set_bottom(targetBox, setupTarget)
+            box.set_top(stopBox, actualStop)
+            box.set_bottom(stopBox, actualEntry)
+    else
+        strategy.close("Short", comment = "Target no longer below entry")
+
+// --- Trade visuals ---
+if not closedThisCalc
+    if not na(targetBox)
+        box.set_right(targetBox, bar_index + 1)
+    if not na(stopBox)
+        box.set_right(stopBox, bar_index + 1)
+
+bool longEntryFilled = strategy.position_size > 0 and strategy.position_size[1] <= 0
+bool shortEntryFilled = strategy.position_size < 0 and strategy.position_size[1] >= 0
+plot(showPendingLevelInput and setupPending and strategy.position_size == 0 ? setupTrigger : na, title = "Pending breakout level", color = pendingIsLong ? lowSweepColorInput : highSweepColorInput, linewidth = 2, style = plot.style_linebr)
+plot(showTrendEmaInput ? confirmedTrendEma : na, title = "Selected timeframe EMA", color = trendEmaColorInput, linewidth = 2, style = plot.style_line)
+plotshape(showTriggerMarkersInput and acceptedShort, title = "High-sweep short trigger", style = shape.labeldown, location = location.abovebar, color = highSweepColorInput, text = "S", textcolor = color.white, size = size.small)
+plotshape(showTriggerMarkersInput and acceptedLong, title = "Low-sweep long trigger", style = shape.labelup, location = location.belowbar, color = lowSweepColorInput, text = "L", textcolor = color.white, size = size.small)
+plotshape(showBlockedSweepInput and blockedShortBySide, title = "Short sweep blocked: side off", style = shape.labeldown, location = location.abovebar, color = #666666, text = "OFF", textcolor = color.white, size = size.tiny)
+plotshape(showBlockedSweepInput and blockedLongBySide, title = "Long sweep blocked: side off", style = shape.labelup, location = location.belowbar, color = #666666, text = "OFF", textcolor = color.white, size = size.tiny)
+plotshape(showBlockedSweepInput and blockedShortByTrend, title = "Short sweep blocked: HTF trend", style = shape.labeldown, location = location.abovebar, color = #f23645, text = "HTF", textcolor = color.white, size = size.tiny)
+plotshape(showBlockedSweepInput and blockedLongByTrend, title = "Long sweep blocked: HTF trend", style = shape.labelup, location = location.belowbar, color = #f23645, text = "HTF", textcolor = color.white, size = size.tiny)
+plotshape(showBlockedSweepInput and blockedShortByPosition, title = "Short sweep blocked: position open", style = shape.labeldown, location = location.abovebar, color = #808080, text = "OPEN", textcolor = color.white, size = size.tiny)
+plotshape(showBlockedSweepInput and blockedLongByPosition, title = "Long sweep blocked: position open", style = shape.labelup, location = location.belowbar, color = #808080, text = "OPEN", textcolor = color.white, size = size.tiny)
+plotshape(showBlockedSweepInput and blockedShortByPending, title = "Short sweep blocked: pending order", style = shape.labeldown, location = location.abovebar, color = #f5a623, text = "PEND", textcolor = color.white, size = size.tiny)
+plotshape(showBlockedSweepInput and blockedLongByPending, title = "Long sweep blocked: pending order", style = shape.labelup, location = location.belowbar, color = #f5a623, text = "PEND", textcolor = color.white, size = size.tiny)
+plotshape(showBlockedSweepInput and blockedShortBySameBarTrade, title = "Short sweep blocked: same-bar round trip", style = shape.labeldown, location = location.abovebar, color = #5b9cf6, text = "EXIT", textcolor = color.white, size = size.tiny)
+plotshape(showBlockedSweepInput and blockedLongBySameBarTrade, title = "Long sweep blocked: same-bar round trip", style = shape.labelup, location = location.belowbar, color = #5b9cf6, text = "EXIT", textcolor = color.white, size = size.tiny)
+plotshape(showEntryMarkersInput and longEntryFilled, title = "Long entry filled", style = shape.triangleup, location = location.belowbar, color = #089981, text = "BUY", textcolor = color.white, size = size.tiny)
+plotshape(showEntryMarkersInput and shortEntryFilled, title = "Short entry filled", style = shape.triangledown, location = location.abovebar, color = #f23645, text = "SELL", textcolor = color.white, size = size.tiny)
+barcolor(colorTriggerCandlesInput ? acceptedShort ? highSweepColorInput : acceptedLong ? lowSweepColorInput : na : na, title = "Sweep trigger candle")

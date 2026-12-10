@@ -894,6 +894,15 @@ fun MarketChartScreen(
             }
             HorizontalDivider(color = lab.warningAmber.copy(alpha = 0.55f), thickness = 1.dp)
         }
+        if (!state.isChartFullscreen) {
+            com.btcusdt.lab.ui.components.NoTradeWindowBanner(
+                autoStatus = state.mt5AutoStatus,
+                perfExcludedHours = state.perfExcludedHours,
+                perfExcludedWeekdays = state.perfExcludedWeekdays,
+                excludeWeekends = state.excludeWeekends,
+                onClick = { showHeartbeatDialog = true }
+            )
+        }
 
         // 2. Full-bleed Vela Interactive Chart Stage
         BoxWithConstraints(
@@ -2301,7 +2310,7 @@ fun MarketChartScreen(
                         drawCircle(Color.Black.copy(alpha = 0.75f), radius = if (isFocused) 6.dp.toPx() else 4.dp.toPx(), center = Offset(xExit, yExit))
                         drawCircle(tradeCol, radius = if (isFocused) 6.dp.toPx() else 4.dp.toPx(), center = Offset(xExit, yExit), style = Stroke(width = 2.2f))
 
-                        if (layers.showLabels && (isFocused || ((hasRrGeometry && (xBoxEnd - xEntry) > 26.dp.toPx()) || abs(xExit - xEntry) > 28f) && pillsDrawn < 14)) {
+                        if (layers.showLabels && (isFocused || ((hasRrGeometry && barW >= 5f && (xBoxEnd - xEntry) > 36.dp.toPx()) || abs(xExit - xEntry) > 40f) && pillsDrawn < 4)) {
                             pillsDrawn++
                             if (hasRrGeometry) {
                                 val sideTag = if (isBuySide) "BUY" else "SELL"
@@ -2917,6 +2926,24 @@ fun MarketChartScreen(
                                     }
                                 }
                             }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(5.dp),
+                            color = (if (state.layers.showLabels) lab.accentCyan else lab.panelElevated).copy(alpha = if (state.layers.showLabels) 0.18f else 0.88f),
+                            border = BorderStroke(1.dp, if (state.layers.showLabels) lab.accentCyan.copy(alpha = 0.65f) else lab.subtleBorder),
+                            modifier = Modifier
+                                .clickable { onUpdateLayers { it.copy(showLabels = !it.showLabels) } }
+                                .testTag("chart_labels_toggle")
+                        ) {
+                            Text(
+                                text = if (state.layers.showLabels) "Labels: ON" else "Labels: OFF",
+                                fontFamily = MonoFont,
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (state.layers.showLabels) lab.accentCyan else lab.textMuted,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
                         }
                     }
                 }

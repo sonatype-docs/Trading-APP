@@ -268,6 +268,24 @@ object PriceTouchNotifier {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getBoolean("price_touch_enabled", true)
 
+    val ALERTABLE_AUTO_KINDS = setOf(
+        "MARGIN_ARM", "PLACED", "PARTIAL_TP", "BE_MOVED", "CARRY_CLOSE", "CANCELLED",
+        "OCA_CANCEL", "NEWS_PAUSE", "NEWS_RESUME",
+        "DRY_PLACE", "DRY_PARTIAL", "DRY_BE", "DRY_CLOSE", "DRY_CANCEL",
+        "NW_PLAN", "NW_PLACED", "NW_BE", "DRY_NW",
+        "LS_PLACED", "LS_SL_TRAIL", "LS_SL_BE"
+    )
+
+    fun notifyAutoEvents(context: Context, events: List<com.btcusdt.lab.model.Mt5AutoEvent>) {
+        if (!isEnabled(context)) return
+        events.take(8).forEach { ev ->
+            if (ev.kind in ALERTABLE_AUTO_KINDS) {
+                val key = "${ev.timeIst}_${ev.kind}_${ev.message}"
+                notifyAutoEvent(context, key, "BTC Lab Auto • ${ev.kind}", ev.message)
+            }
+        }
+    }
+
     fun notifyAutoEvent(context: Context, eventKey: String, title: String, body: String) {
         if (!canPost(context)) return
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -290,10 +308,19 @@ object PriceTouchNotifier {
 
         fun fmtUsd(v: Double): String = if (v >= 0) "+$${"%.2f".format(v)}" else "-$${"%.2f".format(abs(v))}"
 
-        // 1. Open positions: +1.0R, +1.5R (BE Trigger), and SL moved to BE
+        // 1. Open positions: newly opened, +1.0R, +1.5R (BE Trigger), and SL moved to BE
         for (pos in snap.positions) {
             val isBuy = pos.type.contains("BUY", ignoreCase = true)
             val sl = pos.stopLoss ?: 0.0
+            val netUsd = pos.profit + pos.swap + pos.commission
+            if (pos.id !in prevOpen) {
+                notifyAutoEvent(
+                    context,
+                    "mt5_${pos.id}_opened",
+                    "🟢 ${pos.symbol} #${pos.id} Opened (${if (isBuy) "BUY" else "SELL"})",
+                    "${pos.volume} lots @ ${"%.2f".format(pos.openPrice)} • SL ${pos.stopLoss?.let { "%.2f".format(it) } ?: "—"} • TP ${pos.takeProfit?.let { "%.2f".format(it) } ?: "—"}"
+                )
+            }
             val rKey = "mt5_init_r_${pos.id}"
             var initR = prefs.getFloat(rKey, 0f).toDouble()
             val curDist = if (sl > 0.0) abs(pos.openPrice - sl) else 0.0
@@ -301,22 +328,22 @@ object PriceTouchNotifier {
                 initR = curDist
                 prefs.edit().putFloat(rKey, initR.toFloat()).apply()
             }
-            val netUsd = pos.profit + pos.swap + pos.commission
             if (initR > 1.0) {
                 val move = if (isBuy) pos.currentPrice - pos.openPrice else pos.openPrice - pos.currentPrice
                 val rMult = move / initR
+                if (rMult >= 1.0) {
+                    notifyAutoEvent(
+                        context,
+                        "mt5_${pos.id}_1_0R",
+                        "📈 ${pos.symbol} #${pos.id} hit +1.0R",
+                        "${if (isBuy) "BUY" else "SELL"} ${pos.volume} lots • Net ${fmtUsd(netUsd)} (${"%.2f".format(rMult)}R)"
+                    )
+                }
                 if (rMult >= 1.5) {
                     notifyAutoEvent(
                         context,
                         "mt5_${pos.id}_1_5R",
                         "🛡️ ${pos.symbol} #${pos.id} hit +1.5R (BE Trigger)",
-                        "${if (isBuy) "BUY" else "SELL"} ${pos.volume} lots • Net ${fmtUsd(netUsd)} (${"%.2f".format(rMult)}R)"
-                    )
-                } else if (rMult >= 1.0) {
-                    notifyAutoEvent(
-                        context,
-                        "mt5_${pos.id}_1_0R",
-                        "📈 ${pos.symbol} #${pos.id} hit +1.0R",
                         "${if (isBuy) "BUY" else "SELL"} ${pos.volume} lots • Net ${fmtUsd(netUsd)} (${"%.2f".format(rMult)}R)"
                     )
                 }

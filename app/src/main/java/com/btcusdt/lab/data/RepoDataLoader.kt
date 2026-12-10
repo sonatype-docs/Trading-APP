@@ -23,6 +23,9 @@ import com.btcusdt.lab.model.MarketSymbol
 import com.btcusdt.lab.model.MatrixHourRow
 import com.btcusdt.lab.model.MatrixMonthRow
 import com.btcusdt.lab.model.NoWickBenchmarkRecord
+import com.btcusdt.lab.model.PropFirmMaxLossMode
+import com.btcusdt.lab.model.PropFirmSimConfig
+import com.btcusdt.lab.model.PropFirmSizingBasis
 import com.btcusdt.lab.model.NoWickCandidateResult
 import com.btcusdt.lab.model.NoWickPeriodMetrics
 import com.btcusdt.lab.model.NoWickPresetParams
@@ -214,6 +217,107 @@ class RepoDataLoader(private val context: Context) {
             .putBoolean("mt5_allow_trading", cfg.allowTrading)
             .putInt("mt5_refresh_sec", cfg.autoRefreshSec)
             .apply()
+    }
+
+    fun saveExcludeWeekends(exclude: Boolean) {
+        prefs.edit().putBoolean("exclude_weekends_v1", exclude).apply()
+    }
+
+    fun loadExcludeWeekends(): Boolean = prefs.getBoolean("exclude_weekends_v1", false)
+
+    data class PerfTuningPrefs(
+        val excludedWeekdays: Set<String> = emptySet(),
+        val excludedHours: Set<Int> = emptySet(),
+        val skipNewsDays: Boolean = false,
+        val directionFilter: String = "BOTH"
+    )
+
+    fun savePerfTuning(tuning: PerfTuningPrefs) {
+        prefs.edit()
+            .putStringSet("perf_excl_weekdays_v1", tuning.excludedWeekdays)
+            .putString("perf_excl_hours_v1", tuning.excludedHours.sorted().joinToString(","))
+            .putBoolean("perf_skip_news_v1", tuning.skipNewsDays)
+            .putString("perf_dir_filter_v1", tuning.directionFilter)
+            .apply()
+    }
+
+    fun loadPerfTuning(): PerfTuningPrefs {
+        val days = prefs.getStringSet("perf_excl_weekdays_v1", emptySet())?.toSet() ?: emptySet()
+        val hrs = (prefs.getString("perf_excl_hours_v1", "") ?: "")
+            .split(",")
+            .mapNotNull { it.trim().toIntOrNull() }
+            .toSet()
+        val skipNews = prefs.getBoolean("perf_skip_news_v1", false)
+        val dir = prefs.getString("perf_dir_filter_v1", "BOTH") ?: "BOTH"
+        return PerfTuningPrefs(days, hrs, skipNews, dir)
+    }
+
+    fun savePropFirmConfig(cfg: PropFirmSimConfig) {
+        val o = JSONObject().apply {
+            put("presetId", cfg.presetId)
+            put("accountSize", cfg.accountSize)
+            put("phasesCount", cfg.phasesCount)
+            put("phase1TargetPct", cfg.phase1TargetPct)
+            put("phase2TargetPct", cfg.phase2TargetPct)
+            put("phase3TargetPct", cfg.phase3TargetPct)
+            put("maxLossPct", cfg.maxLossPct)
+            put("maxLossMode", cfg.maxLossMode.name)
+            put("dailyLossPct", cfg.dailyLossPct)
+            put("minTradingDays", cfg.minTradingDays)
+            put("maxTradingDays", cfg.maxTradingDays)
+            put("challengeFeeUsd", cfg.challengeFeeUsd)
+            put("refundFeeOnPass", cfg.refundFeeOnPass)
+            put("fundedTargetPayoutPct", cfg.fundedTargetPayoutPct)
+            put("profitSplitPct", cfg.profitSplitPct)
+            put("sizingBasis", cfg.sizingBasis.name)
+            put("riskPerTradePct", cfg.riskPerTradePct)
+            put("simulationsCount", cfg.simulationsCount)
+            put("seed", cfg.seed)
+            put("blockSize", cfg.blockSize)
+            put("runRiskSweep", cfg.runRiskSweep)
+            put("manualWinRatePct", cfg.manualWinRatePct)
+            put("manualAvgWinR", cfg.manualAvgWinR)
+            put("manualAvgLossR", cfg.manualAvgLossR)
+            put("manualTradesPerDay", cfg.manualTradesPerDay)
+        }
+        prefs.edit().putString("prop_firm_config_v1", o.toString()).apply()
+    }
+
+    fun loadPropFirmConfig(): PropFirmSimConfig {
+        val raw = prefs.getString("prop_firm_config_v1", null) ?: return PropFirmSimConfig()
+        return runCatching {
+            val o = JSONObject(raw)
+            val def = PropFirmSimConfig()
+            val mode = PropFirmMaxLossMode.entries.firstOrNull { it.name == o.optString("maxLossMode") } ?: def.maxLossMode
+            val basis = PropFirmSizingBasis.entries.firstOrNull { it.name == o.optString("sizingBasis") } ?: def.sizingBasis
+            def.copy(
+                presetId = o.optString("presetId", def.presetId),
+                accountSize = o.optDouble("accountSize", def.accountSize),
+                phasesCount = o.optInt("phasesCount", def.phasesCount),
+                phase1TargetPct = o.optDouble("phase1TargetPct", def.phase1TargetPct),
+                phase2TargetPct = o.optDouble("phase2TargetPct", def.phase2TargetPct),
+                phase3TargetPct = o.optDouble("phase3TargetPct", def.phase3TargetPct),
+                maxLossPct = o.optDouble("maxLossPct", def.maxLossPct),
+                maxLossMode = mode,
+                dailyLossPct = o.optDouble("dailyLossPct", def.dailyLossPct),
+                minTradingDays = o.optInt("minTradingDays", def.minTradingDays),
+                maxTradingDays = o.optInt("maxTradingDays", def.maxTradingDays),
+                challengeFeeUsd = o.optDouble("challengeFeeUsd", def.challengeFeeUsd),
+                refundFeeOnPass = o.optBoolean("refundFeeOnPass", def.refundFeeOnPass),
+                fundedTargetPayoutPct = o.optDouble("fundedTargetPayoutPct", def.fundedTargetPayoutPct),
+                profitSplitPct = o.optDouble("profitSplitPct", def.profitSplitPct),
+                sizingBasis = basis,
+                riskPerTradePct = o.optDouble("riskPerTradePct", def.riskPerTradePct),
+                simulationsCount = o.optInt("simulationsCount", def.simulationsCount),
+                seed = o.optLong("seed", def.seed),
+                blockSize = o.optInt("blockSize", def.blockSize),
+                runRiskSweep = o.optBoolean("runRiskSweep", def.runRiskSweep),
+                manualWinRatePct = o.optDouble("manualWinRatePct", def.manualWinRatePct),
+                manualAvgWinR = o.optDouble("manualAvgWinR", def.manualAvgWinR),
+                manualAvgLossR = o.optDouble("manualAvgLossR", def.manualAvgLossR),
+                manualTradesPerDay = o.optDouble("manualTradesPerDay", def.manualTradesPerDay)
+            )
+        }.getOrDefault(PropFirmSimConfig())
     }
 
     fun saveChartScriptsState(scripts: List<ChartScriptAttachment>) {
@@ -1101,8 +1205,11 @@ class RepoDataLoader(private val context: Context) {
 
     private fun packedMinuteFile(): File = File(context.filesDir, "archive_1m_packed_5y.bin")
     private fun xau5yPackedFile(): File = File(context.filesDir, "xauusd_1m_packed_5y.bin")
+    private fun nas1005yPackedFile(): File = File(context.filesDir, "nas100_1m_packed_5y.bin")
     @Volatile
     private var xau5yPackedArchive: PackedMinuteArchive? = null
+    @Volatile
+    private var nas1005yPackedArchive: PackedMinuteArchive? = null
 
     /**
      * Reads only the 24-byte header of `archive_1m_packed_5y.bin` (`Triple(count, firstMs, lastMs)`)
@@ -1123,6 +1230,49 @@ class RepoDataLoader(private val context: Context) {
     }
 
     fun readXau5yArchiveHeader(): Triple<Int, Long, Long>? = readPackedMinuteArchiveHeader(xau5yPackedFile())
+    fun readNas1005yArchiveHeader(): Triple<Int, Long, Long>? = readPackedMinuteArchiveHeader(nas1005yPackedFile())
+
+    /**
+     * Appends newly fetched 1-minute tail bars (`openTimeMs > disk.lastMs`) to the local 5Y packed
+     * archive for XAUUSD or NAS100 without gaps, matching BTC's seamless tail append behavior.
+     */
+    suspend fun appendTailToPackedArchive(
+        symbol: MarketSymbol,
+        tailBars: List<Candle>
+    ): PackedMinuteArchive? = withContext(Dispatchers.IO) {
+        val targetFile = when (symbol) {
+            MarketSymbol.XAUUSD -> xau5yPackedFile()
+            MarketSymbol.NAS100 -> nas1005yPackedFile()
+            else -> return@withContext null
+        }
+        val disk = when (symbol) {
+            MarketSymbol.XAUUSD -> xau5yPackedArchive ?: loadPackedMinuteBinary(targetFile)
+            MarketSymbol.NAS100 -> nas1005yPackedArchive ?: loadPackedMinuteBinary(targetFile)
+            else -> null
+        } ?: return@withContext null
+
+        val lastClose = disk.closeCents.lastOrNull()?.let { it / 100.0 } ?: 0.0
+        val cleanTail = tailBars.filter {
+            it.openTimeMs > disk.lastMs &&
+                it.low > 0.0 &&
+                it.high >= it.low &&
+                (lastClose <= 0.0 || (it.close / lastClose) in 0.74..1.35)
+        }
+            .sortedBy { it.openTimeMs }
+            .distinctBy { it.openTimeMs }
+        if (cleanTail.isEmpty()) return@withContext disk
+
+        val merged = PackedMinuteArchive(
+            disk.openMs + LongArray(cleanTail.size) { cleanTail[it].openTimeMs },
+            disk.openCents + IntArray(cleanTail.size) { kotlin.math.round(cleanTail[it].open * 100.0).toInt() },
+            disk.highCents + IntArray(cleanTail.size) { kotlin.math.round(cleanTail[it].high * 100.0).toInt() },
+            disk.lowCents + IntArray(cleanTail.size) { kotlin.math.round(cleanTail[it].low * 100.0).toInt() },
+            disk.closeCents + IntArray(cleanTail.size) { kotlin.math.round(cleanTail[it].close * 100.0).toInt() }
+        )
+        savePackedMinuteBinary(merged, targetFile)
+        if (symbol == MarketSymbol.XAUUSD) xau5yPackedArchive = merged else nas1005yPackedArchive = merged
+        merged
+    }
 
     private fun loadPackedMinuteBinary(file: File = packedMinuteFile()): PackedMinuteArchive? {
         if (!file.exists() || file.length() < 28L) return null
@@ -1176,60 +1326,144 @@ class RepoDataLoader(private val context: Context) {
      * Loads or downloads 5 years of XAUUSD 1-minute BID candles from Dukascopy (.bi5 LZMA)
      * and caches them as a compact PackedMinuteArchive binary on-device.
      */
+    suspend fun loadOrFetchNas1005YearArchive(
+        yearsBack: Int = 5,
+        forceRefresh: Boolean = false,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): PackedMinuteArchive = loadOrFetchDukascopy5YearArchive(
+        dukascopyCode = "USATECHIDXUSD",
+        displaySymbol = "NAS100",
+        targetFile = nas1005yPackedFile(),
+        getMem = { nas1005yPackedArchive },
+        setMem = { nas1005yPackedArchive = it },
+        yearsBack = yearsBack,
+        forceRefresh = forceRefresh,
+        onProgress = onProgress
+    )
+
     suspend fun loadOrFetchXauUsd5YearArchive(
+        yearsBack: Int = 5,
+        forceRefresh: Boolean = false,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): PackedMinuteArchive = loadOrFetchDukascopy5YearArchive(
+        dukascopyCode = "XAUUSD",
+        displaySymbol = "XAUUSD",
+        targetFile = xau5yPackedFile(),
+        getMem = { xau5yPackedArchive },
+        setMem = { xau5yPackedArchive = it },
+        yearsBack = yearsBack,
+        forceRefresh = forceRefresh,
+        onProgress = onProgress
+    )
+
+    private suspend fun loadOrFetchDukascopy5YearArchive(
+        dukascopyCode: String,
+        displaySymbol: String,
+        targetFile: File,
+        getMem: () -> PackedMinuteArchive?,
+        setMem: (PackedMinuteArchive) -> Unit,
         yearsBack: Int = 5,
         forceRefresh: Boolean = false,
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): PackedMinuteArchive = withContext(Dispatchers.IO) {
         val endDate = LocalDate.now(ZoneOffset.UTC)
         if (!forceRefresh) {
-            val mem = xau5yPackedArchive?.takeIf { it.size >= 500_000 }
-            val disk = mem ?: loadPackedMinuteBinary(xau5yPackedFile())?.takeIf { it.size >= 500_000 }
+            val mem = getMem()?.takeIf { it.size >= 500_000 }
+            val disk = mem ?: loadPackedMinuteBinary(targetFile)?.takeIf { it.size >= 500_000 }
             if (disk != null) {
-                val lastCachedDate = Instant.ofEpochMilli(disk.lastMs).atZone(ZoneOffset.UTC).toLocalDate()
-                if (!lastCachedDate.isBefore(endDate)) {
-                    xau5yPackedArchive = disk
-                    onProgress(1f, "Loaded ${disk.size} XAUUSD 1m bars from cache")
-                    return@withContext disk
+                // Self-heal any cross-symbol spike (e.g., 47K BTCUSDT tail accidentally appended to 28K NAS100)
+                var validLen = disk.size
+                for (i in 1 until disk.size) {
+                    val prevC = disk.closeCents[i - 1]
+                    val curC = disk.closeCents[i]
+                    if (prevC > 0 && curC > 0 && (curC > prevC * 1.35 || curC < prevC * 0.74)) {
+                        validLen = i
+                        break
+                    }
                 }
-                // Incrementally fetch only missing days from lastCachedDate..endDate
+                val cleanDisk = if (validLen < disk.size && validLen > 1000) {
+                    PackedMinuteArchive(
+                        disk.openMs.copyOf(validLen),
+                        disk.openCents.copyOf(validLen),
+                        disk.highCents.copyOf(validLen),
+                        disk.lowCents.copyOf(validLen),
+                        disk.closeCents.copyOf(validLen)
+                    ).also { savePackedMinuteBinary(it, targetFile) }
+                } else disk
+
+                // Check for any missing weekdays in the last 45 days (fixes Nov/Dec gaps) + up to endDate
+                val existingDays = HashSet<LocalDate>(64)
+                val scanStartMs = endDate.minusDays(45).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+                for (i in (cleanDisk.size - 1) downTo 0) {
+                    val ms = cleanDisk.openMs[i]
+                    if (ms < scanStartMs) break
+                    existingDays.add(Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate())
+                }
+                val lastCachedDate = Instant.ofEpochMilli(cleanDisk.lastMs).atZone(ZoneOffset.UTC).toLocalDate()
+                val gapScanStart = minOf(lastCachedDate, endDate.minusDays(45))
                 val missingDays = ArrayList<LocalDate>()
-                var d = lastCachedDate
+                var d = gapScanStart
                 while (!d.isAfter(endDate)) {
-                    if (d.dayOfWeek != java.time.DayOfWeek.SATURDAY) missingDays.add(d)
+                    if (d.dayOfWeek != java.time.DayOfWeek.SATURDAY && (!existingDays.contains(d) || !d.isBefore(lastCachedDate))) {
+                        missingDays.add(d)
+                    }
                     d = d.plusDays(1)
                 }
+                if (missingDays.isEmpty()) {
+                    setMem(cleanDisk)
+                    onProgress(1f, "Loaded ${cleanDisk.size} $displaySymbol 1m bars from cache")
+                    return@withContext cleanDisk
+                }
                 val newBars = ArrayList<Candle>()
+                var emptyBatches = 0
                 for (bStart in missingDays.indices step 6) {
                     val bEnd = minOf(bStart + 6, missingDays.size)
                     onProgress(
                         0.08f + (bStart.toFloat() / missingDays.size.coerceAtLeast(1)) * 0.4f,
-                        "Checking ${missingDays[bStart]}..${missingDays[bEnd - 1]} (${bStart}/${missingDays.size})..."
+                        "Syncing ${missingDays[bStart]}..${missingDays[bEnd - 1]} (${bStart}/${missingDays.size})..."
                     )
                     val batch = (bStart until bEnd).map { idx ->
-                        async { fetchSingleDukascopyDay("XAUUSD", missingDays[idx], timeoutMs = 3_500, maxAttempts = 1) }
+                        async { fetchSingleDukascopyDay(dukascopyCode, missingDays[idx], timeoutMs = 8_000, maxAttempts = 2) }
                     }.awaitAll()
                     val gotAny = batch.any { it.isNotEmpty() }
                     batch.forEach { newBars.addAll(it) }
-                    if (!gotAny) break // offline or rate-limited; use cached 1.4M+ archive immediately
+                    emptyBatches = if (gotAny) 0 else emptyBatches + 1
+                    if (emptyBatches >= 3) break
                 }
-                val tail = newBars.filter { it.openTimeMs > disk.lastMs }.sortedBy { it.openTimeMs }
-                if (tail.isNotEmpty()) {
-                    val merged = PackedMinuteArchive(
-                        disk.openMs + LongArray(tail.size) { tail[it].openTimeMs },
-                        disk.openCents + IntArray(tail.size) { kotlin.math.round(tail[it].open * 100.0).toInt() },
-                        disk.highCents + IntArray(tail.size) { kotlin.math.round(tail[it].high * 100.0).toInt() },
-                        disk.lowCents + IntArray(tail.size) { kotlin.math.round(tail[it].low * 100.0).toInt() },
-                        disk.closeCents + IntArray(tail.size) { kotlin.math.round(tail[it].close * 100.0).toInt() }
-                    )
-                    savePackedMinuteBinary(merged, xau5yPackedFile())
-                    xau5yPackedArchive = merged
-                    onProgress(1f, "Appended ${tail.size} new XAUUSD bars (total ${merged.size})")
+                if (newBars.isNotEmpty()) {
+                    // Merge & deduplicate by openMs
+                    val byMs = java.util.TreeMap<Long, IntArray>()
+                    for (i in 0 until cleanDisk.size) {
+                        byMs[cleanDisk.openMs[i]] = intArrayOf(
+                            cleanDisk.openCents[i], cleanDisk.highCents[i], cleanDisk.lowCents[i], cleanDisk.closeCents[i]
+                        )
+                    }
+                    for (c in newBars) {
+                        if (c.low > 0.0 && c.high >= c.low) {
+                            byMs[c.openTimeMs] = intArrayOf(
+                                kotlin.math.round(c.open * 100.0).toInt(),
+                                kotlin.math.round(c.high * 100.0).toInt(),
+                                kotlin.math.round(c.low * 100.0).toInt(),
+                                kotlin.math.round(c.close * 100.0).toInt()
+                            )
+                        }
+                    }
+                    val n = byMs.size
+                    val om = LongArray(n); val oc = IntArray(n); val hc = IntArray(n); val lc = IntArray(n); val cc = IntArray(n)
+                    var idx = 0
+                    for ((ms, ohlc) in byMs) {
+                        om[idx] = ms; oc[idx] = ohlc[0]; hc[idx] = ohlc[1]; lc[idx] = ohlc[2]; cc[idx] = ohlc[3]
+                        idx++
+                    }
+                    val merged = PackedMinuteArchive(om, oc, hc, lc, cc)
+                    savePackedMinuteBinary(merged, targetFile)
+                    setMem(merged)
+                    onProgress(1f, "Synced ${newBars.size} $displaySymbol bars (total ${merged.size})")
                     return@withContext merged
                 }
-                xau5yPackedArchive = disk
-                onProgress(1f, "Loaded ${disk.size} XAUUSD 1m bars from cache")
-                return@withContext disk
+                setMem(cleanDisk)
+                onProgress(1f, "Loaded ${cleanDisk.size} $displaySymbol 1m bars from cache")
+                return@withContext cleanDisk
             }
         }
 
@@ -1253,16 +1487,16 @@ class RepoDataLoader(private val context: Context) {
             val jobs = (startIdx until endIdx).map { idx ->
                 async {
                     val dayDate = days[idx]
-                    dayBuckets[idx] = fetchSingleDukascopyDay("XAUUSD", dayDate)
+                    dayBuckets[idx] = fetchSingleDukascopyDay(dukascopyCode, dayDate)
                 }
             }
             jobs.awaitAll()
             completed = endIdx
             val pct = completed.toFloat() / totalDays
-            onProgress(pct * 0.92f, "Downloading XAUUSD 1m: $completed / $totalDays days (${(pct * 100).toInt()}%)")
+            onProgress(pct * 0.92f, "Downloading $displaySymbol 1m: $completed / $totalDays days (${(pct * 100).toInt()}%)")
         }
 
-        onProgress(0.95f, "Packing XAUUSD 5-year 1m binary archive...")
+        onProgress(0.95f, "Packing $displaySymbol 5-year 1m binary archive...")
         var totalBars = 0
         for (b in dayBuckets) {
             if (b != null) totalBars += b.size
@@ -1297,10 +1531,10 @@ class RepoDataLoader(private val context: Context) {
             )
         }
         if (archive.size > 0) {
-            savePackedMinuteBinary(archive, xau5yPackedFile())
-            xau5yPackedArchive = archive
+            savePackedMinuteBinary(archive, targetFile)
+            setMem(archive)
         }
-        onProgress(1f, "Cached ${archive.size} XAUUSD 1m bars (${startDate} to ${endDate})")
+        onProgress(1f, "Cached ${archive.size} $displaySymbol 1m bars (${startDate} to ${endDate})")
         archive
     }
 
@@ -2463,8 +2697,8 @@ class RepoDataLoader(private val context: Context) {
     }
 
     fun loadCustomPineScripts(): List<SavedPineScript> {
-        val raw = prefs.getString("custom_pine_scripts_v1", null) ?: return emptyList()
-        return runCatching {
+        val raw = prefs.getString("custom_pine_scripts_v1", null)
+        val loaded = if (raw == null) emptyList() else runCatching {
             val arr = JSONArray(raw)
             (0 until arr.length()).map { i ->
                 val o = arr.getJSONObject(i)
@@ -2478,6 +2712,22 @@ class RepoDataLoader(private val context: Context) {
                 )
             }
         }.getOrDefault(emptyList())
+        if (loaded.any { it.id == "xau_a_zone" || it.name == "XAU-A ZONE" }) return loaded
+        val basePine = runCatching {
+            context.assets.open("Tokyo-London-Four-Zone-Partial.pine").bufferedReader().use { it.readText() }
+        }.getOrDefault("")
+        val xauAPine = basePine
+            .replace("strategy(\"Tokyo-London Fibonacci | Four Zone P05\", \"TL Four Zone P05\"", "strategy(\"XAU-A ZONE\", \"XAU-A\"")
+            .replace("var array<bool> researchEnabled = array.from(true, true, true, true)", "var array<bool> researchEnabled = array.from(true, false, false, false)")
+        val seeded = SavedPineScript(
+            id = "xau_a_zone",
+            name = "XAU-A ZONE",
+            kind = "strategy",
+            code = xauAPine,
+            subtitle = "XAUUSD Zone A BUY • 50% @ 1.0R • 1.5R BE",
+            createdAtMs = 1796905000000L
+        )
+        return loaded + seeded
     }
 
     fun saveCustomPineScripts(list: List<SavedPineScript>) {

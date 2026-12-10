@@ -5,6 +5,7 @@ import com.btcusdt.lab.model.Mt5AutoEvent
 import com.btcusdt.lab.model.Mt5AutoPlan
 import com.btcusdt.lab.model.Mt5AutoRunner
 import com.btcusdt.lab.model.Mt5AutoStatus
+import com.btcusdt.lab.model.Mt5RunnerZoneRule
 import com.btcusdt.lab.model.Mt5ParkedOrder
 import com.btcusdt.lab.model.Mt5BridgeHealth
 import com.btcusdt.lab.model.Mt5DealHistory
@@ -101,6 +102,19 @@ class MetaApiClient {
             val qBid = qObj?.optDouble("bid", 0.0)?.takeIf { it > 0.0 }
                 ?: positions.firstOrNull { it.symbol.equals(cfg.brokerSymbol, ignoreCase = true) }?.currentPrice
             val qAsk = qObj?.optDouble("ask", 0.0)?.takeIf { it > 0.0 } ?: qBid
+            val liveSpreads = buildMap<String, Double> {
+                root.optJSONObject("quotes")?.let { qs ->
+                    listOf("BTCUSD" to "BTCUSDT", "XAUUSD" to "XAUUSD", "NAS100" to "NAS100").forEach { (mt5Key, appKey) ->
+                        qs.optJSONObject(mt5Key)?.let { item ->
+                            val sp = item.optDouble("spreadPts", -1.0)
+                            val b = item.optDouble("bid", 0.0)
+                            val a = item.optDouble("ask", 0.0)
+                            val finalSp = if (sp >= 0.0) sp else if (b > 0.0 && a >= b) (a - b) else -1.0
+                            if (finalSp >= 0.0) put(appKey, (kotlin.math.round(finalSp * 100.0) / 100.0))
+                        }
+                    }
+                }
+            }
             return@withContext Mt5Snapshot(
                 account = account,
                 positions = positions,
@@ -109,7 +123,8 @@ class MetaApiClient {
                 lastSyncMs = System.currentTimeMillis(),
                 error = staleErr,
                 quoteBid = qBid,
-                quoteAsk = qAsk
+                quoteAsk = qAsk,
+                liveSpreads = liveSpreads
             )
         }
         if (cfg.token.isBlank() || cfg.accountId.isBlank()) {
@@ -403,16 +418,92 @@ class MetaApiClient {
                 )
             }
             val runArr = c.optJSONArray("runners") ?: JSONArray()
+            val parkFar = c.optBoolean("parkFarLimits", true)
+            val armPct = c.optDouble("limitArmPct", 0.5)
+            val beBufPts = c.optDouble("beBufferPts", 0.0)
+            val newsOn = c.optBoolean("newsBlackoutOn", false)
             val runners = (0 until runArr.length()).mapNotNull { i ->
                 val r = runArr.optJSONObject(i) ?: return@mapNotNull null
+                val rType = r.optString("strategyType", "FOUR_ZONE")
+                val rRisk = r.optDouble("riskUsd", c.optDouble("riskUsd", 7.5))
+                val sp = r.optJSONObject("strategySpec")
+                val zoneRules = mutableListOf<Mt5RunnerZoneRule>()
+                val rulesLines = mutableListOf<String>()
+                var parsedExclHours = emptySet<Int>()
+                var parsedExclDays = emptySet<String>()
+                if (sp != null) {
+                    val exclDaysArr = sp.optJSONArray("excludedWeekdays")
+                    val exclDays = if (exclDaysArr != null) (0 until exclDaysArr.length()).mapNotNull { j ->
+                        exclDaysArr.optString(j).takeIf { it.isNotBlank() }
+                    } else emptyList()
+                    val exclWknd = sp.optBoolean("excludeWeekends", true)
+                    val allDays = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+                    val exclSet = exclDays.map { it.take(3).lowercase() }.toMutableSet()
+                    if (exclWknd) { exclSet.add("sat"); exclSet.add("sun") }
+                    parsedExclDays = exclSet
+                    val activeDays = allDays.filter { it.take(3).lowercase() !in exclSet }
+                    val riskFmt = if (rRisk % 1.0 == 0.0) "$${rRisk.toInt()}" else "$${"%.2f".format(rRisk)}"
+                    val risk10x = if ((rRisk * 10) % 1.0 == 0.0) "$${(rRisk * 10).toInt()}" else "$${"%.2f".format(rRisk * 10)}"
+                    rulesLines += "Sizing: $riskFmt/trade ($5K MT5) → $risk10x (10x) • 0.01 lot floor"
+                    rulesLines += "Days: ${activeDays.joinToString(", ")} (Skip: ${if (exclSet.isEmpty()) "None" else allDays.filter { it.take(3).lowercase() in exclSet }.joinToString(", ")})"
+                    val exclHrsArr = sp.optJSONArray("excludedHours")
+                    val exclHrs = if (exclHrsArr != null) (0 until exclHrsArr.length()).map { j -> exclHrsArr.optInt(j, -1) }.filter { it in 0..23 }.sorted() else emptyList()
+                    parsedExclHours = exclHrs.toSet()
+                    if (exclHrs.isNotEmpty()) {
+                        rulesLines += "Skip Hours (IST): ${exclHrs.joinToString(", ") { h -> "%02d:00–%02d:00".format(h, (h + 1) % 24) }}"
+                    }
+
+                    if (rType == "FOUR_ZONE") {
+                        val zsArr = sp.optJSONArray("zoneSpecs")
+                        if (zsArr != null) {
+                            for (j in 0 until zsArr.length()) {
+                                val z = zsArr.optJSONObject(j) ?: continue
+                                zoneRules += Mt5RunnerZoneRule(
+                                    zone = z.optString("zone", ""),
+                                    isBuy = z.optBoolean("isBuy", true),
+                                    enabled = z.optBoolean("enabled", true),
+                                    entryRatio = z.optDouble("entryRatio", 0.0),
+                                    stopRatio = z.optDouble("stopRatio", 0.0),
+                                    targetRatio = z.optDouble("targetRatio", 0.0),
+                                    beRatio = z.optDouble("beRatio", 1.5),
+                                    partialPct = z.optDouble("partialPct", 0.0),
+                                    partialR = z.optDouble("partialR", 1.0),
+                                    bufferPoints = z.optDouble("bufferPoints", sp.optDouble("bufferPoints", 0.0))
+                                )
+                            }
+                        }
+                        rulesLines += "Session: 10:30–12:30 IST Gap • Arm 12:30 IST"
+                        rulesLines += "Expiries: Cancel pending & parked 04:30 IST • Carry close 12:30 IST"
+                        val parkTxt = if (parkFar) "Park >${armPct}% away" else "Park OFF"
+                        rulesLines += "Execution: OCA 1-at-a-time • $parkTxt • Same-bar BE guard • BE buf $beBufPts"
+                        rulesLines += "News Blackout: ${if (newsOn) "ON" else "OFF"} • Return side: LIMIT/STOP"
+                    } else {
+                        val inp = sp.optJSONObject("pineInputs")
+                        if (inp != null) {
+                            val keys = inp.keys()
+                            val pairs = mutableListOf<String>()
+                            while (keys.hasNext()) {
+                                val k = keys.next()
+                                pairs += "$k=${inp.opt(k)}"
+                            }
+                            if (pairs.isNotEmpty()) {
+                                rulesLines += "Inputs: ${pairs.joinToString(" • ")}"
+                            }
+                        }
+                    }
+                }
                 Mt5AutoRunner(
                     id = r.optString("id", ""),
                     name = r.optString("name", ""),
-                    strategyType = r.optString("strategyType", "FOUR_ZONE"),
+                    strategyType = rType,
                     enabled = r.optBoolean("enabled", true),
                     dryRun = r.optBoolean("dryRun", true),
-                    riskUsd = r.optDouble("riskUsd", 10.0),
-                    schedule = r.optString("schedule", "")
+                    riskUsd = rRisk,
+                    schedule = r.optString("schedule", ""),
+                    zoneRules = zoneRules,
+                    rulesLines = rulesLines,
+                    excludedHours = parsedExclHours,
+                    excludedWeekdays = parsedExclDays
                 )
             }
             Mt5AutoStatus(
@@ -535,6 +626,46 @@ class MetaApiClient {
             Mt5BridgeHealth(diagnostic = "Mac Bridge Offline — ${e.message ?: "unreachable"}")
         } finally {
             conn.disconnect()
+        }
+    }
+
+    suspend fun fetchBridgeCandles(
+        cfg: Mt5MetaApiConfig,
+        symbol: String,
+        stepMinutes: Int = 1,
+        limit: Int = 30_000
+    ): Result<List<com.btcusdt.lab.model.Candle>> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!cfg.useLocalBridge || cfg.localBridgeUrl.isBlank()) error("Bridge URL not configured")
+            val url = cfg.localBridgeUrl.trim().trimEnd('/')
+            val conn = (java.net.URL("$url/mt5/candles?symbol=$symbol&step=$stepMinutes&limit=$limit").openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8_000
+                readTimeout = 20_000
+                if (cfg.token.isNotBlank()) setRequestProperty("auth-token", cfg.token)
+            }
+            try {
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+                val body = stream.bufferedReader().readText()
+                if (code !in 200..299) error("HTTP $code: $body")
+                val arr = JSONObject(body).optJSONArray("bars") ?: JSONArray()
+                val out = ArrayList<com.btcusdt.lab.model.Candle>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val b = arr.optJSONObject(i) ?: continue
+                    val ts = b.optLong("openMs", 0L)
+                    val o = b.optDouble("open", 0.0)
+                    val h = b.optDouble("high", 0.0)
+                    val l = b.optDouble("low", 0.0)
+                    val c = b.optDouble("close", 0.0)
+                    if (ts > 0L && o > 0.0 && h >= l && l > 0.0) {
+                        out.add(com.btcusdt.lab.model.Candle(ts, o, h, l, c, b.optDouble("volume", 0.0), stepMinutes, false))
+                    }
+                }
+                out.sortedBy { it.openTimeMs }
+            } finally {
+                conn.disconnect()
+            }
         }
     }
 }

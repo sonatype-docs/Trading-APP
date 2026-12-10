@@ -1073,4 +1073,39 @@ object TradeAccounting {
             summary = summary
         )
     }
+
+    fun filterByPerfTuning(
+        positions: List<AccountedPosition>,
+        excludedWeekdays: Set<String> = emptySet(),
+        excludedHours: Set<Int> = emptySet(),
+        skipNewsDays: Boolean = false,
+        directionFilter: String = "BOTH"
+    ): List<AccountedPosition> {
+        if (excludedWeekdays.isEmpty() && excludedHours.isEmpty() && !skipNewsDays && directionFilter == "BOTH") {
+            return positions
+        }
+        val istZone = java.time.ZoneId.of("Asia/Kolkata")
+        return positions.filter { p ->
+            if (directionFilter != "BOTH" && p.side != directionFilter) return@filter false
+            val zdt = Instant.ofEpochMilli(p.entryMs).atZone(istZone)
+            if (excludedWeekdays.isNotEmpty()) {
+                val dayTag = when (zdt.dayOfWeek) {
+                    java.time.DayOfWeek.MONDAY -> "Mon"
+                    java.time.DayOfWeek.TUESDAY -> "Tue"
+                    java.time.DayOfWeek.WEDNESDAY -> "Wed"
+                    java.time.DayOfWeek.THURSDAY -> "Thu"
+                    java.time.DayOfWeek.FRIDAY -> "Fri"
+                    java.time.DayOfWeek.SATURDAY -> "Sat"
+                    java.time.DayOfWeek.SUNDAY -> "Sun"
+                }
+                if (dayTag in excludedWeekdays) return@filter false
+            }
+            if (excludedHours.isNotEmpty()) {
+                val hBucket = (zdt.hour / 2) * 2
+                if (hBucket in excludedHours) return@filter false
+            }
+            if (skipNewsDays && com.btcusdt.lab.engine.EconomicCalendar.isNewsDay(p.entryMs)) return@filter false
+            true
+        }
+    }
 }

@@ -5,6 +5,8 @@ import com.btcusdt.lab.model.CombinedPresetResult
 import com.btcusdt.lab.model.FourZoneMatrixConfig
 import com.btcusdt.lab.model.JournalEdgeComponents
 import com.btcusdt.lab.model.JournalEdgeScore
+import com.btcusdt.lab.model.LiquiditySweepCandidateResult
+import com.btcusdt.lab.model.LiquiditySweepMatrixConfig
 import com.btcusdt.lab.model.MatrixRunLogEntry
 import com.btcusdt.lab.model.MatrixScriptOption
 import com.btcusdt.lab.model.NoWickCandidateResult
@@ -68,6 +70,15 @@ class MatrixRunCache(private val context: Context) {
                 "${c.directionsRange}|${c.trailModesRange}|${c.beRange}|${c.sessionWindowsRange}|${c.weekdaysOnlyRange}|" +
                 "${c.dailyCapRange}|${c.pendExpiryBarsRange}|${c.minRiskAtrRange}|${c.maxRiskAtrRange}|" +
                 "${c.riskUsdt}|${c.commissionPercent}|${c.spreadPoints}|${c.budget}"
+            return sha16(raw)
+        }
+
+        fun signatureLiquiditySweep(symbol: String, archiveEndMs: Long, c: LiquiditySweepMatrixConfig): String {
+            val raw = "LIQ_SWEEP_V4|$symbol|$archiveEndMs|${c.startDate}|${c.endDate}|${c.timeframesRange}|${c.rrRange}|${c.strictInsideRange}|" +
+                "${c.entryModesRange}|${c.pendingExpiryRange}|${c.minSweepTicksRange}|${c.directionsRange}|${c.sizingModesRange}|" +
+                "${c.moveBeRange}|${c.beTriggerRRange}|${c.enableTrailRange}|${c.trailStartRRange}|${c.trailingDistRange}|" +
+                "${c.useTrendFilterRange}|${c.trendTimeframesRange}|${c.trendEmaLengthsRange}|${c.sessionFiltersRange}|${c.dailyMaxLossesRange}|" +
+                "${c.orderQuantity}|${c.riskPerTrade}|${c.quantityStep}|${c.useIntrabar1m}|${c.weekdaysOnly}|${c.tickSize}|${c.commissionPercent}|${c.spreadPoints}|${c.budget}"
             return sha16(raw)
         }
     }
@@ -197,6 +208,84 @@ class MatrixRunCache(private val context: Context) {
         if (!f.exists()) return null
         val arr = JSONObject(f.readText()).getJSONArray("results")
         (0 until arr.length()).map { decodeSweepCandidate(arr.getJSONObject(it)) }
+    }.getOrNull()
+
+    // --- Liquidity Sweep Cache ---
+    fun saveLiquiditySweepRun(
+        signature: String,
+        symbol: String,
+        combosCount: Int,
+        durationMs: Long,
+        results: List<LiquiditySweepCandidateResult>
+    ): List<MatrixRunLogEntry> {
+        val arr = JSONArray()
+        results.forEach { c ->
+            arr.put(
+                JSONObject()
+                    .put("rank", c.rank).put("name", c.name).put("tf", c.timeframeMinutes)
+                    .put("rr", c.rewardRisk).put("strict", c.strictInside).put("entryMode", c.entryMode)
+                    .put("expiry", c.pendingExpiry).put("ticks", c.minSweepTicks).put("dir", c.directionMode)
+                    .put("sizingMode", c.sizingMode).put("orderQty", c.orderQuantity).put("riskPerTrade", c.riskPerTrade)
+                    .put("moveBe", c.moveStopToBreakEven).put("beR", c.breakEvenTriggerR)
+                    .put("enTrail", c.enableTrailingStop).put("trStart", c.trailStartR).put("trDist", c.trailingDistance)
+                    .put("useTrend", c.useTrendFilter).put("trendTf", c.trendTimeframeMinutes).put("trendEma", c.trendEmaLength)
+                    .put("all", encodeSnap(c.all)).put("train", encodeSnap(c.train))
+                    .put("validation", encodeSnap(c.validation)).put("holdout", encodeSnap(c.holdout))
+            )
+        }
+        File(dir, "$signature.json").writeText(JSONObject().put("results", arr).toString())
+        val best = results.firstOrNull()
+        recordEntry(
+            MatrixRunLogEntry(
+                signature = signature,
+                scriptKind = MatrixScriptOption.LIQUIDITY_SWEEP,
+                symbol = symbol,
+                timestampIst = IST_FMT.format(Instant.now()),
+                combosCount = combosCount,
+                bestName = best?.name ?: "None",
+                bestPf = best?.all?.pf ?: 0.0,
+                bestNet = best?.all?.pnl ?: 0.0,
+                bestWr = best?.all?.winRate ?: 0.0,
+                durationMs = durationMs
+            )
+        )
+        return listRuns()
+    }
+
+    fun loadLatestLiquiditySweepRun(symbol: String): Pair<MatrixRunLogEntry, List<LiquiditySweepCandidateResult>>? = runCatching {
+        val entry = listRuns().firstOrNull {
+            it.scriptKind == MatrixScriptOption.LIQUIDITY_SWEEP && it.symbol.equals(symbol, ignoreCase = true)
+        } ?: return null
+        val results = loadLiquiditySweepRun(entry.signature) ?: return null
+        entry to results
+    }.getOrNull()
+
+    fun loadLiquiditySweepRun(signature: String): List<LiquiditySweepCandidateResult>? = runCatching {
+        val f = File(dir, "$signature.json")
+        if (!f.exists()) return null
+        val arr = JSONObject(f.readText()).getJSONArray("results")
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            LiquiditySweepCandidateResult(
+                rank = o.optInt("rank"), name = o.optString("name"), timeframeMinutes = o.optInt("tf"),
+                rewardRisk = o.optDouble("rr"), strictInside = o.optBoolean("strict"),
+                entryMode = o.optString("entryMode", "Stop order on wick break"),
+                pendingExpiry = o.optInt("expiry"), minSweepTicks = o.optInt("ticks"),
+                directionMode = o.optString("dir", "BOTH"),
+                sizingMode = o.optString("sizingMode", "Fixed quantity"),
+                orderQuantity = o.optDouble("orderQty", 0.10),
+                riskPerTrade = o.optDouble("riskPerTrade", 100.0),
+                moveStopToBreakEven = o.optBoolean("moveBe", false),
+                breakEvenTriggerR = o.optDouble("beR", 1.0),
+                enableTrailingStop = o.optBoolean("enTrail", false),
+                trailStartR = o.optDouble("trStart", 1.0),
+                trailingDistance = o.optDouble("trDist", 1.0),
+                useTrendFilter = o.optBoolean("useTrend"), trendTimeframeMinutes = o.optInt("trendTf", 60),
+                trendEmaLength = o.optInt("trendEma", 100),
+                all = decodeSnap(o.getJSONObject("all")), train = decodeSnap(o.getJSONObject("train")),
+                validation = decodeSnap(o.getJSONObject("validation")), holdout = decodeSnap(o.getJSONObject("holdout"))
+            )
+        }
     }.getOrNull()
 
     // --- No-Wick Cache ---

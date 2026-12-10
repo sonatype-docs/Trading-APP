@@ -481,6 +481,21 @@ fun MatrixScreen(
                                 }
                                 onAuditWithAi("EMA Sweep Matrix", arr)
                             }
+                            com.btcusdt.lab.model.MatrixScriptOption.LIQUIDITY_SWEEP -> {
+                                state.liquiditySweepResults.take(8).forEach { c ->
+                                    arr.put(org.json.JSONObject()
+                                        .put("name", c.name)
+                                        .put("trainPf", c.train.pf)
+                                        .put("valPf", c.validation.pf)
+                                        .put("holdPf", c.holdout.pf)
+                                        .put("allPf", c.all.pf)
+                                        .put("allPnl", c.all.pnl)
+                                        .put("dd", c.all.dd)
+                                        .put("trades", c.all.trades)
+                                    )
+                                }
+                                onAuditWithAi("Liquidity Sweep Matrix", arr)
+                            }
                             com.btcusdt.lab.model.MatrixScriptOption.FIB_ABCD -> {
                                 val src = state.fourZoneLiveCandidates.ifEmpty { state.optimizerCandidates }
                                 src.take(8).forEach { c ->
@@ -545,16 +560,19 @@ fun MatrixScreen(
             com.btcusdt.lab.model.MatrixScriptOption.NO_WICK -> state.isRunningMatrix
             com.btcusdt.lab.model.MatrixScriptOption.FIB_ABCD -> state.isRunningFourZoneMatrix
             com.btcusdt.lab.model.MatrixScriptOption.EMA_SWEEP -> state.isRunningSweepMatrix
+            com.btcusdt.lab.model.MatrixScriptOption.LIQUIDITY_SWEEP -> state.isRunningLiquiditySweep
         }
         val activeProgress = when (state.selectedMatrixScript) {
             com.btcusdt.lab.model.MatrixScriptOption.NO_WICK -> state.matrixProgress
             com.btcusdt.lab.model.MatrixScriptOption.FIB_ABCD -> state.fourZoneMatrixProgress
             com.btcusdt.lab.model.MatrixScriptOption.EMA_SWEEP -> state.sweepMatrixProgress
+            com.btcusdt.lab.model.MatrixScriptOption.LIQUIDITY_SWEEP -> state.liquiditySweepProgress
         }
         val activeStatusText = when (state.selectedMatrixScript) {
             com.btcusdt.lab.model.MatrixScriptOption.NO_WICK -> state.matrixStatusMessage.orEmpty()
             com.btcusdt.lab.model.MatrixScriptOption.FIB_ABCD -> state.fourZoneMatrixStatus
             com.btcusdt.lab.model.MatrixScriptOption.EMA_SWEEP -> state.sweepMatrixStatus
+            com.btcusdt.lab.model.MatrixScriptOption.LIQUIDITY_SWEEP -> state.liquiditySweepStatus
         }
 
         Column(
@@ -832,6 +850,15 @@ fun MatrixScreen(
                     onApplyCandidate = onApplySweepCandidate,
                     showConfigOverride = paramsExpanded
                 )
+            }
+            com.btcusdt.lab.model.MatrixScriptOption.LIQUIDITY_SWEEP -> {
+                Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        "Open Liquidity Sweep from the navigation drawer for BTC / XAU / NAS100 controls, single run, matrix, and live push.",
+                        color = lab.textSecondary,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
             com.btcusdt.lab.model.MatrixScriptOption.NO_WICK -> {
                 if (paramsExpanded) {
