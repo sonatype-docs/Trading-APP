@@ -253,10 +253,10 @@ object NoWickMatrixEngine {
                 for (i in 0 until totalMin) {
                     val t = archive.openMs[i]
                     val b = (t / bucketMs) * bucketMs
-                    val bo = archive.openCents[i] / 100.0
-                    val bh = archive.highCents[i] / 100.0
-                    val bl = archive.lowCents[i] / 100.0
-                    val bc = archive.closeCents[i] / 100.0
+                    val bo = archive.openCents[i] / archive.priceScale.toDouble()
+                    val bh = archive.highCents[i] / archive.priceScale.toDouble()
+                    val bl = archive.lowCents[i] / archive.priceScale.toDouble()
+                    val bc = archive.closeCents[i] / archive.priceScale.toDouble()
                     if (b != curBucket) {
                         if (curBucket != Long.MIN_VALUE) {
                             if (n == cap) {
@@ -1045,8 +1045,8 @@ object NoWickMatrixEngine {
                                     var mIdx = lowerBoundMs(minuteArchive.openMs, barStartMs)
                                     var fillMinIdx = -1
                                     while (mIdx < minuteArchive.size && minuteArchive.openMs[mIdx] < barEndMs) {
-                                        val mLow = minuteArchive.lowCents[mIdx] / 100.0
-                                        val mHigh = minuteArchive.highCents[mIdx] / 100.0
+                                        val mLow = minuteArchive.lowCents[mIdx] / minuteArchive.priceScale.toDouble()
+                                        val mHigh = minuteArchive.highCents[mIdx] / minuteArchive.priceScale.toDouble()
                                         if (mLow <= lvl.price && mHigh >= lvl.price) {
                                             fillMinIdx = mIdx
                                             break
@@ -1054,8 +1054,8 @@ object NoWickMatrixEngine {
                                         mIdx++
                                     }
                                     if (fillMinIdx >= 0) {
-                                        val fmLow = minuteArchive.lowCents[fillMinIdx] / 100.0
-                                        val fmHigh = minuteArchive.highCents[fillMinIdx] / 100.0
+                                        val fmLow = minuteArchive.lowCents[fillMinIdx] / minuteArchive.priceScale.toDouble()
+                                        val fmHigh = minuteArchive.highCents[fillMinIdx] / minuteArchive.priceScale.toDouble()
                                         worstAdverseHigh = fmHigh
                                         worstAdverseLow = fmLow
                                         val sameMinStop = if (filled.direction == 1) fmLow <= stopPrice else fmHigh >= stopPrice
@@ -1066,8 +1066,8 @@ object NoWickMatrixEngine {
                                         } else {
                                             var postIdx = fillMinIdx + 1
                                             while (postIdx < minuteArchive.size && minuteArchive.openMs[postIdx] < barEndMs && openPos != null) {
-                                                val pmLow = minuteArchive.lowCents[postIdx] / 100.0
-                                                val pmHigh = minuteArchive.highCents[postIdx] / 100.0
+                                                val pmLow = minuteArchive.lowCents[postIdx] / minuteArchive.priceScale.toDouble()
+                                                val pmHigh = minuteArchive.highCents[postIdx] / minuteArchive.priceScale.toDouble()
                                                 worstAdverseHigh = max(worstAdverseHigh, pmHigh)
                                                 worstAdverseLow = min(worstAdverseLow, pmLow)
                                                 val postStop = if (filled.direction == 1) pmLow <= stopPrice else pmHigh >= stopPrice
@@ -1986,7 +1986,7 @@ object NoWickMatrixEngine {
         val out = DoubleArray(barOpenMs.size)
         if (archive.size == 0 || barOpenMs.isEmpty()) return out
         val alpha = 2.0 / (len + 1.0)
-        var ema = archive.closeCents[0] / 100.0
+        var ema = archive.closeCents[0] / archive.priceScale.toDouble()
         var mIdx = 0
         val mTotal = archive.size
         val stepMs = stepMinutes.coerceAtLeast(1) * 60_000L
@@ -1994,7 +1994,7 @@ object NoWickMatrixEngine {
         for (bi in barOpenMs.indices) {
             val targetCloseEndMs = barOpenMs[bi] + stepMs
             while (mIdx < mTotal && archive.openMs[mIdx] < targetCloseEndMs) {
-                val c = archive.closeCents[mIdx] / 100.0
+                val c = archive.closeCents[mIdx] / archive.priceScale.toDouble()
                 ema = if (mIdx == 0) c else c * alpha + ema * (1.0 - alpha)
                 mIdx++
             }

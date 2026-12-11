@@ -7,6 +7,7 @@ import json
 import os
 import time
 import uuid
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MT5_FILES_DIR = os.path.expanduser(
@@ -70,6 +71,33 @@ class BridgeHandler(BaseHTTPRequestHandler):
                 return self._send(200, data)
             except Exception as e:
                 return self._send(500, {"message": f"Failed reading MT5 state: {e}"})
+        if self.path.startswith("/mt5/candles"):
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            sym = str(qs.get("symbol", [""])[0]).upper()
+            step_min = int(qs.get("step", ["1"])[0] or 1)
+            limit = min(1500, max(1, int(qs.get("limit", ["1500"])[0] or 1500)))
+            if sym not in {"BTCUSD", "XAUUSD", "XAGUSD", "NDX100", "SPX500"} or step_min != 1:
+                return self._send(400, {"message": "Unsupported MT5 symbol or interval"})
+            ea_file = os.path.join(MT5_FILES_DIR, f"btc_lab_mt5_candles_{sym}.json")
+            if not os.path.exists(ea_file) or time.time() - os.path.getmtime(ea_file) > 90.0:
+                return self._send(503, {"message": "FundingPips MT5 M1 feed is not fresh"})
+            try:
+                with open(ea_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                bars = data.get("bars") or []
+                if data.get("server") != "FundingPips-SIM1" or data.get("symbol") != sym or data.get("offsetHours") not in (2, 3) or not bars:
+                    raise ValueError("Invalid MT5 candle snapshot")
+                times = [int(bar["openMs"]) for bar in bars]
+                if any(t % 60000 for t in times) or any(b <= a for a, b in zip(times, times[1:])):
+                    raise ValueError("MT5 candle timestamps are not ordered M1 bars")
+                live_bar = None
+                live_file = os.path.join(MT5_FILES_DIR, f"btc_lab_mt5_live_{sym}.json")
+                if os.path.exists(live_file) and time.time() - os.path.getmtime(live_file) <= 15.0:
+                    with open(live_file, "r", encoding="utf-8") as f:
+                        live_bar = json.load(f)
+                return self._send(200, {"symbol": sym, "step": 1, "source": "mt5_ea", "server": data["server"], "bars": bars[-limit:], "liveBar": live_bar})
+            except Exception as e:
+                return self._send(503, {"message": f"FundingPips MT5 M1 feed invalid: {e}"})
         return self._send(404, {"message": "Not found"})
 
     def do_POST(self):

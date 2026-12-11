@@ -737,8 +737,8 @@ data class FourZoneConfig(
     val riskUsdt: Double = 100.0,
     val bufferPoints: Double = 0.0,
     val carryPolicy: CarryPolicy = CarryPolicy.NEW_ZONE_1230,
-    val startDateIso: String = "2021-11-18",
-    val endDateIso: String = "2026-11-18",
+    val startDateIso: String = "2021-12-10",
+    val endDateIso: String = "2026-12-10",
     val zones: List<ZoneParamConfig> = defaultSelectedZones(),
     val minTokyoRangePct: Double = 0.0,
     val maxGapTokyoRatio: Double = 0.0,
@@ -1085,11 +1085,19 @@ enum class MarketSymbol(
     val decimals: Int,
     val badgeIcon: String
 ) {
-    BTCUSDT("BTCUSDT", "BTC / USDT", "Binance Spot", null, 2, "₿"),
-    XAUUSD("XAUUSD", "XAU / USD", "Dukascopy BID", "XAUUSD", 2, "Au"),
-    XAGUSD("XAGUSD", "XAG / USD", "Dukascopy BID", "XAGUSD", 3, "Ag"),
-    NAS100("NAS100", "NAS100", "Dukascopy BID", "USATECHIDXUSD", 2, "NQ"),
-    US500("US500", "US500", "Dukascopy BID", "USA500IDXUSD", 2, "SP")
+    BTCUSDT("BTCUSDT", "BTC / USD", "FundingPips MT5", null, 2, "₿"),
+    XAUUSD("XAUUSD", "XAU / USD", "FundingPips MT5", "XAUUSD", 2, "Au"),
+    XAGUSD("XAGUSD", "XAG / USD", "FundingPips MT5", "XAGUSD", 3, "Ag"),
+    NAS100("NAS100", "NAS100", "FundingPips MT5", "USATECHIDXUSD", 2, "NQ"),
+    US500("US500", "US500", "FundingPips MT5", "USA500IDXUSD", 2, "SP");
+
+    val mt5Symbol: String get() = when (this) {
+        BTCUSDT -> "BTCUSD"
+        XAUUSD -> "XAUUSD"
+        XAGUSD -> "XAGUSD"
+        NAS100 -> "NDX100"
+        US500 -> "SPX500"
+    }
 }
 
 enum class VelaDrawingTool(val label: String, val pointsNeeded: Int) {
@@ -1666,7 +1674,11 @@ class PackedMinuteArchive(
     val openCents: IntArray,
     val highCents: IntArray,
     val lowCents: IntArray,
-    val closeCents: IntArray
+    val closeCents: IntArray,
+    val priceScale: Int = 100,
+    val tickVolumes: IntArray? = null,
+    val spreadPoints: IntArray? = null,
+    val realVolumes: IntArray? = null
 ) {
     val size: Int get() = openMs.size
     val firstMs: Long get() = if (openMs.isNotEmpty()) openMs[0] else 0L

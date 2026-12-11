@@ -436,7 +436,7 @@ fun LabDrawerSheet(
             ) {
                 Text("DESTINATIONS (${WorkspaceDestination.entries.size})", fontFamily = MonoFont, fontSize = 10.sp, color = lab.textMuted)
                 Text(
-                    if (state.wsConnected) "WS: Live" else "Archive: 5Y",
+                    if (state.wsConnected) "MT5: Live" else "MT5: Archive",
                     fontFamily = MonoFont,
                     fontSize = 10.sp,
                     color = lab.accentCyan
@@ -615,7 +615,7 @@ fun LabDrawerSheet(
                         color = (if (state.wsConnected) lab.bullish else lab.warningAmber).copy(alpha = 0.16f)
                     ) {
                         Text(
-                            if (state.wsConnected) "WS OK" else "WS IDLE",
+                            if (state.wsConnected) "MT5 LIVE" else "MT5 ARCHIVE",
                             fontFamily = MonoFont,
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold,

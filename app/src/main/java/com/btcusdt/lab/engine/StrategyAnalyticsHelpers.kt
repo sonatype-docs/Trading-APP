@@ -67,10 +67,10 @@ object StrategyAnalyticsHelpers {
         for (i in 0 until arch.size) {
             val t = arch.openMs[i]
             val b = (t / 3_600_000L) * 3_600_000L
-            val bo = arch.openCents[i] / 100.0
-            val bh = arch.highCents[i] / 100.0
-            val bl = arch.lowCents[i] / 100.0
-            val bc = arch.closeCents[i] / 100.0
+            val bo = arch.openCents[i] / arch.priceScale.toDouble()
+            val bh = arch.highCents[i] / arch.priceScale.toDouble()
+            val bl = arch.lowCents[i] / arch.priceScale.toDouble()
+            val bc = arch.closeCents[i] / arch.priceScale.toDouble()
             if (b != curBucket) {
                 if (curBucket != Long.MIN_VALUE) {
                     out.add(Candle(curBucket, o, h, l, c, 0.0, mins, mins < 60))

@@ -200,7 +200,7 @@ fun LiquiditySweepScreen(
                                         )
                                         Text(
                                             when (sym) {
-                                                MarketSymbol.BTCUSDT -> "5Y + Binance"
+                                                MarketSymbol.BTCUSDT -> "5Y FundingPips MT5"
                                                 else -> "5Y + MT5 Live"
                                             },
                                             fontSize = 9.sp,

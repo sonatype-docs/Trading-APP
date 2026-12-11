@@ -245,9 +245,9 @@ object IstGoldFibSbmEngine {
             if (i % progressStep == 0) onProgress(i.toFloat() / n)
 
             val ts = openMs[i]
-            val h = highC[i] / 100.0
-            val l = lowC[i] / 100.0
-            val c = closeC[i] / 100.0
+            val h = highC[i] / archive.priceScale.toDouble()
+            val l = lowC[i] / archive.priceScale.toDouble()
+            val c = closeC[i] / archive.priceScale.toDouble()
 
             val istMs = ts + IST_OFFSET_MS
             val dayKey = Math.floorDiv(istMs, DAY_MS)

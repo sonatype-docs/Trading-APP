@@ -28,7 +28,7 @@ import kotlin.math.sign
 /**
  * Exact Kotlin port of TokyoPlan.java & TokyoAlerts.java.
  * Computes 12:30 IST formation timestamps, Friday midnight IST expiry caps,
- * 480-minute Binance M1 Tokyo+Gap ranges, and PineTS half-tick rounded Zone B/C levels.
+ * 480-minute FundingPips MT5 M1 Tokyo+Gap ranges, and PineTS half-tick rounded Zone B/C levels.
  */
 object TokyoPlanEngine {
 
@@ -190,7 +190,7 @@ object TokyoPlanEngine {
         return TokyoAlertSnapshot(
             formedMs = formedMs,
             receivedMs = nowMs,
-            source = "Binance BTCUSDT spot · 480 closed M1",
+            source = "FundingPips MT5 BTCUSD · 480 closed M1",
             brokerSymbol = cfg.brokerSymbol.trim(),
             gapLow = lo,
             gapHigh = hi,
@@ -222,7 +222,7 @@ object TokyoPlanEngine {
             )
             sb.appendLine("Expiry ${Instant.ofEpochMilli(o.expiresMs).atZone(IST_ZONE)}")
         }
-        sb.append("Binance spot reference prices. Check broker quote & volume before manual placement.")
+        sb.append("FundingPips MT5 M1 reference prices. Check the current broker quote and volume before manual placement.")
         return sb.toString()
     }
 

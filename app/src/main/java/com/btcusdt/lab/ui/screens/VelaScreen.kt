@@ -111,7 +111,7 @@ fun VelaScreen(
             modifier = Modifier.fillMaxSize()
         ) {
             item {
-                SectionHeader("Vela Market Instruments", "Live Binance BTC/USDT + Dukascopy BID (.bi5 LZMA)")
+                SectionHeader("Vela Market Instruments", "FundingPips-SIM1 MT5 M1 history + live broker candles")
             }
 
             items(MarketSymbol.entries) { sym ->
@@ -163,7 +163,7 @@ fun VelaScreen(
                             MetricKeyValueRow("5Y Coverage", "${fmtInt(cov.activeCandles)} active 1m • ${cov.downloadedDays}/${cov.requestedDays}d")
                             MetricKeyValueRow("Span", "${cov.firstUtc.take(10)} → ${cov.lastUtc.take(10)}")
                         } else {
-                            MetricKeyValueRow("5Y Coverage", "2,629,864 reconciled 1m + live Binance Spot")
+                            MetricKeyValueRow("5Y Coverage", "2,375,715 FundingPips BTCUSD M1 + live broker tail")
                         }
                     }
                 }

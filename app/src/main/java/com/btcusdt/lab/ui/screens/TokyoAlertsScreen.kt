@@ -417,7 +417,7 @@ fun TokyoAlertsScreen(
 
             item {
                 DisclaimerBanner(
-                    text = "Implements the standard Tokyo–London schedule (04:30–10:30 Tokyo, 10:30–12:30 Gap, 12:30 IST formation) using Binance M1 closed candles and PineTS half-tick rounding. Only B and C are monitored; manual broker placement and BE management."
+                    text = "Implements the standard Tokyo–London schedule (04:30–10:30 Tokyo, 10:30–12:30 Gap, 12:30 IST formation) using FundingPips MT5 BTCUSD closed M1 candles and PineTS half-tick rounding. Only B and C are monitored; manual broker placement and BE management."
                 )
             }
         }

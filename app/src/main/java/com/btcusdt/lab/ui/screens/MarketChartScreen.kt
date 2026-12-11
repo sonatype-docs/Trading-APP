@@ -430,7 +430,7 @@ fun MarketChartScreen(
     LaunchedEffect(candles.firstOrNull()?.openTimeMs, state.activeTimeframe, state.activeSymbol, state.replayState.active) {
         if (state.replayState.active) return@LaunchedEffect
         val oldestMs = candles.firstOrNull()?.openTimeMs ?: return@LaunchedEffect
-        if (!state.activeTimeframe.isLiveIntraday || state.activeSymbol != MarketSymbol.BTCUSDT) return@LaunchedEffect
+        if (!state.activeTimeframe.isLiveIntraday) return@LaunchedEffect
         androidx.compose.runtime.snapshotFlow { rightBarFloat - visibleBars }
             .collect { leftIdx ->
                 if (leftIdx < 65f) {
@@ -3526,7 +3526,7 @@ fun MarketChartScreen(
                         Text("MT5 Terminal: ${if (mt5Ok) "CONNECTED" else "DISCONNECTED"}", fontFamily = MonoFont, fontSize = 11.sp, color = if (mt5Ok) lab.bullish else lab.bearish)
                         Text("Armed: ${if (autoSt.armed) "YES" else "NO"} • Mode: ${if (autoSt.dryRun) "DRY" else "LIVE"}", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textPrimary)
                         Text("News Guard: ${if (autoSt.newsBlackoutActive) "BLACKOUT (${autoSt.newsBlackoutTitle})" else "CLEAR"}", fontFamily = MonoFont, fontSize = 11.sp, color = if (autoSt.newsBlackoutActive) lab.tokyoPurple else lab.bullish)
-                        Text("Live Market WS: ${if (state.wsConnected) "CONNECTED" else "RECONNECTING"}", fontFamily = MonoFont, fontSize = 11.sp, color = if (state.wsConnected) lab.bullish else lab.warningAmber)
+                        Text("FundingPips M1: ${if (state.wsConnected) "LIVE" else "ARCHIVE ONLY"}", fontFamily = MonoFont, fontSize = 11.sp, color = if (state.wsConnected) lab.bullish else lab.warningAmber)
                         Text("Phase: ${autoSt.phase.ifBlank { "—" }}", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
                         Text("Last Heartbeat: ${autoSt.lastUpdateUtc.ifBlank { "—" }}", fontFamily = MonoFont, fontSize = 10.5.sp, color = lab.textSecondary)
                         if (!autoSt.lastError.isNullOrBlank()) {

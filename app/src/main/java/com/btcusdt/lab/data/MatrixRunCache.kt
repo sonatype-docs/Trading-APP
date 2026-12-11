@@ -43,7 +43,7 @@ class MatrixRunCache(private val context: Context) {
 
         fun sha16(raw: String): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
-            return digest.take(8).joinToString("") { "%02x".format(it) }
+            return "fundingpips_v1_" + digest.take(8).joinToString("") { "%02x".format(it) }
         }
 
         fun signatureNoWick(symbol: String, archiveEndMs: Long, c: NoWickSearchConfig): String {
@@ -88,6 +88,7 @@ class MatrixRunCache(private val context: Context) {
         val arr = JSONArray(indexFile.readText())
         (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            if (!o.optString("signature").startsWith("fundingpips_v1_")) return@mapNotNull null
             val kind = MatrixScriptOption.entries.firstOrNull { it.name == o.optString("scriptKind") } ?: return@mapNotNull null
             MatrixRunLogEntry(
                 signature = o.optString("signature"),

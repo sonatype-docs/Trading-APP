@@ -76,8 +76,24 @@ android {
     }
 }
 
+val verifyFundingPipsAssets by tasks.registering {
+    doLast {
+        val base = rootProject.file("local-data/fundingpips-sim1-m1/packed")
+        val required = listOf("BTCUSD", "XAUUSD", "XAGUSD", "NDX100", "SPX500")
+        require(required.all { base.resolve("$it.fpm1.gz").isFile } && base.resolve("manifest.json").isFile) {
+            "FundingPips M1 assets are missing; run python3 scripts/pack-fundingpips-m1.py"
+        }
+    }
+}
+
 val copyRepoAssets by tasks.registering(Copy::class) {
+    dependsOn(verifyFundingPipsAssets)
     into(file("build/generated/repoAssets"))
+
+    from(rootProject.file("local-data/fundingpips-sim1-m1/packed")) {
+        include("*.fpm1.gz", "manifest.json")
+        into("data/mt5")
+    }
 
     from(rootProject.file(".backups/candles-20261120T041826Z/dist/hourly.json")) {
         into("data")

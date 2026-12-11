@@ -164,7 +164,7 @@ fun AuditScreen(
                                 color = lab.accentCyan
                             )
                             Text(
-                                "Cross-verified against Binance daily aggTrades archives; originals preserved in .backups/.",
+                                "Legacy Binance audit; current FundingPips MT5 candles have a separate coverage manifest.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = lab.textSecondary
                             )

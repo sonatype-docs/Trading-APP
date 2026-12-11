@@ -81,6 +81,7 @@ import java.time.YearMonth
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.zip.GZIPInputStream
 import java.util.zip.ZipInputStream
 
 class RepoDataLoader(private val context: Context) {
@@ -1299,6 +1300,105 @@ class RepoDataLoader(private val context: Context) {
                 PackedMinuteArchive(openMs, openC, highC, lowC, closeC)
             }
         }.getOrNull()
+    }
+
+    /** The audited, immutable FundingPips M1 archive bundled for each market. */
+    suspend fun loadFundingPipsMinuteArchive(symbol: MarketSymbol): PackedMinuteArchive = withContext(Dispatchers.IO) {
+        // Android's asset packager expands .gz inputs and drops that suffix in the APK.
+        val path = "data/mt5/${symbol.mt5Symbol}.fpm1"
+        DataInputStream(BufferedInputStream(context.assets.open(path), 65536)).use { input ->
+                require(input.readInt() == 0x46504D31) { "Invalid FundingPips archive magic: $path" }
+                val count = input.readInt()
+                val scale = input.readInt()
+                val first = input.readLong()
+                val last = input.readLong()
+                require(count in 1..3_000_000 && scale == 1000 && first < last) { "Invalid FundingPips archive header: $path" }
+                val times = LongArray(count)
+                val opens = IntArray(count)
+                val highs = IntArray(count)
+                val lows = IntArray(count)
+                val closes = IntArray(count)
+                val ticks = IntArray(count)
+                val spreads = IntArray(count)
+                val reals = IntArray(count)
+                for (i in 0 until count) {
+                    val t = input.readLong()
+                    val o = input.readInt()
+                    val h = input.readInt()
+                    val l = input.readInt()
+                    val c = input.readInt()
+                    val tick = input.readInt()
+                    val spread = input.readInt()
+                    val real = input.readInt()
+                    require(t % 60_000L == 0L && (i == 0 || t > times[i - 1]) && l > 0 && h >= maxOf(o, c) && l <= minOf(o, c)) {
+                        "Invalid FundingPips candle $i in $path"
+                    }
+                    times[i] = t
+                    opens[i] = o
+                    highs[i] = h
+                    lows[i] = l
+                    closes[i] = c
+                    ticks[i] = tick
+                    spreads[i] = spread
+                    reals[i] = real
+                }
+                require(times.first() == first && times.last() == last && input.read() == -1) {
+                    "FundingPips archive length/range mismatch: $path"
+                }
+                PackedMinuteArchive(times, opens, highs, lows, closes, scale, ticks, spreads, reals)
+        }
+    }
+
+    private fun fundingPipsTailFile(symbol: MarketSymbol): File =
+        File(context.filesDir, "fundingpips_${symbol.mt5Symbol}_m1_tail_v1.bin")
+
+    fun loadFundingPipsTail(symbol: MarketSymbol): List<Candle> {
+        val file = fundingPipsTailFile(symbol)
+        if (!file.exists()) return emptyList()
+        return runCatching {
+            DataInputStream(BufferedInputStream(file.inputStream(), 16384)).use { input ->
+                require(input.readInt() == 0x46505431)
+                val count = input.readInt()
+                require(count in 0..100_000)
+                val result = ArrayList<Candle>(count)
+                var previous = 0L
+                repeat(count) {
+                    val t = input.readLong()
+                    val o = input.readInt() / 1000.0
+                    val h = input.readInt() / 1000.0
+                    val l = input.readInt() / 1000.0
+                    val c = input.readInt() / 1000.0
+                    val volume = input.readInt().toDouble()
+                    require(t > previous && t % 60_000L == 0L && l > 0 && h >= maxOf(o, c) && l <= minOf(o, c))
+                    result.add(Candle(t, o, h, l, c, volume, 1, false))
+                    previous = t
+                }
+                result
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveFundingPipsTail(symbol: MarketSymbol, candles: List<Candle>) {
+        val clean = candles.sortedBy { it.openTimeMs }.distinctBy { it.openTimeMs }.takeLast(100_000)
+        val file = fundingPipsTailFile(symbol)
+        val tmp = File(file.parentFile, "${file.name}.tmp")
+        DataOutputStream(BufferedOutputStream(tmp.outputStream(), 16384)).use { output ->
+            output.writeInt(0x46505431)
+            output.writeInt(clean.size)
+            for (c in clean) {
+                require(c.openTimeMs % 60_000L == 0L && c.low > 0 && c.high >= maxOf(c.open, c.close) && c.low <= minOf(c.open, c.close))
+                output.writeLong(c.openTimeMs)
+                output.writeInt(kotlin.math.round(c.open * 1000).toInt())
+                output.writeInt(kotlin.math.round(c.high * 1000).toInt())
+                output.writeInt(kotlin.math.round(c.low * 1000).toInt())
+                output.writeInt(kotlin.math.round(c.close * 1000).toInt())
+                output.writeInt(c.volume.toInt())
+            }
+        }
+        if (!tmp.renameTo(file)) {
+            file.delete()
+            require(tmp.renameTo(file)) { "Cannot save FundingPips candle tail" }
+        }
     }
 
     private fun savePackedMinuteBinary(archive: PackedMinuteArchive, targetFile: File = packedMinuteFile()) {
@@ -2810,7 +2910,7 @@ class RepoDataLoader(private val context: Context) {
     }
 
     private fun matrixSnapshotFileName(symbolKey: String): String =
-        if (symbolKey.isBlank() || symbolKey == "BTCUSDT") "matrix_latest.json" else "matrix_latest_${symbolKey}.json"
+        if (symbolKey.isBlank() || symbolKey == "BTCUSDT") "matrix_fundingpips_v1_latest.json" else "matrix_fundingpips_v1_latest_${symbolKey}.json"
 
     suspend fun saveMatrixSnapshot(
         candidates: List<NoWickCandidateResult>,
@@ -3070,10 +3170,10 @@ class RepoDataLoader(private val context: Context) {
                 out.add(
                     Candle(
                         openTimeMs = ms,
-                        open = disk.openCents[i] / 100.0,
-                        high = disk.highCents[i] / 100.0,
-                        low = disk.lowCents[i] / 100.0,
-                        close = disk.closeCents[i] / 100.0,
+                        open = disk.openCents[i] / disk.priceScale.toDouble(),
+                        high = disk.highCents[i] / disk.priceScale.toDouble(),
+                        low = disk.lowCents[i] / disk.priceScale.toDouble(),
+                        close = disk.closeCents[i] / disk.priceScale.toDouble(),
                         volume = 0.0,
                         minutesCovered = 1,
                         isPartial = false

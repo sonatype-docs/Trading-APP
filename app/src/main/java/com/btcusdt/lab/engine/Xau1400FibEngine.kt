@@ -151,10 +151,10 @@ object Xau1400FibEngine {
             if (i % progressStep == 0) onProgress(i.toFloat() / n)
 
             val ts = openMs[i]
-            val o = openC[i] / 100.0
-            val h = highC[i] / 100.0
-            val l = lowC[i] / 100.0
-            val c = closeC[i] / 100.0
+            val o = openC[i] / archive.priceScale.toDouble()
+            val h = highC[i] / archive.priceScale.toDouble()
+            val l = lowC[i] / archive.priceScale.toDouble()
+            val c = closeC[i] / archive.priceScale.toDouble()
 
             val istMs = ts + IST_OFFSET_MS
             val minOfDay = ((istMs % DAY_MS) / 60_000L).toInt()

@@ -21,6 +21,8 @@ import com.btcusdt.lab.data.MetaApiClient
 import com.btcusdt.lab.data.RepoDataLoader
 import com.btcusdt.lab.engine.TokyoPlanEngine
 import com.btcusdt.lab.model.TokyoAlertSnapshot
+import com.btcusdt.lab.model.MarketSymbol
+import com.btcusdt.lab.model.Candle
 import com.btcusdt.lab.widget.BtcLabWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +49,20 @@ object TokyoBackgroundScheduler {
     private const val WATCHDOG_PREFS = "btc_lab_mac_watchdog_v1"
 
     private val IST = ZoneId.of("Asia/Kolkata")
+
+    internal suspend fun brokerM1(loader: RepoDataLoader, limit: Int = 1500): List<Candle> {
+        val cfg = loader.loadMt5Config()
+        val cached = loader.loadFundingPipsTail(MarketSymbol.BTCUSDT)
+        val live = MetaApiClient().fetchBridgeCandles(cfg, "BTCUSD", 1, 1500).getOrDefault(emptyList())
+        val merged = loader.mergeCandles(cached, live).takeLast(100_000)
+        if (live.isNotEmpty()) loader.saveFundingPipsTail(MarketSymbol.BTCUSDT, merged)
+        return merged.takeLast(limit)
+    }
+
+    internal suspend fun brokerBars(loader: RepoDataLoader, minutes: Int, limit: Int): List<Candle> {
+        val m1 = brokerM1(loader, limit * minutes)
+        return if (minutes == 1) m1.takeLast(limit) else loader.aggregateCandles(m1, minutes).takeLast(limit)
+    }
 
     fun ensureChannel(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
@@ -335,7 +351,7 @@ object TokyoBackgroundScheduler {
         // Mac is OFFLINE or MT5 disconnected -> compute 10:30-12:30 IST Gap B/C Manual Ticket on phone!
         val formedMs = TokyoPlanEngine.latestClosedWeekdayFormation(nowMs)
         val startMs = formedMs - 480L * 60_000L
-        val m1 = loader.fetchBinanceM1Window(startMs, formedMs - 1L).getOrDefault(emptyList())
+        val m1 = brokerM1(loader, 1500).filter { it.openTimeMs in startMs until formedMs }
         val alertSnap = runCatching {
             if (m1.size == 480) TokyoPlanEngine.computeSnapshot(m1, formedMs, nowMs, tokyoCfg) else null
         }.getOrNull()
@@ -344,7 +360,7 @@ object TokyoBackgroundScheduler {
             BtcLabWidgetProvider.updateAllWidgets(appCtx)
         }
 
-        val m5 = loader.fetchBinanceKlines("5m", limit = 500).getOrDefault(emptyList())
+        val m5 = brokerBars(loader, 5, 500)
         val nwSignal = NoWickWatchdogEngine.evaluateLatest(m5, nowMs)
         val nwSummary = nwSignal?.formatSummary(macOffline = true)
 
@@ -399,7 +415,7 @@ object TokyoBackgroundScheduler {
         }
         val macOnline = autoSt != null
         val nowMs = System.currentTimeMillis()
-        val m5 = loader.fetchBinanceKlines("5m", limit = 500).getOrDefault(emptyList())
+        val m5 = brokerBars(loader, 5, 500)
         val sig = NoWickWatchdogEngine.evaluateLatest(m5, nowMs) ?: return
 
         val prefs = appCtx.getSharedPreferences(WATCHDOG_PREFS, Context.MODE_PRIVATE)
@@ -436,7 +452,7 @@ object TokyoBackgroundScheduler {
             val nowMs = System.currentTimeMillis()
             val formedMs = TokyoPlanEngine.latestClosedWeekdayFormation(nowMs)
             val startMs = formedMs - 480L * 60_000L
-            val candles = loader.fetchBinanceKlines("1m", limit = 1000).getOrDefault(emptyList())
+            val candles = brokerM1(loader, 1000)
             val sessionWindow = candles.filter { it.openTimeMs in startMs until formedMs }
             if (sessionWindow.size == 480) {
                 val snapshot = runCatching {
@@ -490,8 +506,8 @@ object TokyoBackgroundScheduler {
     suspend fun runPeriodicScanNow(context: Context) {
         val appCtx = context.applicationContext
         val loader = RepoDataLoader(appCtx)
-        val m1 = loader.fetchBinanceKlines("1m", limit = 120).getOrDefault(emptyList())
-        val h1 = loader.fetchBinanceKlines("1h", limit = 48).getOrDefault(emptyList())
+        val m1 = brokerM1(loader, 120)
+        val h1 = brokerBars(loader, 60, 48)
         if (h1.isNotEmpty()) {
             val archived = loader.loadCachedCandles("1h")
             val merged = loader.mergeCandles(archived, h1).takeLast(5_000)
@@ -657,7 +673,7 @@ class BackgroundTokyoAlertJob : JobService() {
                     val nowMs = System.currentTimeMillis()
                     val formedMs = TokyoPlanEngine.latestClosedWeekdayFormation(nowMs)
                     val startMs = formedMs - 480L * 60_000L
-                    val candles = loader.fetchBinanceKlines("1m", limit = 1000).getOrDefault(emptyList())
+                    val candles = TokyoBackgroundScheduler.brokerM1(loader, 1000)
                     val sessionWindow = candles.filter { it.openTimeMs in startMs until formedMs }
                     if (sessionWindow.size == 480) {
                         val snapshot = runCatching {
@@ -705,8 +721,8 @@ class BackgroundCandleSyncJob : JobService() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val loader = RepoDataLoader(applicationContext)
-                val m1 = loader.fetchBinanceKlines("1m", limit = 120).getOrDefault(emptyList())
-                val h1 = loader.fetchBinanceKlines("1h", limit = 48).getOrDefault(emptyList())
+                val m1 = TokyoBackgroundScheduler.brokerM1(loader, 120)
+                val h1 = TokyoBackgroundScheduler.brokerBars(loader, 60, 48)
                 if (h1.isNotEmpty()) {
                     val archived = loader.loadCachedCandles("1h")
                     val merged = loader.mergeCandles(archived, h1).takeLast(5_000)

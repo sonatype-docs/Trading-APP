@@ -649,7 +649,12 @@ class MetaApiClient {
                 val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
                 val body = stream.bufferedReader().readText()
                 if (code !in 200..299) error("HTTP $code: $body")
-                val arr = JSONObject(body).optJSONArray("bars") ?: JSONArray()
+                val payload = JSONObject(body)
+                require(payload.optString("source") == "mt5_ea") {
+                    "MT5 candle feed unavailable; bridge returned ${payload.optString("source", "unknown")}"
+                }
+                require(payload.optString("symbol") == symbol) { "MT5 candle symbol mismatch" }
+                val arr = payload.optJSONArray("bars") ?: JSONArray()
                 val out = ArrayList<com.btcusdt.lab.model.Candle>(arr.length())
                 for (i in 0 until arr.length()) {
                     val b = arr.optJSONObject(i) ?: continue
@@ -658,7 +663,7 @@ class MetaApiClient {
                     val h = b.optDouble("high", 0.0)
                     val l = b.optDouble("low", 0.0)
                     val c = b.optDouble("close", 0.0)
-                    if (ts > 0L && o > 0.0 && h >= l && l > 0.0) {
+                    if (ts > 0L && ts % 60_000L == 0L && o > 0.0 && h >= maxOf(o, c) && l > 0.0 && l <= minOf(o, c)) {
                         out.add(com.btcusdt.lab.model.Candle(ts, o, h, l, c, b.optDouble("volume", 0.0), stepMinutes, false))
                     }
                 }
@@ -666,6 +671,29 @@ class MetaApiClient {
             } finally {
                 conn.disconnect()
             }
+        }
+    }
+
+    suspend fun fetchBridgeLiveBar(cfg: Mt5MetaApiConfig, symbol: String): Result<com.btcusdt.lab.model.Candle> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(cfg.useLocalBridge && cfg.localBridgeUrl.isNotBlank())
+            val url = cfg.localBridgeUrl.trim().trimEnd('/')
+            val conn = (URL("$url/mt5/candles?symbol=$symbol&step=1&limit=1").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5_000
+                readTimeout = 5_000
+                if (cfg.token.isNotBlank()) setRequestProperty("auth-token", cfg.token)
+            }
+            try {
+                require(conn.responseCode == 200) { "MT5 live bar unavailable" }
+                val j = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                require(j.optString("source") == "mt5_ea" && j.optString("server") == "FundingPips-SIM1" && j.optString("symbol") == symbol)
+                val b = j.optJSONObject("liveBar") ?: error("MT5 live bar missing")
+                val t = b.getLong("openMs")
+                val o = b.getDouble("open"); val h = b.getDouble("high")
+                val l = b.getDouble("low"); val c = b.getDouble("close")
+                require(t % 60_000L == 0L && o > 0 && h >= maxOf(o, c) && l > 0 && l <= minOf(o, c))
+                com.btcusdt.lab.model.Candle(t, o, h, l, c, b.optDouble("volume", 0.0), 1, true)
+            } finally { conn.disconnect() }
         }
     }
 }

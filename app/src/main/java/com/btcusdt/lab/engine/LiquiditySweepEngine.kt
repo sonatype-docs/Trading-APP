@@ -73,10 +73,10 @@ object LiquiditySweepEngine {
             for (i in 0 until n) {
                 val ms = minuteArchive.openMs[i]
                 val bucket = (ms / stepMs) * stepMs
-                val o = minuteArchive.openCents[i] / 100.0
-                val h = minuteArchive.highCents[i] / 100.0
-                val l = minuteArchive.lowCents[i] / 100.0
-                val c = minuteArchive.closeCents[i] / 100.0
+                val o = minuteArchive.openCents[i] / minuteArchive.priceScale.toDouble()
+                val h = minuteArchive.highCents[i] / minuteArchive.priceScale.toDouble()
+                val l = minuteArchive.lowCents[i] / minuteArchive.priceScale.toDouble()
+                val c = minuteArchive.closeCents[i] / minuteArchive.priceScale.toDouble()
                 if (bucket != curBucket) {
                     if (curBucket >= 0L) {
                         oMs.add(curBucket); op.add(bOpen); hi.add(bHigh); lo.add(bLow); cl.add(bClose)
@@ -362,10 +362,10 @@ object LiquiditySweepEngine {
                     if (!closedThisCalc) {
                         evalSubBar(
                             minuteArchive.openMs[mIdx],
-                            minuteArchive.openCents[mIdx] / 100.0,
-                            minuteArchive.highCents[mIdx] / 100.0,
-                            minuteArchive.lowCents[mIdx] / 100.0,
-                            minuteArchive.closeCents[mIdx] / 100.0
+                            minuteArchive.openCents[mIdx] / minuteArchive.priceScale.toDouble(),
+                            minuteArchive.highCents[mIdx] / minuteArchive.priceScale.toDouble(),
+                            minuteArchive.lowCents[mIdx] / minuteArchive.priceScale.toDouble(),
+                            minuteArchive.closeCents[mIdx] / minuteArchive.priceScale.toDouble()
                         )
                     }
                     mIdx++

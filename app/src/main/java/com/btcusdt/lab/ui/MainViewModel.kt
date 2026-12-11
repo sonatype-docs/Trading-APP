@@ -233,7 +233,7 @@ data class LabUiState(
     val minuteArchiveStartMs: Long = 0L,
     val minuteArchiveEndMs: Long = 0L,
     val isSyncingMinuteArchive: Boolean = false,
-    val minuteArchiveStatus: String = "5Y 1M Binance archive (tap Sync 1M or Run Matrix)",
+    val minuteArchiveStatus: String = "FundingPips MT5 M1 archive",
 
     // Custom Saved Pine Scripts (from Matrix or Add Script)
     val customPineScripts: List<SavedPineScript> = emptyList(),
@@ -409,61 +409,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile
     private var lastSubHourlyTailSyncMs: Long = 0L
 
-    private fun buildMatrixBarsByStep(): Map<Int, List<Candle>> = buildMap {
-        if (archive3mCache.isEmpty()) archive3mCache = loader.loadCachedSubHourlyArchiveIfPresent("3m")
-        if (archive5mCache.isEmpty()) archive5mCache = loader.loadCachedSubHourlyArchiveIfPresent("5m")
-        val st = _uiState.value
-        val live3 = if (st.activeTimeframe == Timeframe.M3) st.displayCandles else emptyList()
-        val live5 = if (st.activeTimeframe == Timeframe.M5) st.displayCandles else emptyList()
-        val merged3 = mergeSortedCandles(archive3mCache, live3)
-        val merged5 = mergeSortedCandles(archive5mCache, live5)
-        if (merged3.isNotEmpty()) put(3, merged3)
-        if (merged5.isNotEmpty()) put(5, merged5)
-    }
+    private fun buildMatrixBarsByStep(): Map<Int, List<Candle>> = emptyMap()
 
-    private suspend fun ensureMatrixBarsByStepSynced(force: Boolean = false): Map<Int, List<Candle>> {
-        val now = System.currentTimeMillis()
-        if (force || archive5mCache.isEmpty() || now - lastSubHourlyTailSyncMs > 45_000L) {
-            archive5mCache = loader.syncSubHourlyArchiveTail("5m", archive5mCache)
-            archive3mCache = loader.syncSubHourlyArchiveTail("3m", archive3mCache)
-            lastSubHourlyTailSyncMs = System.currentTimeMillis()
-        }
-        return buildMatrixBarsByStep()
-    }
+    private suspend fun ensureMatrixBarsByStepSynced(force: Boolean = false): Map<Int, List<Candle>> = emptyMap()
 
     private suspend fun ensurePackedMinuteForMatrix(
         onStatus: (String) -> Unit = {}
-    ): com.btcusdt.lab.model.PackedMinuteArchive? {
-        packedMinuteCache?.takeIf { it.size >= 2_400_000 }?.let { return it }
-        _uiState.update { it.copy(isSyncingMinuteArchive = true, minuteArchiveStatus = "Syncing 5Y 1M archive from Binance Vision…") }
-        return runCatching {
-            val loaded = loader.ensurePackedMinuteFiveYearArchive { msg ->
-                onStatus(msg)
-                _uiState.update { it.copy(minuteArchiveStatus = msg) }
-            }
-            if (loaded.size >= 40) {
-                packedMinuteCache = loaded
-                _uiState.update {
-                    it.copy(
-                        minuteArchiveBarsCount = loaded.size,
-                        minuteArchiveStartMs = loaded.firstMs,
-                        minuteArchiveEndMs = loaded.lastMs,
-                        isSyncingMinuteArchive = false,
-                        minuteArchiveStatus = "${loaded.size} 1M bars synced (exact 1m EMA + sub-hourly OHLC)"
-                    )
-                }
-                loaded
-            } else null
-        }.onFailure { err ->
-            if (err is kotlinx.coroutines.CancellationException) throw err
-            _uiState.update {
-                it.copy(
-                    isSyncingMinuteArchive = false,
-                    minuteArchiveStatus = "1M archive sync paused: ${err.message}"
-                )
-            }
-        }.getOrNull()
-    }
+    ): com.btcusdt.lab.model.PackedMinuteArchive? =
+        ensurePackedMinuteForSymbol(MarketSymbol.BTCUSDT, onStatus)
 
     fun syncMinuteArchiveNow() {
         if (minuteArchiveSyncJob?.isActive == true) return
@@ -472,129 +425,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private val fundingPipsArchives = mutableMapOf<MarketSymbol, com.btcusdt.lab.model.PackedMinuteArchive>()
+    private val fundingPipsHourly = mutableMapOf<MarketSymbol, List<Candle>>()
+
     private suspend fun ensurePackedMinuteForSymbol(
         symbol: MarketSymbol,
         onStatus: (String) -> Unit = {}
     ): com.btcusdt.lab.model.PackedMinuteArchive? {
-        if (symbol == MarketSymbol.NAS100) {
-            nas100PackedMinuteCache?.takeIf { it.size >= 40 }?.let { cached ->
-                _uiState.update {
-                    if (it.activeSymbol == MarketSymbol.NAS100) {
-                        it.copy(
-                            minuteArchiveBarsCount = cached.size,
-                            minuteArchiveStartMs = cached.firstMs,
-                            minuteArchiveEndMs = cached.lastMs,
-                            isSyncingMinuteArchive = false,
-                            minuteArchiveStatus = "${cached.size} NAS100 1M bars ready (5Y)"
-                        )
-                    } else it
-                }
-                return cached
+        fundingPipsArchives[symbol]?.let { return it }
+        _uiState.update { it.copy(isSyncingMinuteArchive = true, minuteArchiveStatus = "Loading FundingPips ${symbol.mt5Symbol} M1…") }
+        return runCatching {
+            val loaded = loader.loadFundingPipsMinuteArchive(symbol)
+            require(loaded.size >= 40) { "Empty FundingPips ${symbol.mt5Symbol} archive" }
+            fundingPipsArchives[symbol] = loaded
+            when (symbol) {
+                MarketSymbol.BTCUSDT -> packedMinuteCache = loaded
+                MarketSymbol.XAUUSD -> xauPackedMinuteCache = loaded
+                MarketSymbol.NAS100 -> nas100PackedMinuteCache = loaded
+                else -> Unit
             }
+            onStatus("${loaded.size} ${symbol.mt5Symbol} FundingPips M1 bars loaded")
             _uiState.update {
-                it.copy(isSyncingMinuteArchive = true, minuteArchiveStatus = "Loading 5Y NAS100 1M archive…")
+                if (it.activeSymbol == symbol) it.copy(
+                    minuteArchiveBarsCount = loaded.size,
+                    minuteArchiveStartMs = loaded.firstMs,
+                    minuteArchiveEndMs = loaded.lastMs,
+                    isSyncingMinuteArchive = false,
+                    minuteArchiveStatus = "${loaded.size} ${symbol.mt5Symbol} FundingPips M1 bars ready"
+                ) else it.copy(isSyncingMinuteArchive = false)
             }
-            val loaded = runCatching {
-                loader.loadOrFetchNas1005YearArchive(yearsBack = 5) { _, msg ->
-                    onStatus(msg)
-                    _uiState.update { it.copy(minuteArchiveStatus = msg) }
-                }
-            }.onFailure { err ->
-                if (err is kotlinx.coroutines.CancellationException) throw err
-                _uiState.update {
-                    it.copy(isSyncingMinuteArchive = false, minuteArchiveStatus = "NAS100 1M archive error: ${err.message}")
-                }
-            }.getOrNull()
-            if (loaded != null && loaded.size >= 40) {
-                nas100PackedMinuteCache = loaded
-                _uiState.update {
-                    if (it.activeSymbol == MarketSymbol.NAS100) {
-                        it.copy(
-                            minuteArchiveBarsCount = loaded.size,
-                            minuteArchiveStartMs = loaded.firstMs,
-                            minuteArchiveEndMs = loaded.lastMs,
-                            isSyncingMinuteArchive = false,
-                            minuteArchiveStatus = "${loaded.size} NAS100 1M bars synced (5Y)"
-                        )
-                    } else it.copy(isSyncingMinuteArchive = false)
-                }
-                return loaded
-            }
-            _uiState.update { it.copy(isSyncingMinuteArchive = false) }
-            return null
-        }
-        if (symbol != MarketSymbol.XAUUSD) {
-            return ensurePackedMinuteForMatrix(onStatus)
-        }
-        xauPackedMinuteCache?.takeIf { it.size >= 40 }?.let { cached ->
-            _uiState.update {
-                if (it.activeSymbol == MarketSymbol.XAUUSD) {
-                    it.copy(
-                        minuteArchiveBarsCount = cached.size,
-                        minuteArchiveStartMs = cached.firstMs,
-                        minuteArchiveEndMs = cached.lastMs,
-                        isSyncingMinuteArchive = false,
-                        minuteArchiveStatus = "${cached.size} XAU 1M bars ready (Dukascopy 5Y)"
-                    )
-                } else it
-            }
-            return cached
-        }
-        _uiState.update {
-            it.copy(isSyncingMinuteArchive = true, minuteArchiveStatus = "Loading 5Y XAUUSD 1M archive (Dukascopy)…")
-        }
-        val loaded = runCatching {
-            loader.loadOrFetchXauUsd5YearArchive(yearsBack = 5) { _, msg ->
-                onStatus(msg)
-                _uiState.update { it.copy(minuteArchiveStatus = msg) }
-            }
+            loaded
         }.onFailure { err ->
             if (err is kotlinx.coroutines.CancellationException) throw err
-            _uiState.update {
-                it.copy(isSyncingMinuteArchive = false, minuteArchiveStatus = "XAU 1M archive error: ${err.message}")
-            }
+            _uiState.update { it.copy(isSyncingMinuteArchive = false, minuteArchiveStatus = "FundingPips archive error: ${err.message}") }
         }.getOrNull()
-        if (loaded != null && loaded.size >= 40) {
-            xauPackedMinuteCache = loaded
-            _uiState.update {
-                if (it.activeSymbol == MarketSymbol.XAUUSD) {
-                    it.copy(
-                        minuteArchiveBarsCount = loaded.size,
-                        minuteArchiveStartMs = loaded.firstMs,
-                        minuteArchiveEndMs = loaded.lastMs,
-                        isSyncingMinuteArchive = false,
-                        minuteArchiveStatus = "${loaded.size} XAU 1M bars synced (Dukascopy 5Y)"
-                    )
-                } else it.copy(isSyncingMinuteArchive = false)
-            }
-            return loaded
-        }
-        _uiState.update { it.copy(isSyncingMinuteArchive = false) }
-        return null
     }
 
     private suspend fun ensureHourlyForSymbol(
         symbol: MarketSymbol,
         minuteArch: com.btcusdt.lab.model.PackedMinuteArchive?
     ): List<Candle> {
-        if (symbol == MarketSymbol.NAS100) {
-            if (nas100HourlyCache.isNotEmpty()) return nas100HourlyCache
-            val arch = minuteArch ?: ensurePackedMinuteForSymbol(MarketSymbol.NAS100) ?: return emptyList()
-            if (arch.size == 0) return emptyList()
-            val hourly = withContext(Dispatchers.Default) {
-                com.btcusdt.lab.engine.StrategyAnalyticsHelpers.aggregatePackedToHourly(arch)
-            }
-            nas100HourlyCache = hourly
-            return hourly
-        }
-        if (symbol != MarketSymbol.XAUUSD) return _uiState.value.hourlyCandles
-        if (xauHourlyCache.isNotEmpty()) return xauHourlyCache
-        val arch = minuteArch ?: ensurePackedMinuteForSymbol(MarketSymbol.XAUUSD) ?: return emptyList()
-        if (arch.size == 0) return emptyList()
+        fundingPipsHourly[symbol]?.let { return it }
+        val archive = minuteArch ?: ensurePackedMinuteForSymbol(symbol) ?: return emptyList()
         val hourly = withContext(Dispatchers.Default) {
-            com.btcusdt.lab.engine.StrategyAnalyticsHelpers.aggregatePackedToHourly(arch)
+            com.btcusdt.lab.engine.StrategyAnalyticsHelpers.aggregatePackedToHourly(archive)
         }
-        xauHourlyCache = hourly
+        fundingPipsHourly[symbol] = hourly
+        when (symbol) {
+            MarketSymbol.XAUUSD -> xauHourlyCache = hourly
+            MarketSymbol.NAS100 -> nas100HourlyCache = hourly
+            else -> Unit
+        }
         return hourly
     }
 
@@ -602,28 +483,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         params: List<com.btcusdt.lab.model.NoWickPresetParams>,
         symbol: MarketSymbol = _uiState.value.activeSymbol,
         onStatus: (String) -> Unit = {}
-    ): Pair<Map<Int, List<Candle>>, com.btcusdt.lab.model.PackedMinuteArchive?> {
-        val minuteArch = ensurePackedMinuteForSymbol(symbol, onStatus)
-        if (symbol == MarketSymbol.XAUUSD || (minuteArch != null && minuteArch.size >= 2_400_000)) {
-            return emptyMap<Int, List<Candle>>() to minuteArch
-        }
-        val steps = params.map { it.step }.toSet()
-        val need3m = steps.any { it % 5 != 0 && it < 5 } || 3 in steps
-        val need5m = steps.any { it >= 5 } || steps.isEmpty()
-        if (need5m) {
-            if (archive5mCache.isEmpty()) archive5mCache = loader.loadCachedSubHourlyArchiveIfPresent("5m")
-            if (archive5mCache.size < 400_000) {
-                archive5mCache = loader.ensureSubHourlyFiveYearArchive("5m", onStatus)
-            }
-        }
-        if (need3m) {
-            if (archive3mCache.isEmpty()) archive3mCache = loader.loadCachedSubHourlyArchiveIfPresent("3m")
-            if (archive3mCache.size < 650_000) {
-                archive3mCache = loader.ensureSubHourlyFiveYearArchive("3m", onStatus)
-            }
-        }
-        return buildMatrixBarsByStep() to minuteArch
-    }
+    ): Pair<Map<Int, List<Candle>>, com.btcusdt.lab.model.PackedMinuteArchive?> =
+        emptyMap<Int, List<Candle>>() to ensurePackedMinuteForSymbol(symbol, onStatus)
 
     private val matrixRunCache by lazy { com.btcusdt.lab.data.MatrixRunCache(getApplication()) }
 
@@ -652,8 +513,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching {
                 val (hourly, selectedPayload, pineCode) = kotlinx.coroutines.coroutineScope {
-                    val hDef = async(Dispatchers.IO) { loader.loadHourlyArchive() }
-                    val sDef = async(Dispatchers.IO) { loader.loadSelectedRunPayload() }
+                    val hDef = async(Dispatchers.IO) {
+                        val archive = loader.loadFundingPipsMinuteArchive(MarketSymbol.BTCUSDT)
+                        packedMinuteCache = archive
+                        fundingPipsArchives[MarketSymbol.BTCUSDT] = archive
+                        val bars = com.btcusdt.lab.engine.StrategyAnalyticsHelpers.aggregatePackedToHourly(archive)
+                        fundingPipsHourly[MarketSymbol.BTCUSDT] = bars
+                        bars
+                    }
+                    val sDef = async(Dispatchers.IO) {
+                        StrategyRunPayload("FundingPips MT5 • run strategy for broker results", "fundingpips-m1-unrun", "", "", emptyList(), emptyList(), emptyList(), null)
+                    }
                     val pDef = async(Dispatchers.IO) { loader.loadPineScript(StrategyPresetTemplate.SELECTED_PARTIAL) }
                     Triple(hDef.await(), sDef.await(), pDef.await())
                 }
@@ -692,14 +562,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 val tf = _uiState.value.activeTimeframe
                 val display = if (tf.isLiveIntraday) {
-                    val cachedIntraday = loader.loadCachedCandles(tf.binanceInterval ?: "15m")
-                    if (cachedIntraday.isNotEmpty()) {
-                        if (tf == Timeframe.M2 || tf == Timeframe.M10 || tf == Timeframe.M45) {
-                            loader.aggregateCandles(cachedIntraday, tf.minutes)
-                        } else cachedIntraday
-                    } else {
-                        hourly.takeLast(300)
-                    }
+                    buildDisplayFromPackedTail(packedMinuteCache!!, maxOf(1, tf.minutes), 10_000)
                 } else {
                     buildDisplayCandlesFor(hourly, tf)
                 }
@@ -710,7 +573,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else null
 
                 val parsedInputs = PineInputParser.parsePineInputs(pineCode)
-                val minHeader = loader.readPackedMinuteArchiveHeader()
+                val minHeader = packedMinuteCache?.let { Triple(it.size, it.firstMs, it.lastMs) }
                 val savedChartScripts = loader.loadChartScriptsState()
                 val savedExcludeWeekends = loader.loadExcludeWeekends()
                 val savedPropFirmConfig = loader.loadPropFirmConfig()
@@ -831,7 +694,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         minuteArchiveBarsCount = minHeader?.first ?: 0,
                         minuteArchiveStartMs = minHeader?.second ?: 0L,
                         minuteArchiveEndMs = minHeader?.third ?: 0L,
-                        minuteArchiveStatus = if (minHeader != null) "${minHeader.first} 1M bars ready (exact 1m EMA + OHLC)" else "Syncing 5Y 1M Binance archive…",
+                        minuteArchiveStatus = if (minHeader != null) "${minHeader.first} FundingPips BTCUSD M1 bars ready" else "FundingPips archive unavailable",
                         hourlyCandles = hourly,
                         displayCandles = display,
                         lastSyncedPrice = lastBar?.close,
@@ -886,7 +749,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (minHeader == null || minHeader.first < 2_400_000) {
                     syncMinuteArchiveNow()
                 }
-                wsClient.start(MarketSymbol.BTCUSDT.symbol)
+                syncLiveBinance(silent = true)
                 startMt5AutoPolling()
                 TokyoBackgroundScheduler.scheduleAll(getApplication())
                 BtcLabWidgetProvider.updateWidgetState(
@@ -1171,20 +1034,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             var candles = st.displayCandles
             val outsideWindow = candles.isEmpty() || desiredMs < candles.first().openTimeMs || desiredMs > candles.last().openTimeMs
             if (outsideWindow) {
-                if (st.activeSymbol == MarketSymbol.XAUUSD) {
-                    _uiState.update { it.copy(snackbarMessage = "Loading XAUUSD 1m candles for selected date...") }
-                    val window = loader.loadXauReplayWindow(desiredMs, windowDays = 60)
-                    if (window.isNotEmpty()) {
-                        candles = window
-                        dukascopyM1Cache[MarketSymbol.XAUUSD] = window
+                _uiState.update { it.copy(snackbarMessage = "Loading FundingPips ${st.activeSymbol.mt5Symbol} Replay…") }
+                val arch = ensurePackedMinuteForSymbol(st.activeSymbol)
+                if (arch != null) {
+                    val from = desiredMs - 3L * 86_400_000L
+                    val until = desiredMs + 60L * 86_400_000L
+                    val first = arch.openMs.binarySearch(from).let { if (it < 0) -it - 1 else it }
+                    val window = ArrayList<Candle>()
+                    for (i in first until arch.size) {
+                        val ms = arch.openMs[i]
+                        if (ms > until) break
+                        val scale = arch.priceScale.toDouble()
+                        window.add(Candle(ms, arch.openCents[i] / scale, arch.highCents[i] / scale,
+                            arch.lowCents[i] / scale, arch.closeCents[i] / scale,
+                            (arch.tickVolumes?.get(i) ?: 0).toDouble(), 1, false))
                     }
-                } else {
-                    _uiState.update { it.copy(snackbarMessage = "Loading BTCUSDT candles for selected date...") }
-                    val iv = st.activeTimeframe.binanceInterval ?: "1m"
-                    val window = loader.loadBtcReplayWindow(desiredMs, interval = iv, pages = 10)
-                    if (window.isNotEmpty()) {
-                        candles = window
-                    }
+                    if (window.isNotEmpty()) candles = window
                 }
             }
             if (candles.size < 20) {
@@ -1891,26 +1756,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val out = ArrayList<Candle>(minOf(maxDisplayBars + 16, arch.size - startIdx))
         var curBucket = -1L
         var bOpen = 0.0; var bHigh = 0.0; var bLow = 0.0; var bClose = 0.0
+        var bVolume = 0.0; var bCount = 0
         for (i in startIdx until arch.size) {
             val ms = arch.openMs[i]
             val bucket = (ms / stepMs) * stepMs
-            val o = arch.openCents[i] / 100.0
-            val h = arch.highCents[i] / 100.0
-            val l = arch.lowCents[i] / 100.0
-            val c = arch.closeCents[i] / 100.0
+            val o = arch.openCents[i] / arch.priceScale.toDouble()
+            val h = arch.highCents[i] / arch.priceScale.toDouble()
+            val l = arch.lowCents[i] / arch.priceScale.toDouble()
+            val c = arch.closeCents[i] / arch.priceScale.toDouble()
             if (bucket != curBucket) {
                 if (curBucket >= 0L) {
-                    out.add(Candle(curBucket, bOpen, bHigh, bLow, bClose, 0.0, step, false))
+                    out.add(Candle(curBucket, bOpen, bHigh, bLow, bClose, bVolume, bCount, bCount < step))
                 }
                 curBucket = bucket; bOpen = o; bHigh = h; bLow = l; bClose = c
+                bVolume = (arch.tickVolumes?.get(i) ?: 0).toDouble(); bCount = 1
             } else {
                 if (h > bHigh) bHigh = h
                 if (l < bLow) bLow = l
                 bClose = c
+                bVolume += (arch.tickVolumes?.get(i) ?: 0).toDouble(); bCount++
             }
         }
         if (curBucket >= 0L) {
-            out.add(Candle(curBucket, bOpen, bHigh, bLow, bClose, 0.0, step, false))
+            out.add(Candle(curBucket, bOpen, bHigh, bLow, bClose, bVolume, bCount, bCount < step))
         }
         return out
     }
@@ -1918,86 +1786,71 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun syncDukascopyMarket(symbol: MarketSymbol, silent: Boolean, forceNetwork: Boolean = false) {
         liveSyncJob?.cancel()
         liveSyncJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLiveSyncing = true, syncStatusText = "Loading ${symbol.symbol} 5Y + MT5 Live…") }
-            var arch = ensurePackedMinuteForSymbol(symbol)
+            _uiState.update { it.copy(isLiveSyncing = true, syncStatusText = "Loading FundingPips ${symbol.mt5Symbol}…") }
+            val arch = ensurePackedMinuteForSymbol(symbol)
+            if (arch == null) {
+                _uiState.update { it.copy(isLiveSyncing = false, syncStatusText = "FundingPips archive unavailable") }
+                return@launch
+            }
             val tf = _uiState.value.activeTimeframe
-            val targetMins = max(1, tf.minutes)
-            val maxBars = if (targetMins <= 3) 20_000 else if (targetMins <= 15) 14_000 else 10_000
-            if (arch != null && arch.size > 0 && _uiState.value.activeSymbol == symbol && !_uiState.value.replayState.active) {
-                val quickBase = withContext(Dispatchers.Default) {
-                    buildDisplayFromPackedTail(arch, targetMins, maxDisplayBars = maxBars)
-                }
-                if (quickBase.isNotEmpty()) {
-                    val qLast = quickBase.lastOrNull()
-                    val qPrev = quickBase.getOrNull((quickBase.size - 25).coerceAtLeast(0))
-                    val qChg = if (qLast != null && qPrev != null && qPrev.close > 0.0) ((qLast.close - qPrev.close) / qPrev.close) * 100.0 else null
-                    symbolDisplayCache[symbol] = quickBase to tf
-                    _uiState.update {
-                        if (it.activeSymbol != symbol) it else it.copy(
-                            displayCandles = quickBase,
-                            lastSyncedPrice = qLast?.close,
-                            priceChange24hPct = qChg,
-                            syncStatusText = "${symbol.symbol} • ${quickBase.size} ${tf.label} bars",
-                            latestNonce = if (!silent) it.latestNonce + 1 else it.latestNonce
-                        )
-                    }
-                }
-            }
-            arch = appendBridgeTailToArchive(symbol, arch)
-            val cached = dukascopyM1Cache[symbol]
-            val liveTail = if (!forceNetwork && cached != null && cached.isNotEmpty()) {
-                cached
-            } else {
-                loader.fetchDukascopyRecentCandles(symbol, daysBack = 3).getOrNull() ?: emptyList()
-            }
-            if (liveTail.isNotEmpty()) {
-                dukascopyM1Cache[symbol] = liveTail
-            }
-            if (_uiState.value.replayState.active) {
+            val step = maxOf(1, tf.minutes)
+            val maxBars = if (step <= 3) 20_000 else if (step <= 15) 14_000 else 10_000
+            val cachedTail = withContext(Dispatchers.IO) { loader.loadFundingPipsTail(symbol) }
+            val fetched = metaApiClient.fetchBridgeCandles(_uiState.value.mt5Config, symbol.mt5Symbol, 1, 1500)
+            val newBars = fetched.getOrNull().orEmpty().filter { it.openTimeMs > arch.lastMs }
+            val tail = loader.mergeCandles(cachedTail, newBars).filter { it.openTimeMs > arch.lastMs }
+            if (newBars.isNotEmpty()) withContext(Dispatchers.IO) { loader.saveFundingPipsTail(symbol, tail) }
+            if (_uiState.value.replayState.active || _uiState.value.activeSymbol != symbol) {
                 _uiState.update { it.copy(isLiveSyncing = false) }
                 return@launch
             }
-            val agg = withContext(Dispatchers.Default) {
-                val base = if (arch != null && arch.size > 0) {
-                    buildDisplayFromPackedTail(arch, targetMins, maxDisplayBars = maxBars)
-                } else emptyList()
-                val tailAgg = if (liveTail.isNotEmpty()) {
-                    val filteredTail = if (arch != null && arch.size > 0) liveTail.filter { it.openTimeMs > arch.lastMs } else liveTail
-                    if (filteredTail.isEmpty()) emptyList()
-                    else if (targetMins == 1) filteredTail
-                    else loader.aggregateCandles(filteredTail, targetMins)
-                } else emptyList()
-                if (base.isEmpty()) tailAgg
-                else if (tailAgg.isEmpty()) base
-                else base + tailAgg.filter { it.openTimeMs > base.last().openTimeMs }
-            }
-            if (agg.isEmpty()) {
-                _uiState.update {
-                    it.copy(
-                        isLiveSyncing = false,
-                        syncStatusText = "${symbol.symbol} offline (no archive)",
-                        snackbarMessage = if (!silent) "No local or live data for ${symbol.symbol}" else it.snackbarMessage
-                    )
+            val base = withContext(Dispatchers.Default) { buildDisplayFromPackedTail(arch, step, maxBars) }
+            val tailAgg = if (step == 1) tail else loader.aggregateCandles(tail, step)
+            val display = if (tailAgg.isEmpty()) base else {
+                val merged = ArrayList<Candle>(base.size + tailAgg.size)
+                merged.addAll(base)
+                for (c in tailAgg) {
+                    val prev = merged.lastOrNull()
+                    if (prev != null && prev.openTimeMs == c.openTimeMs) {
+                        merged[merged.lastIndex] = prev.copy(high = maxOf(prev.high, c.high), low = minOf(prev.low, c.low), close = c.close,
+                            volume = prev.volume + c.volume, minutesCovered = prev.minutesCovered + c.minutesCovered,
+                            isPartial = prev.minutesCovered + c.minutesCovered < step)
+                    } else if (prev == null || c.openTimeMs > prev.openTimeMs) merged.add(c)
                 }
-                return@launch
+                merged.takeLast(maxBars)
             }
-            val last = agg.lastOrNull()
-            val prev = agg.getOrNull((agg.size - 25).coerceAtLeast(0))
-            val chg = if (last != null && prev != null && prev.close > 0.0) ((last.close - prev.close) / prev.close) * 100.0 else null
-            val (symBoxes, symPlans) = withContext(Dispatchers.Default) {
-                StrategySimulator.buildCurrentDaySessionArt(agg, _uiState.value.editorConfig)
+            val archivedHourly = ensureHourlyForSymbol(symbol, arch)
+            val hourlyTail = loader.aggregateCandles(tail, 60)
+            val hourly = if (hourlyTail.isEmpty()) archivedHourly else {
+                val merged = ArrayList<Candle>(archivedHourly.size + hourlyTail.size)
+                merged.addAll(archivedHourly)
+                for (c in hourlyTail) {
+                    val prev = merged.lastOrNull()
+                    if (prev != null && prev.openTimeMs == c.openTimeMs) {
+                        val covered = prev.minutesCovered + c.minutesCovered
+                        merged[merged.lastIndex] = prev.copy(
+                            high = maxOf(prev.high, c.high), low = minOf(prev.low, c.low), close = c.close,
+                            volume = prev.volume + c.volume, minutesCovered = covered,
+                            isPartial = covered < 60
+                        )
+                    } else if (prev == null || c.openTimeMs > prev.openTimeMs) merged.add(c)
+                }
+                merged
             }
-            _uiState.update {
-                it.copy(
-                    displayCandles = agg,
-                    boxes = symBoxes,
-                    plans = symPlans,
+            val last = display.lastOrNull()
+            val prev = display.getOrNull((display.size - 25).coerceAtLeast(0))
+            _uiState.update { st ->
+                if (st.activeSymbol != symbol) st else st.copy(
+                    displayCandles = display,
+                    hourlyCandles = hourly,
                     isLiveSyncing = false,
+                    wsConnected = fetched.isSuccess,
+                    wsStatusText = if (fetched.isSuccess) "MT5 M1 live" else "MT5 M1 unavailable",
                     lastSyncedPrice = last?.close,
-                    priceChange24hPct = chg,
-                    syncStatusText = "${symbol.symbol} • ${agg.size} ${tf.label} bars",
-                    latestNonce = if (!silent) it.latestNonce + 1 else it.latestNonce,
-                    snackbarMessage = if (!silent) "Loaded ${symbol.symbol} (${agg.size} ${tf.label} bars)" else it.snackbarMessage
+                    priceChange24hPct = if (last != null && prev != null && prev.close > 0) (last.close - prev.close) / prev.close * 100 else null,
+                    syncStatusText = if (fetched.isSuccess) "FundingPips MT5 live • ${display.size} ${tf.label} bars" else "FundingPips archive • live bridge unavailable",
+                    latestNonce = if (!silent) st.latestNonce + 1 else st.latestNonce,
+                    snackbarMessage = if (!silent && fetched.isFailure) fetched.exceptionOrNull()?.message else st.snackbarMessage
                 )
             }
         }
@@ -2006,92 +1859,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // --- Market Chart Timeframes & Live Binance Spot Sync ---
 
     fun selectTimeframe(tf: Timeframe) {
-        olderHistoryJob?.cancel()
-        olderHistoryTargetBeforeMs = Long.MAX_VALUE
         loader.saveTimeframe(tf)
         _uiState.update { it.copy(activeTimeframe = tf) }
-        val sym = _uiState.value.activeSymbol
-        if (_uiState.value.replayState.active) return
-        if (sym != MarketSymbol.BTCUSDT) {
-            syncDukascopyMarket(sym, silent = true)
-            return
-        }
-        viewModelScope.launch {
-            val hourly = _uiState.value.hourlyCandles
-            if (tf.isLiveIntraday) {
-                val interval = tf.binanceInterval ?: "15m"
-                val cached = loader.loadCachedCandles(interval)
-                if (cached.isNotEmpty()) {
-                    val agg = if (tf == Timeframe.M2 || tf == Timeframe.M10 || tf == Timeframe.M45) {
-                        loader.aggregateCandles(cached, tf.minutes)
-                    } else cached
-                    _uiState.update { it.copy(displayCandles = agg, syncStatusText = "Live ${tf.label} (${agg.size} bars)") }
-                }
-                _uiState.update { it.copy(isLiveSyncing = true) }
-                // Load seamless contiguous intraday series (bridges any gap between cached history and latest 1,000 bars)
-                val res = loader.syncIntradaySeamless(interval, initialPages = 5)
-                res.onSuccess { liveBars ->
-                    val rawAgg = if (tf == Timeframe.M2 || tf == Timeframe.M10 || tf == Timeframe.M45) {
-                        loader.aggregateCandles(liveBars, tf.minutes)
-                    } else liveBars
-                    val btcArch = packedMinuteCache
-                    val targetMins = max(1, tf.minutes)
-                    val agg = if (btcArch != null && btcArch.size > 0 && targetMins <= 30) {
-                        val maxBars = if (targetMins <= 3) 20_000 else if (targetMins <= 15) 14_000 else 10_000
-                        val archTail = withContext(Dispatchers.Default) {
-                            buildDisplayFromPackedTail(btcArch, targetMins, maxDisplayBars = maxBars)
-                        }
-                        if (archTail.isEmpty()) rawAgg
-                        else if (rawAgg.isEmpty()) archTail
-                        else archTail + rawAgg.filter { it.openTimeMs > archTail.last().openTimeMs }
-                    } else rawAgg
-                    val last = agg.lastOrNull()
-                    // Ensure live session drawings exist for intraday bars too
-                    val hourlyFromIntraday = loader.aggregateCandles(liveBars, 60)
-                    val (updatedBoxes, updatedPlans, _) = withContext(Dispatchers.Default) {
-                        StrategySimulator.buildLiveSessionOverlays(
-                            hourlyCandles = hourlyFromIntraday,
-                            existingBoxes = _uiState.value.boxes,
-                            existingPlans = _uiState.value.plans,
-                            existingLegs = selectedPayloadCache?.rawLegs ?: emptyList(),
-                            config = _uiState.value.editorConfig
-                        )
-                    }
-                    _uiState.update {
-                        val showFourZone = it.chartScripts.any { cs -> cs.kind == "strategy" && !cs.isMatrixPreset && cs.visible }
-                        val updatedScripts = it.chartScripts.map { cs ->
-                            if (cs.kind == "strategy" && !cs.isMatrixPreset) cs.copy(boxes = updatedBoxes, plans = updatedPlans) else cs
-                        }
-                        it.copy(
-                            displayCandles = agg,
-                            chartScripts = updatedScripts,
-                            boxes = if (showFourZone) updatedBoxes else it.boxes,
-                            plans = if (showFourZone) updatedPlans else it.plans,
-                            isLiveSyncing = false,
-                            lastSyncedPrice = last?.close ?: it.lastSyncedPrice,
-                            syncStatusText = "Vela Live ${tf.label} • ${agg.size} bars"
-                        )
-                    }
-                }.onFailure {
-                    _uiState.update {
-                        it.copy(
-                            displayCandles = if (it.displayCandles.isEmpty()) hourly else it.displayCandles,
-                            isLiveSyncing = false,
-                            syncStatusText = "Offline — showing cached/1H archive",
-                            snackbarMessage = "Binance intraday fetch unavailable offline; showing cached archive"
-                        )
-                    }
-                }
-            } else {
-                val built = withContext(Dispatchers.Default) { buildDisplayCandlesFor(hourly, tf) }
-                _uiState.update {
-                    it.copy(
-                        displayCandles = built,
-                        syncStatusText = "Vela BTCUSDT ${tf.label} • ${built.size} bars"
-                    )
-                }
-            }
-        }
+        if (!_uiState.value.replayState.active) syncDukascopyMarket(_uiState.value.activeSymbol, silent = true)
     }
 
     private fun buildDisplayCandlesFor(hourly: List<Candle>, tf: Timeframe): List<Candle> {
@@ -2109,133 +1879,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun syncLiveBinance(silent: Boolean = false) {
-        val sym = _uiState.value.activeSymbol
-        if (_uiState.value.replayState.active) return
-        if (sym != MarketSymbol.BTCUSDT) {
-            syncDukascopyMarket(sym, silent, forceNetwork = true)
-            return
-        }
-        liveSyncJob?.cancel()
-        liveSyncJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLiveSyncing = true) }
-            val tf = _uiState.value.activeTimeframe
-            val interval = if (tf.isLiveIntraday) (tf.binanceInterval ?: "15m") else "1h"
-            val result = if (tf.isLiveIntraday) {
-                loader.syncIntradaySeamless(interval, initialPages = 5)
-            } else {
-                loader.fetchBinanceKlines(interval, limit = 1000)
-            }
-            result.onSuccess { fetched ->
-                if (!tf.isLiveIntraday) {
-                    val fullSynced = loader.syncHourlyArchiveTail(_uiState.value.hourlyCandles)
-                    val merged = loader.mergeHourlyCandlesPreferFull(fullSynced, fetched)
-                    val display = withContext(Dispatchers.Default) { buildDisplayCandlesFor(merged, tf) }
-                    val (updatedBoxes, updatedPlans, updatedLegs) = withContext(Dispatchers.Default) {
-                        StrategySimulator.buildLiveSessionOverlays(
-                            hourlyCandles = merged,
-                            existingBoxes = _uiState.value.boxes,
-                            existingPlans = _uiState.value.plans,
-                            existingLegs = selectedPayloadCache?.rawLegs ?: emptyList(),
-                            config = _uiState.value.editorConfig
-                        )
-                    }
-                    val (positions, _) = withContext(Dispatchers.Default) {
-                        TradeAccounting.groupPositions(updatedLegs)
-                    }
-                    val last = fetched.lastOrNull()
-                    val prev24 = fetched.getOrNull((fetched.size - 25).coerceAtLeast(0))
-                    val chg = if (last != null && prev24 != null && prev24.close > 0.0) {
-                        ((last.close - prev24.close) / prev24.close) * 100.0
-                    } else _uiState.value.priceChange24hPct
-                    _uiState.update {
-                        val showFourZone = it.chartScripts.any { cs -> cs.kind == "strategy" && !cs.isMatrixPreset && cs.visible }
-                        val updatedScripts = it.chartScripts.map { cs ->
-                            if (cs.kind == "strategy" && !cs.isMatrixPreset) {
-                                cs.copy(boxes = updatedBoxes, plans = updatedPlans, positions = if (positions.isNotEmpty()) positions else cs.positions)
-                            } else cs
-                        }
-                        val keepApplied = it.isCustomMatrixApplied
-                        it.copy(
-                            hourlyCandles = merged,
-                            displayCandles = display,
-                            chartScripts = updatedScripts,
-                            boxes = if (showFourZone) updatedBoxes else it.boxes,
-                            plans = if (showFourZone) updatedPlans else it.plans,
-                            allPositions = if (!keepApplied && showFourZone && positions.isNotEmpty()) positions else it.allPositions,
-                            openLegs = if (!keepApplied && showFourZone) updatedLegs.filter { leg -> !leg.isClosed } else it.openLegs,
-                            isLiveSyncing = false,
-                            lastSyncedPrice = last?.close ?: it.lastSyncedPrice,
-                            priceChange24hPct = chg,
-                            syncStatusText = "Vela Live • ${display.size} ${tf.label} bars",
-                            snackbarMessage = if (!silent) "Synced live BTC/USDT from Binance Spot" else it.snackbarMessage
-                        )
-                    }
-                    refreshActiveStrategiesRealtime(merged)
-                } else {
-                    // fetched is already seamlessly bridged and contiguous from syncIntradaySeamless()
-                    val agg = if (tf == Timeframe.M2 || tf == Timeframe.M10 || tf == Timeframe.M45) {
-                        loader.aggregateCandles(fetched, tf.minutes)
-                    } else fetched
-                    val hourlyFromIntraday = loader.aggregateCandles(fetched, 60)
-                    // Keep 5Y hourly archive continuously backfilled from 2026-11-18 -> now with zero gaps
-                    val mergedFullHourly = withContext(Dispatchers.IO) {
-                        loader.mergeHourlyCandlesPreferFull(
-                            loader.syncHourlyArchiveTail(_uiState.value.hourlyCandles),
-                            hourlyFromIntraday
-                        )
-                    }
-                    val (updatedBoxes, updatedPlans, updatedLegs) = withContext(Dispatchers.Default) {
-                        StrategySimulator.buildLiveSessionOverlays(
-                            hourlyCandles = mergedFullHourly.takeLast(1200),
-                            existingBoxes = _uiState.value.boxes,
-                            existingPlans = _uiState.value.plans,
-                            existingLegs = selectedPayloadCache?.rawLegs ?: emptyList(),
-                            config = _uiState.value.editorConfig
-                        )
-                    }
-                    val (positions, _) = withContext(Dispatchers.Default) {
-                        TradeAccounting.groupPositions(updatedLegs)
-                    }
-                    val last = agg.lastOrNull()
-                    val prev24Hourly = hourlyFromIntraday.getOrNull((hourlyFromIntraday.size - 25).coerceAtLeast(0))
-                    val chg = if (last != null && prev24Hourly != null && prev24Hourly.close > 0.0) {
-                        ((last.close - prev24Hourly.close) / prev24Hourly.close) * 100.0
-                    } else _uiState.value.priceChange24hPct
-                    _uiState.update {
-                        val showFourZone = it.chartScripts.any { cs -> cs.kind == "strategy" && !cs.isMatrixPreset && cs.visible }
-                        val updatedScripts = it.chartScripts.map { cs ->
-                            if (cs.kind == "strategy" && !cs.isMatrixPreset) {
-                                cs.copy(boxes = updatedBoxes, plans = updatedPlans, positions = if (positions.isNotEmpty()) positions else cs.positions)
-                            } else cs
-                        }
-                        val keepApplied = it.isCustomMatrixApplied
-                        it.copy(
-                            hourlyCandles = mergedFullHourly,
-                            displayCandles = agg,
-                            chartScripts = updatedScripts,
-                            boxes = if (showFourZone) updatedBoxes else it.boxes,
-                            plans = if (showFourZone) updatedPlans else it.plans,
-                            allPositions = if (!keepApplied && showFourZone && positions.isNotEmpty()) positions else it.allPositions,
-                            openLegs = if (!keepApplied && showFourZone) updatedLegs.filter { leg -> !leg.isClosed } else it.openLegs,
-                            isLiveSyncing = false,
-                            lastSyncedPrice = last?.close ?: it.lastSyncedPrice,
-                            priceChange24hPct = chg,
-                            syncStatusText = "Vela Live ${tf.label} • ${agg.size} bars",
-                            snackbarMessage = if (!silent) "Live ${tf.label} bars updated" else it.snackbarMessage
-                        )
-                    }
-                    refreshActiveStrategiesRealtime(mergedFullHourly)
-                }
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        isLiveSyncing = false,
-                        syncStatusText = "Archive mode (offline)",
-                        snackbarMessage = if (!silent) "Live sync failed: ${err.message}" else it.snackbarMessage
-                    )
-                }
-            }
-        }
+        if (!_uiState.value.replayState.active) syncDukascopyMarket(_uiState.value.activeSymbol, silent, forceNetwork = true)
     }
 
     fun jumpToLatest() {
@@ -2310,37 +1954,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * merging into disk cache and prepending seamlessly onto displayCandles.
      */
     fun loadOlderChartHistory(beforeMs: Long) {
-        val st = _uiState.value
-        if (st.activeSymbol != MarketSymbol.BTCUSDT || !st.activeTimeframe.isLiveIntraday) return
-        val interval = st.activeTimeframe.binanceInterval ?: return
-        val archiveFloorMs = 1_637_193_600_000L // 2021-11-18 00:00 UTC
-        if (beforeMs <= archiveFloorMs) return
-        if (olderHistoryJob?.isActive == true || beforeMs >= olderHistoryTargetBeforeMs) return
-        olderHistoryTargetBeforeMs = beforeMs
+        if (olderHistoryJob?.isActive == true) return
+        val symbol = _uiState.value.activeSymbol
+        val tf = _uiState.value.activeTimeframe
         olderHistoryJob = viewModelScope.launch {
-            val tf = _uiState.value.activeTimeframe
-            _uiState.update { it.copy(isLiveSyncing = true) }
-            val res = loader.fetchBinanceKlinesDeep(interval, pages = 5, endTimeMs = beforeMs - 1L)
-            res.onSuccess { mergedRaw ->
-                val agg = if (tf == Timeframe.M2 || tf == Timeframe.M10 || tf == Timeframe.M45) {
-                    loader.aggregateCandles(mergedRaw, tf.minutes)
-                } else mergedRaw
-                _uiState.update { cur ->
-                    if (cur.activeTimeframe != tf || cur.activeSymbol != MarketSymbol.BTCUSDT) {
-                        cur.copy(isLiveSyncing = false)
-                    } else {
-                        val sameTfCur = cur.displayCandles.filter { it.minutesCovered <= tf.minutes }
-                        val combined = loader.mergeCandles(agg, sameTfCur)
-                        cur.copy(
-                            displayCandles = combined,
-                            isLiveSyncing = false,
-                            syncStatusText = "Vela Live ${tf.label} • ${combined.size} bars"
-                        )
-                    }
-                }
-            }.onFailure {
-                olderHistoryTargetBeforeMs = Long.MAX_VALUE
-                _uiState.update { it.copy(isLiveSyncing = false) }
+            val arch = ensurePackedMinuteForSymbol(symbol) ?: return@launch
+            val step = maxOf(1, tf.minutes)
+            val end = arch.openMs.binarySearch(beforeMs).let { if (it < 0) -it - 1 else it }
+            val first = (end - step * 5000).coerceAtLeast(0)
+            val raw = ArrayList<Candle>(end - first)
+            val scale = arch.priceScale.toDouble()
+            for (i in first until end) raw.add(Candle(arch.openMs[i], arch.openCents[i] / scale,
+                arch.highCents[i] / scale, arch.lowCents[i] / scale, arch.closeCents[i] / scale,
+                (arch.tickVolumes?.get(i) ?: 0).toDouble(), 1, false))
+            val older = if (step == 1) raw else loader.aggregateCandles(raw, step)
+            _uiState.update { st ->
+                if (st.activeSymbol != symbol || st.activeTimeframe != tf) st else st.copy(
+                    displayCandles = loader.mergeCandles(older, st.displayCandles),
+                    syncStatusText = "FundingPips ${symbol.mt5Symbol} • loaded older ${tf.label} bars"
+                )
             }
         }
     }
@@ -2753,9 +2385,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val tmpl = st.selectedTemplate
         val useVm = st.usePineTsVm
         val useMag = st.barMagnifierEnabled
+        if (useMag) {
+            _uiState.update { it.copy(snackbarMessage = "FundingPips tick replay is unavailable; turn off Bar Magnifier to use broker M1 candles") }
+            return
+        }
         val isFullSelectedDefault = !useMag && tmpl == StrategyPresetTemplate.SELECTED_PARTIAL &&
             cfg.startDateIso.contains("2021-11-18") && cfg.endDateIso.contains("2026-11-18") &&
-            selectedPayloadCache != null && !useVm
+            selectedPayloadCache?.rawLegs?.isNotEmpty() == true && !useVm
 
         strategyRunJob = viewModelScope.launch {
             val modeTag = if (useVm) "PineTS VM" else "Fast Engine"
@@ -2774,9 +2410,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else emptyList()
 
                 if (st.activeCustomScriptId == null && (tmpl == StrategyPresetTemplate.XAU_1400_FIB || tmpl == StrategyPresetTemplate.IST_GOLD_FIB_SBM)) {
-                    val xauArchive = loader.loadOrFetchXauUsd5YearArchive(yearsBack = 5) { p, msg ->
-                        _uiState.update { it.copy(strategyRunProgress = p * 0.6f, strategyRunMessage = msg) }
-                    }
+                    val xauArchive = ensurePackedMinuteForSymbol(MarketSymbol.XAUUSD)
+                        ?: error("FundingPips XAUUSD archive unavailable")
                     if (xauArchive.size == 0) {
                         error("No XAUUSD 1-minute bars returned from Dukascopy")
                     }
@@ -2833,10 +2468,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val m1 = (startIdx until xauArchive.size).map { idx ->
                             Candle(
                                 openTimeMs = xauArchive.openMs[idx],
-                                open = xauArchive.openCents[idx] / 100.0,
-                                high = xauArchive.highCents[idx] / 100.0,
-                                low = xauArchive.lowCents[idx] / 100.0,
-                                close = xauArchive.closeCents[idx] / 100.0,
+                                open = xauArchive.openCents[idx] / xauArchive.priceScale.toDouble(),
+                                high = xauArchive.highCents[idx] / xauArchive.priceScale.toDouble(),
+                                low = xauArchive.lowCents[idx] / xauArchive.priceScale.toDouble(),
+                                close = xauArchive.closeCents[idx] / xauArchive.priceScale.toDouble(),
                                 volume = 0.0,
                                 minutesCovered = 1,
                                 isPartial = false
@@ -2978,10 +2613,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             (maxOf(0, minuteArch.size - 10_000) until minuteArch.size).map { idx ->
                                 Candle(
                                     openTimeMs = minuteArch.openMs[idx],
-                                    open = minuteArch.openCents[idx] / 100.0,
-                                    high = minuteArch.highCents[idx] / 100.0,
-                                    low = minuteArch.lowCents[idx] / 100.0,
-                                    close = minuteArch.closeCents[idx] / 100.0,
+                                    open = minuteArch.openCents[idx] / minuteArch.priceScale.toDouble(),
+                                    high = minuteArch.highCents[idx] / minuteArch.priceScale.toDouble(),
+                                    low = minuteArch.lowCents[idx] / minuteArch.priceScale.toDouble(),
+                                    close = minuteArch.closeCents[idx] / minuteArch.priceScale.toDouble(),
                                     volume = 0.0,
                                     minutesCovered = 1,
                                     isPartial = false
@@ -3243,15 +2878,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                     val isFullSelectedDefault = tmpl == StrategyPresetTemplate.SELECTED_PARTIAL &&
-                        selectedPayloadCache != null
+                        selectedPayloadCache?.rawLegs?.isNotEmpty() == true
                     val payload = when {
                         isFullSelectedDefault -> selectedPayloadCache!!
                         tmpl == StrategyPresetTemplate.XAU_1400_FIB -> {
-                            val xau = loader.loadOrFetchXauUsd5YearArchive(yearsBack = 5)
+                            val xau = ensurePackedMinuteForSymbol(MarketSymbol.XAUUSD) ?: error("FundingPips XAUUSD archive unavailable")
                             withContext(Dispatchers.Default) { Xau1400FibEngine.simulate(xau, riskUsdt = cfg.riskUsdt) }
                         }
                         tmpl == StrategyPresetTemplate.IST_GOLD_FIB_SBM -> {
-                            val xau = loader.loadOrFetchXauUsd5YearArchive(yearsBack = 5)
+                            val xau = ensurePackedMinuteForSymbol(MarketSymbol.XAUUSD) ?: error("FundingPips XAUUSD archive unavailable")
                             val scriptSrc = loader.loadPineScript(tmpl)
                             withContext(Dispatchers.Default) { IstGoldFibSbmEngine.simulate(xau, pineCode = scriptSrc) }
                         }
@@ -3655,25 +3290,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var liquiditySweepJob: Job? = null
 
-    private suspend fun appendBridgeTailToArchive(
-        sym: MarketSymbol,
-        baseArch: com.btcusdt.lab.model.PackedMinuteArchive?
-    ): com.btcusdt.lab.model.PackedMinuteArchive? {
-        if (sym != MarketSymbol.XAUUSD && sym != MarketSymbol.NAS100) return baseArch
-        val mt5Sym = if (sym == MarketSymbol.XAUUSD) "XAUUSD" else "NAS100"
-        val tail = metaApiClient.fetchBridgeCandles(_uiState.value.mt5Config, mt5Sym, stepMinutes = 1, limit = 30_000).getOrNull()
-        if (tail.isNullOrEmpty()) return baseArch
-        val merged = loader.appendTailToPackedArchive(sym, tail) ?: return baseArch
-        if (sym == MarketSymbol.XAUUSD) {
-            xauPackedMinuteCache = merged
-            xauHourlyCache = emptyList()
-        } else {
-            nas100PackedMinuteCache = merged
-            nas100HourlyCache = emptyList()
-        }
-        return merged
-    }
-
     fun selectLiquiditySweepSymbol(sym: MarketSymbol) {
         val cachedRun = matrixRunCache.loadLatestLiquiditySweepRun(sym.symbol)
         val snapNow = _uiState.value.mt5Snapshot
@@ -3703,7 +3319,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             var arch = ensurePackedMinuteForSymbol(sym)
-            arch = appendBridgeTailToArchive(sym, arch)
             val count = arch?.size ?: 0
             val span = if (arch != null && arch.size > 0) {
                 val s = java.time.Instant.ofEpochMilli(arch.firstMs).atZone(java.time.ZoneOffset.UTC).toLocalDate()
@@ -3723,22 +3338,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val sym = _uiState.value.liquiditySweepSymbol
         viewModelScope.launch {
             _uiState.update { it.copy(isRunningLiquiditySweep = true, liquiditySweepProgress = 0.05f, liquiditySweepStatus = "Syncing ${sym.symbol} 1M + latest candles...") }
-            var arch = when (sym) {
-                MarketSymbol.NAS100 -> runCatching {
-                    loader.loadOrFetchNas1005YearArchive(yearsBack = 5, forceRefresh = false) { p, msg ->
-                        _uiState.update { it.copy(liquiditySweepProgress = p, liquiditySweepStatus = msg) }
-                    }
-                }.getOrNull()
-                MarketSymbol.XAUUSD -> runCatching {
-                    loader.loadOrFetchXauUsd5YearArchive(yearsBack = 5, forceRefresh = false) { p, msg ->
-                        _uiState.update { it.copy(liquiditySweepProgress = p, liquiditySweepStatus = msg) }
-                    }
-                }.getOrNull()
-                else -> ensurePackedMinuteForSymbol(sym) { msg ->
-                    _uiState.update { it.copy(liquiditySweepStatus = msg) }
-                }
+            val arch = ensurePackedMinuteForSymbol(sym) { msg ->
+                _uiState.update { it.copy(liquiditySweepStatus = msg) }
             }
-            arch = appendBridgeTailToArchive(sym, arch)
             val count = arch?.size ?: 0
             val span = if (arch != null && arch.size > 0) {
                 val s = java.time.Instant.ofEpochMilli(arch.firstMs).atZone(java.time.ZoneOffset.UTC).toLocalDate()
@@ -4224,12 +3826,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     sourceId == "SCRIPT_IST_GOLD" -> {
-                        val xau = loader.loadOrFetchXauUsd5YearArchive(yearsBack = 5)
+                        val xau = ensurePackedMinuteForSymbol(MarketSymbol.XAUUSD) ?: error("FundingPips XAUUSD archive unavailable")
                         val code = loader.loadPineScript(StrategyPresetTemplate.IST_GOLD_FIB_SBM)
                         withContext(Dispatchers.Default) { IstGoldFibSbmEngine.simulate(xau, pineCode = code).rawLegs }
                     }
                     sourceId == "SCRIPT_XAU_1400" -> {
-                        val xau = loader.loadOrFetchXauUsd5YearArchive(yearsBack = 5)
+                        val xau = ensurePackedMinuteForSymbol(MarketSymbol.XAUUSD) ?: error("FundingPips XAUUSD archive unavailable")
                         withContext(Dispatchers.Default) { Xau1400FibEngine.simulate(xau, riskUsdt = st.editorConfig.riskUsdt).rawLegs }
                     }
                     sourceId.startsWith("CHART_SCRIPT:") -> {
@@ -4860,42 +4462,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         matrixStatusMessage = if (sym == MarketSymbol.XAUUSD) {
-                            "Loading 5-year 1M XAUUSD archive (Dukascopy BID)…"
+                            "Loading FundingPips XAUUSD 5-year M1 archive…"
                         } else {
-                            "Loading 5-year 1M Binance archive (~2.63M 1-minute bars)…"
+                            "Loading FundingPips ${sym.mt5Symbol} 5-year M1 archive…"
                         }
                     )
                 }
-                val liveDisplayHourly = if (sym == MarketSymbol.BTCUSDT && stateSnap.displayCandles.isNotEmpty()) {
-                    loader.aggregateCandles(stateSnap.displayCandles, 60)
-                } else emptyList()
-                val fullHourly = if (sym == MarketSymbol.BTCUSDT) {
-                    val syncedHourly = loader.syncHourlyArchiveTail(stateSnap.hourlyCandles)
-                    loader.mergeHourlyCandlesPreferFull(syncedHourly, liveDisplayHourly)
-                } else emptyList()
-
-                // Release legacy 3m/5m candle object caches BEFORE loading/syncing 1M archive so heap stays well below 512MB
-                archive3mCache = emptyList()
-                archive5mCache = emptyList()
-                System.gc()
                 val minuteArchive = ensurePackedMinuteForSymbol(sym) { msg ->
                     _uiState.update { it.copy(matrixStatusMessage = msg) }
                 }
-                val effectiveHourly = if (sym == MarketSymbol.XAUUSD) {
-                    ensureHourlyForSymbol(sym, minuteArchive)
-                } else fullHourly
-                val barsByStep = if (sym == MarketSymbol.BTCUSDT && (minuteArchive == null || minuteArchive.size < 2_400_000)) {
-                    val requestedSteps = cfg.timeframesRange.split(',').mapNotNull { it.trim().toIntOrNull() }
-                    archive5mCache = loader.ensureSubHourlyFiveYearArchive("5m") { msg ->
-                        _uiState.update { it.copy(matrixStatusMessage = msg) }
-                    }
-                    if (3 in requestedSteps || requestedSteps.any { it < 5 && it % 5 != 0 }) {
-                        archive3mCache = loader.ensureSubHourlyFiveYearArchive("3m") { msg ->
-                            _uiState.update { it.copy(matrixStatusMessage = msg) }
-                        }
-                    }
-                    buildMatrixBarsByStep()
-                } else emptyMap()
+                val effectiveHourly = ensureHourlyForSymbol(sym, minuteArchive)
+                val barsByStep = emptyMap<Int, List<Candle>>()
 
                 val firstMsSpan = minuteArchive?.firstMs?.takeIf { it > 0L }
                     ?: barsByStep[5]?.firstOrNull()?.openTimeMs
@@ -5099,13 +4676,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 next
             } else stNow.brokerBasis
             val resolvedShadows = resolveShadowInterventionsInternal(stNow.shadowInterventions, snap, stNow.hourlyCandles)
+            val liveSymbol = stNow.activeSymbol
+            val liveBar = if (!stNow.replayState.active) {
+                metaApiClient.fetchBridgeLiveBar(cfg, liveSymbol.mt5Symbol).getOrNull()
+            } else null
             _uiState.update {
+                val nextDisplay = if (liveBar != null && it.activeSymbol == liveSymbol && !it.replayState.active) {
+                    val bucketMs = maxOf(1, it.activeTimeframe.minutes) * 60_000L
+                    val bucket = (liveBar.openTimeMs / bucketMs) * bucketMs
+                    val last = it.displayCandles.lastOrNull()
+                    when {
+                        last == null || bucket > last.openTimeMs -> it.displayCandles + liveBar.copy(openTimeMs = bucket)
+                        bucket == last.openTimeMs -> it.displayCandles.dropLast(1) + last.copy(
+                            high = maxOf(last.high, liveBar.high), low = minOf(last.low, liveBar.low),
+                            close = liveBar.close, isPartial = true
+                        )
+                        else -> it.displayCandles
+                    }
+                } else it.displayCandles
                 it.copy(
                     isSyncingMt5 = false,
                     mt5Snapshot = snap,
                     mt5AutoStatus = autoSt ?: it.mt5AutoStatus,
                     brokerBasis = updatedBasis,
-                    shadowInterventions = resolvedShadows
+                    shadowInterventions = resolvedShadows,
+                    displayCandles = nextDisplay,
+                    wsConnected = liveBar != null,
+                    wsStatusText = if (liveBar != null) "MT5 live candle" else "MT5 live candle unavailable",
+                    lastSyncedPrice = liveBar?.close ?: it.lastSyncedPrice
                 )
             }
         }
@@ -5385,7 +4983,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ): List<ShadowInterventionRecord> {
         if (current.isEmpty()) return current
         val nowMs = System.currentTimeMillis()
-        val m1 = loader.fetchBinanceKlines("1m", limit = 1000).getOrDefault(emptyList())
+        val m1 = loader.loadFundingPipsTail(_uiState.value.activeSymbol)
         val candles = if (m1.isNotEmpty()) m1 else hourly
         var changed = false
         val updated = current.map { rec ->
@@ -6174,9 +5772,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                     runCatching {
-                        val xau = loader.loadOrFetchXauUsd5YearArchive(yearsBack = 5) { p, msg ->
-                            _uiState.update { it.copy(strategyRunProgress = p * 0.6f, strategyRunMessage = msg) }
-                        }
+                        val xau = ensurePackedMinuteForSymbol(MarketSymbol.XAUUSD)
+                            ?: error("FundingPips XAUUSD archive unavailable")
                         if (xau.size == 0) error("No XAUUSD 1-minute bars returned from Dukascopy")
                         val payload = withContext(Dispatchers.Default) {
                             if (tmpl == StrategyPresetTemplate.IST_GOLD_FIB_SBM) {
@@ -6212,10 +5809,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             val m1 = (startIdx until xau.size).map { idx ->
                                 Candle(
                                     openTimeMs = xau.openMs[idx],
-                                    open = xau.openCents[idx] / 100.0,
-                                    high = xau.highCents[idx] / 100.0,
-                                    low = xau.lowCents[idx] / 100.0,
-                                    close = xau.closeCents[idx] / 100.0,
+                                    open = xau.openCents[idx] / xau.priceScale.toDouble(),
+                                    high = xau.highCents[idx] / xau.priceScale.toDouble(),
+                                    low = xau.lowCents[idx] / xau.priceScale.toDouble(),
+                                    close = xau.closeCents[idx] / xau.priceScale.toDouble(),
                                     volume = 0.0,
                                     minutesCovered = 1,
                                     isPartial = false
@@ -7018,7 +6615,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val formed = TokyoPlanEngine.latestClosedWeekdayFormation(now)
                 val startMs = formed - 480 * 60_000L
                 val endMs = formed - 1L
-                val m1 = loader.fetchBinanceM1Window(startMs, endMs).getOrThrow()
+                val m1 = metaApiClient.fetchBridgeCandles(_uiState.value.mt5Config, "BTCUSD", 1, 1500)
+                    .getOrThrow().filter { it.openTimeMs in startMs..endMs }
+                require(m1.size == 480) { "FundingPips MT5 session has missing or unavailable M1 bars" }
                 val snap = TokyoPlanEngine.computeSnapshot(m1, formed, now, cfg)
                 loader.saveTokyoSnapshot(snap)
                 snap

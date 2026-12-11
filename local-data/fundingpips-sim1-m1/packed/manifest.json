@@ -1,0 +1,42 @@
+{
+  "source": "FundingPips-SIM1 MT5 CopyRates M1",
+  "price_scale": 1000,
+  "time_conversion": "UTC+3 through October 2025; then UTC+2 winter / UTC+3 US DST; empirically checked against BTC spot returns",
+  "symbols": {
+    "BTCUSD": {
+      "rows": 2375715,
+      "first_utc_ms": 1639083600000,
+      "last_utc_ms": 1796912940000,
+      "file": "BTCUSD.fpm1.gz",
+      "bytes": 47984574
+    },
+    "XAUUSD": {
+      "rows": 1768236,
+      "first_utc_ms": 1639083600000,
+      "last_utc_ms": 1796912940000,
+      "file": "XAUUSD.fpm1.gz",
+      "bytes": 29034929
+    },
+    "XAGUSD": {
+      "rows": 1768307,
+      "first_utc_ms": 1639083600000,
+      "last_utc_ms": 1796912940000,
+      "file": "XAGUSD.fpm1.gz",
+      "bytes": 25237976
+    },
+    "NDX100": {
+      "rows": 1765507,
+      "first_utc_ms": 1639087200000,
+      "last_utc_ms": 1796912940000,
+      "file": "NDX100.fpm1.gz",
+      "bytes": 30696799
+    },
+    "SPX500": {
+      "rows": 1743623,
+      "first_utc_ms": 1639087200000,
+      "last_utc_ms": 1796913000000,
+      "file": "SPX500.fpm1.gz",
+      "bytes": 24250052
+    }
+  }
+}
