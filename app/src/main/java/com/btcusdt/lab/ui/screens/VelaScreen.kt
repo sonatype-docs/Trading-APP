@@ -81,7 +81,7 @@ fun VelaScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
-                    .padding(horizontal = 6.dp),
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onOpenDrawer, modifier = Modifier.size(48.dp)) {
@@ -95,11 +95,11 @@ fun VelaScreen(
                     onClick = { onSelectMarket(state.activeSymbol, true) },
                     colors = ButtonDefaults.buttonColors(containerColor = lab.accentCyan, contentColor = lab.chartBg),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.padding(end = 6.dp).testTag("vela_open_chart_button")
+                    modifier = Modifier.padding(end = 8.dp).testTag("vela_open_chart_button")
                 ) {
                     Icon(Icons.AutoMirrored.Filled.ShowChart, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Chart", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("Chart", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -126,7 +126,7 @@ fun VelaScreen(
                         .clickable { onSelectMarket(sym, true) }
                         .testTag("vela_market_${sym.symbol}")
                 ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -140,14 +140,14 @@ fun VelaScreen(
                                     Text(
                                         sym.badgeIcon,
                                         fontFamily = MonoFont,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = lab.accentCyan,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 Column {
-                                    Text(sym.displayPair, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = lab.textPrimary)
+                                    Text(sym.displayPair, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = lab.textPrimary)
                                     Text(sym.sourceLabel, style = MaterialTheme.typography.labelSmall, color = lab.textSecondary)
                                 }
                             }
@@ -155,7 +155,7 @@ fun VelaScreen(
                                 if (active) "ACTIVE →" else "Open →",
                                 fontFamily = MonoFont,
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = if (active) lab.bullish else lab.accentCyan
                             )
                         }
@@ -239,7 +239,7 @@ fun VelaScreen(
                             "No user drawings yet for ${state.activeSymbol.symbol}. Pick a tool above or use the left Vela drawing toolbar directly on the Market chart.",
                             style = MaterialTheme.typography.bodySmall,
                             color = lab.textSecondary,
-                            modifier = Modifier.padding(14.dp)
+                            modifier = Modifier.padding(16.dp)
                         )
                     }
                 }
@@ -259,11 +259,11 @@ fun VelaScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(d.tool.label, fontFamily = MonoFont, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = lab.accentCyan)
+                                Text(d.tool.label, fontFamily = MonoFont, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = lab.accentCyan)
                                 Text(
                                     "${fmtPrice(d.p1)} → ${fmtPrice(d.p2)}  •  ${RepoDataLoader.formatTimestamp(d.t1Ms, state.timezoneMode)}",
                                     fontFamily = MonoFont,
-                                    fontSize = 10.sp,
+                                    fontSize = 11.sp,
                                     color = lab.textSecondary
                                 )
                             }

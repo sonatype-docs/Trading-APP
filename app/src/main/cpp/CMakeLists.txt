@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22)
+project(supertrend LANGUAGES CXX)
+add_library(supertrend SHARED supertrend-jni.cpp)
+target_compile_features(supertrend PRIVATE cxx_std_17)
+target_compile_options(supertrend PRIVATE -O3)
+target_link_libraries(supertrend PRIVATE android z)

@@ -100,6 +100,7 @@ fun LiquiditySweepScreen(
     var showSingleInputs by rememberSaveable { mutableStateOf(true) }
     var showMatrixInputs by rememberSaveable { mutableStateOf(false) }
     var sortKey by rememberSaveable { mutableStateOf("VAL_PF") }
+    var visibleCount by rememberSaveable { mutableStateOf(50) }
     var minPfFilter by rememberSaveable { mutableStateOf(0.0) }
     var showPushDialog by remember { mutableStateOf(false) }
     var customQtyText by remember(cfg.orderQuantity) { mutableStateOf(cfg.orderQuantity.toString()) }
@@ -128,7 +129,7 @@ fun LiquiditySweepScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
-                    .padding(horizontal = 6.dp),
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onOpenDrawer, modifier = Modifier.size(46.dp)) {
@@ -145,7 +146,7 @@ fun LiquiditySweepScreen(
                     Text(
                         state.liquiditySweepArchiveInfo.ifBlank { "${state.liquiditySweepSymbol.symbol} • PineScript v6" },
                         fontFamily = MonoFont,
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         color = lab.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -160,7 +161,7 @@ fun LiquiditySweepScreen(
 
         LazyColumn(
             contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize()
         ) {
             // Ticker Selector (BTC, XAU, NAS100)
@@ -171,7 +172,7 @@ fun LiquiditySweepScreen(
                     border = BorderStroke(1.dp, lab.subtleBorder)
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("TICKER & LOCAL 1M DATA", fontFamily = MonoFont, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = lab.accentCyan)
+                        Text("TICKER & LOCAL 1M DATA", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.accentCyan)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             supportedSymbols.forEach { sym ->
                                 val active = state.liquiditySweepSymbol == sym
@@ -184,7 +185,7 @@ fun LiquiditySweepScreen(
                                         .clickable { onSelectSymbol(sym) }
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+                                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
                                         Text(
@@ -194,8 +195,8 @@ fun LiquiditySweepScreen(
                                                 else -> "NAS100"
                                             },
                                             fontFamily = MonoFont,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
                                             color = if (active) Color.Black else lab.textPrimary
                                         )
                                         Text(
@@ -203,7 +204,7 @@ fun LiquiditySweepScreen(
                                                 MarketSymbol.BTCUSDT -> "5Y FundingPips MT5"
                                                 else -> "5Y + MT5 Live"
                                             },
-                                            fontSize = 9.sp,
+                                            fontSize = 11.sp,
                                             color = if (active) Color.Black.copy(alpha = 0.75f) else lab.textMuted,
                                             maxLines = 1
                                         )
@@ -218,7 +219,7 @@ fun LiquiditySweepScreen(
                             Text(
                                 state.liquiditySweepStatus,
                                 fontFamily = MonoFont,
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
                                 color = if (state.isRunningLiquiditySweep) lab.accentCyan else lab.textSecondary
                             )
                         }
@@ -234,8 +235,8 @@ fun LiquiditySweepScreen(
                     border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.45f))
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("BACKTEST DATE RANGE", fontFamily = MonoFont, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = lab.accentCyan)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("BACKTEST DATE RANGE", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.accentCyan)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             LsNumField("Start (YYYY-MM-DD)", cfg.startDate, Modifier.weight(1f), isText = true) { v ->
                                 onUpdateConfig { it.copy(startDate = v.trim()) }
                                 onUpdateMatrixConfig { it.copy(startDate = v.trim()) }
@@ -247,7 +248,7 @@ fun LiquiditySweepScreen(
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             val todayStr = remember { java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString() }
                             val yr1Str = remember { java.time.LocalDate.now(java.time.ZoneOffset.UTC).minusYears(1).toString() }
@@ -283,7 +284,7 @@ fun LiquiditySweepScreen(
                             ) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Run", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                                Text("Run", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.Black)
                             }
                             Button(
                                 onClick = { onRunSingle(WorkspaceDestination.MARKET) },
@@ -293,7 +294,7 @@ fun LiquiditySweepScreen(
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.ShowChart, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Chart", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                                Text("Chart", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.Black)
                             }
                             OutlinedButton(
                                 onClick = { onRunSingle(WorkspaceDestination.STRATEGY_TESTER) },
@@ -302,7 +303,7 @@ fun LiquiditySweepScreen(
                             ) {
                                 Icon(Icons.Default.Analytics, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Tester", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text("Tester", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                         Button(
@@ -315,7 +316,7 @@ fun LiquiditySweepScreen(
                         ) {
                             Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Push to Live Trades (Qty: ${cfg.orderQuantity})", fontFamily = MonoFont, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            Text("Push to Live Trades (Qty: ${cfg.orderQuantity})", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                         }
                         state.liquiditySweepSingleStats?.let { st ->
                             Surface(
@@ -324,21 +325,21 @@ fun LiquiditySweepScreen(
                                 border = BorderStroke(1.dp, lab.subtleBorder)
                             ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
                                         "${st.closedPositions} trd • WR ${fmtPct(st.winRate)} • PF ${fmtRatio(st.profitFactor)}",
                                         fontFamily = MonoFont,
-                                        fontSize = 10.5.sp,
+                                        fontSize = 11.sp,
                                         color = lab.textSecondary
                                     )
                                     Text(
                                         fmtUsd(st.reportedNet),
                                         fontFamily = MonoFont,
                                         fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = if (st.reportedNet >= 0) lab.bullish else lab.bearish
                                     )
                                 }
@@ -363,13 +364,13 @@ fun LiquiditySweepScreen(
                         ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                 Text("PineScript Inputs (${cfg.timeframeMinutes}m • ${cfg.rewardRisk}R • Spread ${cfg.spreadPoints})", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
-                                Text("StrictInside=${cfg.strictInside} • Expiry=${cfg.pendingExpiry} • HTF EMA=${if (cfg.useTrendFilter) "${cfg.trendEmaLength}@${cfg.trendTimeframeMinutes}m" else "Off"}", fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.textSecondary)
+                                Text("StrictInside=${cfg.strictInside} • Expiry=${cfg.pendingExpiry} • HTF EMA=${if (cfg.useTrendFilter) "${cfg.trendEmaLength}@${cfg.trendTimeframeMinutes}m" else "Off"}", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
                             }
                             Text(if (showSingleInputs) "Hide ▲" else "Edit ▾", fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
                         }
                         AnimatedVisibility(visible = showSingleInputs) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     LsNumField("Chart TF (m)", cfg.timeframeMinutes.toString(), Modifier.weight(1f)) { v ->
                                         v.toIntOrNull()?.takeIf { it > 0 }?.let { tf -> onUpdateConfig { it.copy(timeframeMinutes = tf) } }
                                     }
@@ -380,7 +381,7 @@ fun LiquiditySweepScreen(
                                         v.toIntOrNull()?.takeIf { it >= 0 }?.let { ex -> onUpdateConfig { it.copy(pendingExpiry = ex) } }
                                     }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     LsNumField("Min Sweep Ticks", cfg.minSweepTicks.toString(), Modifier.weight(0.8f)) { v ->
                                         v.toIntOrNull()?.takeIf { it >= 0 }?.let { t -> onUpdateConfig { it.copy(minSweepTicks = t) } }
                                     }
@@ -402,7 +403,7 @@ fun LiquiditySweepScreen(
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     SelectablePill(
                                         label = "Strict Inside: ${if (cfg.strictInside) "ON" else "OFF"}",
@@ -477,7 +478,7 @@ fun LiquiditySweepScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("Move Stop to Break-Even", fontSize = 11.5.sp, color = lab.textPrimary)
+                                    Text("Move Stop to Break-Even", fontSize = 11.sp, color = lab.textPrimary)
                                     Switch(
                                         checked = cfg.moveStopToBreakEven,
                                         onCheckedChange = { on -> onUpdateConfig { it.copy(moveStopToBreakEven = on) } }
@@ -493,14 +494,14 @@ fun LiquiditySweepScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("Enable Trailing Stop", fontSize = 11.5.sp, color = lab.textPrimary)
+                                    Text("Enable Trailing Stop", fontSize = 11.sp, color = lab.textPrimary)
                                     Switch(
                                         checked = cfg.enableTrailingStop,
                                         onCheckedChange = { on -> onUpdateConfig { it.copy(enableTrailingStop = on) } }
                                     )
                                 }
                                 if (cfg.enableTrailingStop) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         LsNumField("Trail Start (R)", cfg.trailStartR.toString(), Modifier.weight(1f)) { v ->
                                             v.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { r -> onUpdateConfig { it.copy(trailStartR = r) } }
                                         }
@@ -514,14 +515,14 @@ fun LiquiditySweepScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("Require HTF EMA Trend Filter", fontSize = 11.5.sp, color = lab.textPrimary)
+                                    Text("Require HTF EMA Trend Filter", fontSize = 11.sp, color = lab.textPrimary)
                                     Switch(
                                         checked = cfg.useTrendFilter,
                                         onCheckedChange = { on -> onUpdateConfig { it.copy(useTrendFilter = on) } }
                                     )
                                 }
                                 if (cfg.useTrendFilter) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         LsNumField("Trend TF (m)", cfg.trendTimeframeMinutes.toString(), Modifier.weight(1f)) { v ->
                                             v.toIntOrNull()?.takeIf { it > 0 }?.let { t -> onUpdateConfig { it.copy(trendTimeframeMinutes = t) } }
                                         }
@@ -534,7 +535,7 @@ fun LiquiditySweepScreen(
                                     OutlinedButton(onClick = onResetToPineDefaults, modifier = Modifier.weight(1f)) {
                                         Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(15.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Reset Pine 1.5R Defaults", fontSize = 10.5.sp)
+                                        Text("Reset Pine 1.5R Defaults", fontSize = 11.sp)
                                     }
                                 }
                             }
@@ -561,36 +562,36 @@ fun LiquiditySweepScreen(
                                 val isLiveSp = state.mt5Snapshot.liveSpreads.containsKey(state.liquiditySweepSymbol.symbol)
                                 val spTag = if (isLiveSp) "MT5 Live" else "Default"
                                 Text("Parameter Matrix (${fmtInt(theoretical.toInt())} combos)", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
-                                Text("Sampling ${mCfg.budget} • Spread ${cfg.spreadPoints}pt ($spTag) • Walk-Forward 60/20/20", fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.textSecondary)
+                                Text("Sampling ${mCfg.budget} • Spread ${cfg.spreadPoints}pt ($spTag) • Walk-Forward 60/20/20", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
                             }
                             Text(if (showMatrixInputs) "Hide ▲" else "Configure ▾", fontFamily = MonoFont, fontSize = 11.sp, color = lab.tokyoPurple)
                         }
                         AnimatedVisibility(visible = showMatrixInputs) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     LsNumField("TFs (m)", mCfg.timeframesRange, Modifier.weight(1f)) { v -> onUpdateMatrixConfig { it.copy(timeframesRange = v) } }
                                     LsNumField("RR Ratios", mCfg.rrRange, Modifier.weight(1f)) { v -> onUpdateMatrixConfig { it.copy(rrRange = v) } }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     LsNumField("Strict Inside", mCfg.strictInsideRange, Modifier.weight(1f)) { v -> onUpdateMatrixConfig { it.copy(strictInsideRange = v) } }
                                     LsNumField("Expiry Bars", mCfg.pendingExpiryRange, Modifier.weight(1f)) { v -> onUpdateMatrixConfig { it.copy(pendingExpiryRange = v) } }
                                     LsNumField("Min Ticks", mCfg.minSweepTicksRange, Modifier.weight(1f)) { v -> onUpdateMatrixConfig { it.copy(minSweepTicksRange = v) } }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     LsNumField("Directions", mCfg.directionsRange, Modifier.weight(0.9f)) { v -> onUpdateMatrixConfig { it.copy(directionsRange = v) } }
                                     LsNumField("Sizing Modes", mCfg.sizingModesRange, Modifier.weight(1.2f)) { v -> onUpdateMatrixConfig { it.copy(sizingModesRange = v) } }
                                     LsNumField("HTF Trend", mCfg.useTrendFilterRange, Modifier.weight(0.8f)) { v -> onUpdateMatrixConfig { it.copy(useTrendFilterRange = v) } }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     LsNumField("Move BE", mCfg.moveBeRange, Modifier.weight(0.9f)) { v -> onUpdateMatrixConfig { it.copy(moveBeRange = v) } }
                                     LsNumField("BE R", mCfg.beTriggerRRange, Modifier.weight(0.9f)) { v -> onUpdateMatrixConfig { it.copy(beTriggerRRange = v) } }
                                     LsNumField("Trail", mCfg.enableTrailRange, Modifier.weight(0.9f)) { v -> onUpdateMatrixConfig { it.copy(enableTrailRange = v) } }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     LsNumField("Trail Start R", mCfg.trailStartRRange, Modifier.weight(1f)) { v -> onUpdateMatrixConfig { it.copy(trailStartRRange = v) } }
                                     LsNumField("Trail Dist Pts", mCfg.trailingDistRange, Modifier.weight(1f)) { v -> onUpdateMatrixConfig { it.copy(trailingDistRange = v) } }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     LsNumField("Trend TFs", mCfg.trendTimeframesRange, Modifier.weight(0.9f)) { v -> onUpdateMatrixConfig { it.copy(trendTimeframesRange = v) } }
                                     LsNumField("Trend EMAs", mCfg.trendEmaLengthsRange, Modifier.weight(1.1f)) { v -> onUpdateMatrixConfig { it.copy(trendEmaLengthsRange = v) } }
                                     LsNumField("Spread (pts)", mCfg.spreadPoints.toString(), Modifier.weight(0.8f)) { v ->
@@ -601,11 +602,22 @@ fun LiquiditySweepScreen(
                                     }
                                     LsNumField("Budget", mCfg.budget.toString(), Modifier.weight(0.7f)) { v -> v.toIntOrNull()?.let { b -> onUpdateMatrixConfig { it.copy(budget = b.coerceIn(1, 5000)) } } }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     LsNumField("Sessions", mCfg.sessionFiltersRange, Modifier.weight(1.2f)) { v -> onUpdateMatrixConfig { it.copy(sessionFiltersRange = v) } }
                                     LsNumField("Max Loss/Day", mCfg.dailyMaxLossesRange, Modifier.weight(0.9f)) { v -> onUpdateMatrixConfig { it.copy(dailyMaxLossesRange = v) } }
                                 }
                             }
+                        }
+                        if (state.isRunningLiquiditySweep) {
+                            LinearProgressIndicator(progress = { state.liquiditySweepProgress }, modifier = Modifier.fillMaxWidth())
+                        }
+                        if (state.liquiditySweepStatus.isNotBlank()) {
+                            Text(
+                                state.liquiditySweepStatus,
+                                fontFamily = MonoFont,
+                                fontSize = 11.sp,
+                                color = if (state.liquiditySweepStatus.startsWith("Error")) lab.bearish else if (state.isRunningLiquiditySweep) lab.accentCyan else lab.textSecondary
+                            )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (state.isRunningLiquiditySweep) {
@@ -616,7 +628,7 @@ fun LiquiditySweepScreen(
                                 ) {
                                     Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Stop", fontWeight = FontWeight.Bold)
+                                    Text("Stop", fontWeight = FontWeight.SemiBold)
                                 }
                             } else {
                                 Button(
@@ -626,7 +638,7 @@ fun LiquiditySweepScreen(
                                 ) {
                                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Run Matrix", fontWeight = FontWeight.Bold)
+                                    Text("Run Matrix", fontWeight = FontWeight.SemiBold)
                                 }
                                 IconButton(onClick = { showMatrixInputs = false; onRunMatrix(true) }) {
                                     Icon(Icons.Default.RestartAlt, contentDescription = "Force Rerun", tint = lab.warningAmber)
@@ -641,7 +653,7 @@ fun LiquiditySweepScreen(
                             ) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = null, tint = lab.accentCyan, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Run All 3 Tickers (1Y • 1M Real)", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = lab.accentCyan)
+                                Text("Run All 3 Tickers (1Y • 1M Real)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.accentCyan)
                             }
                         }
                     }
@@ -652,7 +664,7 @@ fun LiquiditySweepScreen(
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         listOf("VAL_PF" to "Val PF", "NET" to "Net P&L", "ALL_PF" to "All PF", "DD" to "Lowest DD", "WR" to "Win Rate").forEach { (k, lbl) ->
                             SelectablePill(label = lbl, selected = sortKey == k, onClick = { sortKey = k })
@@ -668,67 +680,67 @@ fun LiquiditySweepScreen(
             } else {
                 item {
                     DisclaimerBanner(
-                        text = "Liquidity Sweep Breakout Strategy (1.5R): Run single settings directly on Chart/Tester or launch the Parameter Matrix to rank best presets across BTC, XAU, and NAS100."
+                        text = "Run single settings on Chart/Tester, or run the matrix across BTC, XAU, and NAS100."
                     )
                 }
             }
 
-            items(sortedResults, key = { "ls_${it.rank}_${it.name}" }) { cand ->
+            items(sortedResults.take(visibleCount), key = { "ls_${it.rank}_${it.name}" }) { cand ->
                 Card(
                     shape = RoundedCornerShape(10.dp),
                     colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
                     border = BorderStroke(1.dp, lab.subtleBorder)
                 ) {
-                    Column(modifier = Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("#${cand.rank} ${cand.name}", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary, modifier = Modifier.weight(1f))
                             Text(
                                 fmtUsd(cand.all.pnl),
                                 fontFamily = MonoFont,
                                 fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = if (cand.all.pnl >= 0) lab.bullish else lab.bearish
                             )
                         }
                         Text(
                             "PF ${fmtRatio(cand.all.pf)} • WR ${fmtPct(cand.all.winRate)} • DD ${fmtUsd(cand.all.dd)} • Trd ${cand.all.trades}",
                             fontFamily = MonoFont,
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
                             color = lab.textSecondary
                         )
                         Text(
                             "Train ${fmtUsd(cand.train.pnl)} | Val ${fmtUsd(cand.validation.pnl)} | Hold ${fmtUsd(cand.holdout.pnl)}",
                             fontFamily = MonoFont,
-                            fontSize = 9.5.sp,
+                            fontSize = 11.sp,
                             color = lab.textMuted
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = { onApplyCandidate(cand, WorkspaceDestination.MARKET) },
                                 colors = ButtonDefaults.buttonColors(containerColor = lab.accentCyan),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("Chart", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                                Text("Chart", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.Black)
                             }
                             OutlinedButton(
                                 onClick = { onApplyCandidate(cand, WorkspaceDestination.STRATEGY_TESTER) },
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("Tester", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                Text("Tester", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                             }
                             OutlinedButton(
                                 onClick = { onLoadCandidateInputs(cand) },
                                 modifier = Modifier.weight(0.9f),
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
                             ) {
-                                Text("Load", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Text("Load", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                             }
                             OutlinedButton(
                                 onClick = { onSaveCandidate(cand) },
                                 modifier = Modifier.weight(0.9f),
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
                             ) {
-                                Text("Save", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = lab.bullish)
+                                Text("Save", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.bullish)
                             }
                         }
                     }
@@ -743,7 +755,7 @@ fun LiquiditySweepScreen(
             containerColor = lab.panelElevated,
             title = { Text("Push Liquidity Sweep to Live", color = lab.textPrimary) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
                         "Ticker: ${state.liquiditySweepSymbol.symbol} • ${cfg.timeframeMinutes}m • ${cfg.rewardRisk}R • ${cfg.entryMode}",
                         fontFamily = MonoFont,
@@ -758,11 +770,11 @@ fun LiquiditySweepScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Dry Run (Log only)", fontSize = 12.sp, color = lab.textPrimary)
+                        Text("Dry Run (Log only)", fontSize = 13.sp, color = lab.textPrimary)
                         Switch(checked = pushDryRun, onCheckedChange = { pushDryRun = it })
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Armed", fontSize = 12.sp, color = lab.textPrimary)
+                        Text("Armed", fontSize = 13.sp, color = lab.textPrimary)
                         Switch(checked = pushArmed, onCheckedChange = { pushArmed = it })
                     }
                 }
@@ -776,7 +788,7 @@ fun LiquiditySweepScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = lab.tokyoPurple)
                 ) {
-                    Text("Push Runner", fontWeight = FontWeight.Bold)
+                    Text("Push Runner", fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -814,7 +826,7 @@ private fun LsNumField(
             text = next
             onValueChange(next)
         },
-        label = { Text(label, fontSize = 9.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        label = { Text(label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         singleLine = true,
         textStyle = androidx.compose.ui.text.TextStyle(fontFamily = MonoFont, fontSize = 11.sp),
         modifier = modifier

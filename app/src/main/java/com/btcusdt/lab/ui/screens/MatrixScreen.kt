@@ -322,7 +322,7 @@ fun MatrixScreen(
                 Text("Apply Preset to Chart", color = lab.textPrimary, style = MaterialTheme.typography.titleMedium)
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         "Do you also want to save '${pending.name}' under Pine Editor scripts so you can run it anytime and tune its ranked parameters?",
                         color = lab.textSecondary,
@@ -331,7 +331,7 @@ fun MatrixScreen(
                     Text(
                         pending.subtitle,
                         fontFamily = MonoFont,
-                        fontSize = 10.5.sp,
+                        fontSize = 11.sp,
                         color = lab.accentCyan
                     )
                 }
@@ -341,11 +341,11 @@ fun MatrixScreen(
                     onClick = { onConfirmApplyPreset(true) },
                     colors = ButtonDefaults.buttonColors(containerColor = lab.accentCyan, contentColor = Color.Black)
                 ) {
-                    Text("Save to Scripts & Apply", fontWeight = FontWeight.Bold)
+                    Text("Save to Scripts & Apply", fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = onDismissApplyPreset) {
                         Text("Cancel", color = lab.textSecondary)
                     }
@@ -367,14 +367,14 @@ fun MatrixScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
-                    .padding(horizontal = 6.dp),
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onOpenDrawer, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.Menu, contentDescription = "Open drawer", tint = lab.textPrimary)
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(
                             modifier = Modifier
                                 .size(7.dp)
@@ -386,7 +386,7 @@ fun MatrixScreen(
                         if (state.minuteArchiveBarsCount > 0) "${state.activeSymbol.symbol} • ${fmtInt(state.minuteArchiveBarsCount)} 1M Bars"
                         else "${state.activeSymbol.symbol} • 5Y 1M Archive",
                         fontFamily = MonoFont,
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         color = lab.accentCyan,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -398,19 +398,19 @@ fun MatrixScreen(
                         color = lab.accentCyan.copy(alpha = 0.14f),
                         border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.45f)),
                         modifier = Modifier
-                            .padding(end = 6.dp)
+                            .padding(end = 8.dp)
                             .clickable { showSymbolMenu = true }
                             .testTag("matrix_symbol_dropdown")
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
                                 if (state.activeSymbol == MarketSymbol.XAUUSD) "XAU" else "BTC",
                                 fontFamily = MonoFont,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 color = lab.accentCyan
                             )
                             Icon(
@@ -433,8 +433,8 @@ fun MatrixScreen(
                                     Text(
                                         "${sym.badgeIcon} ${sym.displayPair} (${sym.sourceLabel})",
                                         fontFamily = MonoFont,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
                                         color = if (isSel) lab.accentCyan else lab.textPrimary
                                     )
                                 },
@@ -455,10 +455,10 @@ fun MatrixScreen(
                         Text(
                             "${"%.2f".format(state.minuteArchiveBarsCount / 1_000_000.0)}M BARS",
                             fontFamily = MonoFont,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = lab.textSecondary,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
                 }
@@ -532,7 +532,7 @@ fun MatrixScreen(
                         }
                     }
                 ) {
-                    Text("AI Audit", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = lab.tokyoPurple)
+                    Text("AI Audit", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.tokyoPurple)
                 }
                 IconButton(
                     onClick = {
@@ -595,17 +595,17 @@ fun MatrixScreen(
                         modifier = Modifier.fillMaxWidth().clickable { showScriptMenu = true }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("SCRIPT", fontFamily = MonoFont, fontSize = 8.5.sp, color = lab.textMuted)
+                                Text("SCRIPT", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
                                 Text(
                                     state.selectedMatrixScript.label,
                                     fontFamily = MonoFont,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = lab.textPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -619,8 +619,8 @@ fun MatrixScreen(
                             DropdownMenuItem(
                                 text = {
                                     Column {
-                                        Text(opt.label, fontFamily = MonoFont, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                        Text(opt.shortLabel, fontSize = 10.sp, color = lab.textSecondary)
+                                        Text(opt.label, fontFamily = MonoFont, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(opt.shortLabel, fontSize = 11.sp, color = lab.textSecondary)
                                     }
                                 },
                                 onClick = {
@@ -641,7 +641,7 @@ fun MatrixScreen(
                     ) {
                         Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Stop", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Stop", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                 } else {
                     Button(
@@ -655,7 +655,7 @@ fun MatrixScreen(
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Run", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                        Text("Run", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.Black)
                     }
                     IconButton(
                         onClick = {
@@ -672,7 +672,7 @@ fun MatrixScreen(
 
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 SelectablePill(
@@ -696,8 +696,8 @@ fun MatrixScreen(
                         Text(
                             "CACHE HIT",
                             fontFamily = MonoFont,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = lab.bullish,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
@@ -730,7 +730,7 @@ fun MatrixScreen(
                 Text(
                     activeStatusText,
                     fontFamily = MonoFont,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     color = if (isAnyRunning) lab.accentCyan else lab.textSecondary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -744,14 +744,14 @@ fun MatrixScreen(
                     border = BorderStroke(1.dp, lab.tokyoPurple.copy(alpha = 0.45f))
                 ) {
                     Column(
-                        modifier = Modifier.fillMaxWidth().padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
                             "SAVED MATRIX RUN LOG (${state.matrixRunLogs.size})",
                             fontFamily = MonoFont,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = lab.tokyoPurple
                         )
                         if (state.matrixRunLogs.isEmpty()) {
@@ -766,7 +766,7 @@ fun MatrixScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .background(lab.panelBg, RoundedCornerShape(8.dp))
-                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        .padding(horizontal = 8.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
@@ -774,14 +774,14 @@ fun MatrixScreen(
                                         Text(
                                             "${entry.scriptKind.shortLabel} • ${entry.symbol}",
                                             fontFamily = MonoFont,
-                                            fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
                                             color = lab.textPrimary
                                         )
                                         Text(
                                             "${entry.timestampIst} • ${entry.combosCount} results • ${entry.durationMs}ms • Top PF ${fmtRatio(entry.bestPf)}",
                                             fontFamily = MonoFont,
-                                            fontSize = 9.5.sp,
+                                            fontSize = 11.sp,
                                             color = lab.textSecondary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -795,7 +795,7 @@ fun MatrixScreen(
                                         },
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                                     ) {
-                                        Text("Load", fontFamily = MonoFont, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = lab.accentCyan)
+                                        Text("Load", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.accentCyan)
                                     }
                                     IconButton(
                                         onClick = { onDeleteMatrixLogEntry(entry.signature) },
@@ -1107,7 +1107,7 @@ private fun PresetsTabContent(
 
     LazyColumn(
         contentPadding = PaddingValues(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         item {
@@ -1123,7 +1123,7 @@ private fun PresetsTabContent(
                 colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
                 border = BorderStroke(1.dp, lab.subtleBorder)
             ) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1139,13 +1139,13 @@ private fun PresetsTabContent(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                 ) {
                                     Text(
                                         periodFilter.label,
                                         fontFamily = MonoFont,
                                         fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = lab.accentCyan
                                     )
                                     Spacer(Modifier.width(4.dp))
@@ -1163,7 +1163,7 @@ private fun PresetsTabContent(
                                                 pf.label,
                                                 fontFamily = MonoFont,
                                                 fontSize = 11.sp,
-                                                fontWeight = if (periodFilter == pf) FontWeight.Bold else FontWeight.Normal,
+                                                fontWeight = if (periodFilter == pf) FontWeight.SemiBold else FontWeight.Normal,
                                                 color = if (periodFilter == pf) lab.accentCyan else lab.textPrimary
                                             )
                                         },
@@ -1186,13 +1186,13 @@ private fun PresetsTabContent(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                 ) {
                                     Text(
                                         "Sort: $currentSortLabel",
                                         fontFamily = MonoFont,
                                         fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = lab.bullish
                                     )
                                     Spacer(Modifier.width(4.dp))
@@ -1210,7 +1210,7 @@ private fun PresetsTabContent(
                                                 lbl,
                                                 fontFamily = MonoFont,
                                                 fontSize = 11.sp,
-                                                fontWeight = if (sortKey == k) FontWeight.Bold else FontWeight.Normal,
+                                                fontWeight = if (sortKey == k) FontWeight.SemiBold else FontWeight.Normal,
                                                 color = if (sortKey == k) lab.bullish else lab.textPrimary
                                             )
                                         },
@@ -1232,7 +1232,7 @@ private fun PresetsTabContent(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Icon(
                                     Icons.Default.Tune,
@@ -1245,7 +1245,7 @@ private fun PresetsTabContent(
                                     if (activeFilterCount > 0) "Filters ($activeFilterCount)" else "Filters",
                                     fontFamily = MonoFont,
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = if (activeFilterCount > 0) lab.accentCyan else lab.textSecondary
                                 )
                             }
@@ -1255,7 +1255,7 @@ private fun PresetsTabContent(
                         Text(
                             "${filteredCandidates.size} / ${state.noWickCandidates.size}",
                             fontFamily = MonoFont,
-                            fontSize = 10.5.sp,
+                            fontSize = 11.sp,
                             color = lab.textSecondary
                         )
                     }
@@ -1269,7 +1269,7 @@ private fun PresetsTabContent(
                             Text(
                                 "Showing ${filteredCandidates.size} finalists (${periodFilter.label}) out of ${state.noWickCandidates.size} swept.",
                                 fontFamily = MonoFont,
-                                fontSize = 9.5.sp,
+                                fontSize = 11.sp,
                                 color = lab.textMuted,
                                 modifier = Modifier.weight(1f)
                             )
@@ -1277,7 +1277,7 @@ private fun PresetsTabContent(
                                 onClick = { onChangePeriod(MatrixPeriodFilter.SCREEN) },
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
                             ) {
-                                Text("View All ${state.noWickCandidates.size}", fontFamily = MonoFont, fontSize = 10.sp, color = lab.accentCyan)
+                                Text("View All ${state.noWickCandidates.size}", fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
                             }
                         }
                     }
@@ -1286,7 +1286,7 @@ private fun PresetsTabContent(
                     if (activeFilterCount > 0 || periodFilter != MatrixPeriodFilter.VALIDATION || sortKey != "POS_MO") {
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (statusFilter != MatrixStatusFilter.ALL) {
@@ -1357,7 +1357,7 @@ private fun PresetsTabContent(
                                 onClick = onResetAllFilters,
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                             ) {
-                                Text("Reset All", fontFamily = MonoFont, fontSize = 10.sp, color = lab.warningAmber)
+                                Text("Reset All", fontFamily = MonoFont, fontSize = 11.sp, color = lab.warningAmber)
                             }
                         }
                     }
@@ -1376,13 +1376,13 @@ private fun PresetsTabContent(
                     Column(
                         modifier = Modifier.padding(24.dp).fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(Icons.Default.Tune, contentDescription = null, tint = lab.accentCyan, modifier = Modifier.size(36.dp))
                         Text(
                             "No Matrix Candidates Yet",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             color = lab.textPrimary
                         )
                         Text(
@@ -1397,7 +1397,7 @@ private fun PresetsTabContent(
                         ) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Open Sweep Setup", fontWeight = FontWeight.Bold)
+                            Text("Open Sweep Setup", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -1417,14 +1417,14 @@ private fun PresetsTabContent(
                         Text(
                             "No candidates match current filters (${state.noWickCandidates.size} candidates total).",
                             fontFamily = MonoFont,
-                            fontSize = 11.5.sp,
+                            fontSize = 11.sp,
                             color = lab.textSecondary
                         )
                         Button(
                             onClick = onResetAllFilters,
                             colors = ButtonDefaults.buttonColors(containerColor = lab.warningAmber, contentColor = Color.Black)
                         ) {
-                            Text("Reset All Filters", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("Reset All Filters", fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
                         }
                     }
                 }
@@ -1452,7 +1452,7 @@ private fun PresetsTabContent(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Surface(
                                     shape = RoundedCornerShape(4.dp),
                                     color = if (isTop) lab.bullish else lab.accentCyan,
@@ -1462,8 +1462,8 @@ private fun PresetsTabContent(
                                         Text(
                                             "#${c.rank}",
                                             fontFamily = MonoFont,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
                                             color = Color.Black
                                         )
                                     }
@@ -1472,13 +1472,13 @@ private fun PresetsTabContent(
                                     id,
                                     fontFamily = MonoFont,
                                     fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = lab.textPrimary
                                 )
                                 Text(
                                     "${c.timeframeMinutes}m • %02d-%02d IST".format(c.startHourIst, c.endHourIst),
                                     fontFamily = MonoFont,
-                                    fontSize = 10.5.sp,
+                                    fontSize = 11.sp,
                                     color = lab.textSecondary
                                 )
                             }
@@ -1493,10 +1493,10 @@ private fun PresetsTabContent(
                                     Text(
                                         if (m.feasible) "PASS" else "FAIL ⓘ",
                                         fontFamily = MonoFont,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = if (m.feasible) lab.bullish else lab.bearish,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
                                 if (!m.feasible) {
@@ -1522,15 +1522,15 @@ private fun PresetsTabContent(
                                             Text(
                                                 "Why Failed (${m.periodName})",
                                                 fontFamily = MonoFont,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
                                                 color = lab.bearish
                                             )
                                             failReasons.forEach { reason ->
                                                 Text(
                                                     "• $reason",
                                                     fontFamily = MonoFont,
-                                                    fontSize = 10.5.sp,
+                                                    fontSize = 11.sp,
                                                     color = lab.textPrimary
                                                 )
                                             }
@@ -1541,20 +1541,20 @@ private fun PresetsTabContent(
                         }
 
                         // 4-Column KPI Grid
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Surface(
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(6.dp),
                                 color = lab.panelBg,
                                 border = BorderStroke(1.dp, lab.subtleBorder)
                             ) {
-                                Column(modifier = Modifier.padding(6.dp)) {
-                                    Text("Net P&L", fontFamily = MonoFont, fontSize = 8.5.sp, color = lab.textMuted)
+                                Column(modifier = Modifier.padding(8.dp)) {
+                                    Text("Net P&L", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
                                     Text(
                                         fmtUsd(m.net),
                                         fontFamily = MonoFont,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         softWrap = false,
                                         color = if (m.net >= 0) lab.bullish else lab.bearish
@@ -1567,13 +1567,13 @@ private fun PresetsTabContent(
                                 color = lab.panelBg,
                                 border = BorderStroke(1.dp, lab.subtleBorder)
                             ) {
-                                Column(modifier = Modifier.padding(6.dp)) {
-                                    Text("Profit Factor", fontFamily = MonoFont, fontSize = 8.5.sp, color = lab.textMuted)
+                                Column(modifier = Modifier.padding(8.dp)) {
+                                    Text("Profit Factor", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
                                     Text(
                                         fmtRatio(m.profitFactor),
                                         fontFamily = MonoFont,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         color = lab.textPrimary
                                     )
@@ -1585,13 +1585,13 @@ private fun PresetsTabContent(
                                 color = lab.panelBg,
                                 border = BorderStroke(1.dp, lab.subtleBorder)
                             ) {
-                                Column(modifier = Modifier.padding(6.dp)) {
-                                    Text("Win Rate", fontFamily = MonoFont, fontSize = 8.5.sp, color = lab.textMuted)
+                                Column(modifier = Modifier.padding(8.dp)) {
+                                    Text("Win Rate", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
                                     Text(
                                         fmtPct(m.winRate),
                                         fontFamily = MonoFont,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         color = lab.bullish
                                     )
@@ -1603,13 +1603,13 @@ private fun PresetsTabContent(
                                 color = lab.panelBg,
                                 border = BorderStroke(1.dp, lab.subtleBorder)
                             ) {
-                                Column(modifier = Modifier.padding(6.dp)) {
-                                    Text("Edge Score", fontFamily = MonoFont, fontSize = 8.5.sp, color = lab.textMuted)
+                                Column(modifier = Modifier.padding(8.dp)) {
+                                    Text("Edge Score", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
                                     Text(
                                         "%.0f".format(m.edge.score),
                                         fontFamily = MonoFont,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         color = lab.accentCyan
                                     )
@@ -1626,7 +1626,7 @@ private fun PresetsTabContent(
                             Text(
                                 "DD ${fmtUsd(m.brokerDrawdown, false)} • ${m.positiveMonths}/${m.completeMonths} +mo • Streak ${m.losingStreak}L",
                                 fontFamily = MonoFont,
-                                fontSize = 9.5.sp,
+                                fontSize = 11.sp,
                                 color = lab.textSecondary
                             )
                         }
@@ -1642,7 +1642,7 @@ private fun PresetsTabContent(
                         if (p != null) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 listOf(
                                     "${p.step}m" to false,
@@ -1660,10 +1660,10 @@ private fun PresetsTabContent(
                                         Text(
                                             chip,
                                             fontFamily = MonoFont,
-                                            fontSize = 9.sp,
-                                            fontWeight = if (highlight) FontWeight.Bold else FontWeight.Normal,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (highlight) FontWeight.SemiBold else FontWeight.Normal,
                                             color = if (highlight) lab.accentCyan else lab.textSecondary,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                         )
                                     }
                                 }
@@ -1677,14 +1677,14 @@ private fun PresetsTabContent(
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                 modifier = Modifier.weight(1f).height(32.dp)
                             ) {
-                                Text("Inspect", fontFamily = MonoFont, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = lab.accentCyan)
+                                Text("Inspect", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.accentCyan)
                             }
                             OutlinedButton(
                                 onClick = { onApplyCandidate(c) },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                 modifier = Modifier.weight(1.2f).height(32.dp)
                             ) {
-                                Text("Apply to Chart", fontFamily = MonoFont, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = lab.bullish)
+                                Text("Apply to Chart", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.bullish)
                             }
                             if (p != null) {
                                 val inFwd = state.forwardSelectedPresets.any { it.id == p.id }
@@ -1698,7 +1698,7 @@ private fun PresetsTabContent(
                                     border = BorderStroke(1.dp, lab.bullish.copy(alpha = 0.6f)),
                                     modifier = Modifier.weight(1.2f).height(32.dp)
                                 ) {
-                                    Text(if (inFwd) "✓ Finalised" else "+ Forward", fontFamily = MonoFont, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    Text(if (inFwd) "✓ Finalised" else "+ Forward", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -1744,7 +1744,7 @@ private fun CombinedTabContent(
 
     LazyColumn(
         contentPadding = PaddingValues(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         if (state.combinedPresets.isNotEmpty()) {
@@ -1761,7 +1761,7 @@ private fun CombinedTabContent(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Best Ensemble", style = MaterialTheme.typography.titleSmall, color = lab.bullish, fontWeight = FontWeight.Bold)
+                            Text("Best Ensemble", style = MaterialTheme.typography.titleSmall, color = lab.bullish, fontWeight = FontWeight.SemiBold)
                             Surface(
                                 shape = RoundedCornerShape(4.dp),
                                 color = lab.bullish.copy(alpha = 0.16f),
@@ -1770,23 +1770,23 @@ private fun CombinedTabContent(
                                 Text(
                                     best.mode,
                                     fontFamily = MonoFont,
-                                    fontSize = 9.sp,
+                                    fontSize = 11.sp,
                                     color = lab.bullish,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
                         }
                         Text(
                             best.presets.joinToString(" + "),
                             fontFamily = MonoFont,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = lab.textPrimary
                         )
                         Text(
                             "${best.metrics.positiveMonths}/${best.metrics.completeMonths} +mo • Net ${fmtUsd(best.metrics.net)} • PF ${fmtRatio(best.metrics.profitFactor)} • ${"%.2f".format(best.metrics.averagePerActiveDay)}/d",
                             fontFamily = MonoFont,
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
                             color = lab.textSecondary
                         )
                     }
@@ -1801,11 +1801,11 @@ private fun CombinedTabContent(
                 colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
                 border = BorderStroke(1.dp, lab.subtleBorder)
             ) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Mode Pills
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         listOf("ALL" to "All Modes", "SINGLE" to "Single", "INDEPENDENT" to "Independent").forEach { (k, lbl) ->
@@ -1829,13 +1829,13 @@ private fun CombinedTabContent(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                 ) {
                                     Text(
                                         "Sort: $currentSortLabel",
                                         fontFamily = MonoFont,
                                         fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = lab.bullish
                                     )
                                     Spacer(Modifier.width(4.dp))
@@ -1853,7 +1853,7 @@ private fun CombinedTabContent(
                                                 lbl,
                                                 fontFamily = MonoFont,
                                                 fontSize = 11.sp,
-                                                fontWeight = if (comboSortKey == k) FontWeight.Bold else FontWeight.Normal,
+                                                fontWeight = if (comboSortKey == k) FontWeight.SemiBold else FontWeight.Normal,
                                                 color = if (comboSortKey == k) lab.bullish else lab.textPrimary
                                             )
                                         },
@@ -1875,18 +1875,18 @@ private fun CombinedTabContent(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Icon(Icons.Default.Tune, contentDescription = "Filters", tint = lab.accentCyan, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Filters", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = lab.accentCyan)
+                                Text("Filters", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.accentCyan)
                             }
                         }
 
                         Text(
                             "${filteredCombinedPresets.size} / ${state.combinedPresets.size}",
                             fontFamily = MonoFont,
-                            fontSize = 10.5.sp,
+                            fontSize = 11.sp,
                             color = lab.textSecondary
                         )
                     }
@@ -1959,7 +1959,7 @@ private fun CombinedTabContent(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Surface(
                                     shape = RoundedCornerShape(4.dp),
                                     color = modeColor.copy(alpha = 0.16f),
@@ -1968,25 +1968,25 @@ private fun CombinedTabContent(
                                     Text(
                                         combo.mode,
                                         fontFamily = MonoFont,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = modeColor,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
                                 Text(
                                     displayTitle,
                                     fontFamily = MonoFont,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = lab.textPrimary
                                 )
                             }
                             Text(
                                 "${m.positiveMonths}/${m.completeMonths} +mo",
                                 fontFamily = MonoFont,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 color = lab.bullish
                             )
                         }
@@ -1994,7 +1994,7 @@ private fun CombinedTabContent(
                         // Constituent Strategy Pills
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             combo.presets.forEach { pid ->
                                 Surface(
@@ -2005,66 +2005,66 @@ private fun CombinedTabContent(
                                     Text(
                                         pid,
                                         fontFamily = MonoFont,
-                                        fontSize = 9.sp,
+                                        fontSize = 11.sp,
                                         color = lab.accentCyan,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
                             }
                         }
 
                         // 4-Column KPI Grid (Row 1)
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Surface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(6.dp), color = lab.panelBg, border = BorderStroke(1.dp, lab.subtleBorder)) {
-                                Column(modifier = Modifier.padding(6.dp)) {
-                                    Text("Net P&L", fontFamily = MonoFont, fontSize = 8.5.sp, color = lab.textMuted)
-                                    Text(fmtUsd(m.net), fontFamily = MonoFont, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (m.net >= 0) lab.bullish else lab.bearish)
+                                Column(modifier = Modifier.padding(8.dp)) {
+                                    Text("Net P&L", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
+                                    Text(fmtUsd(m.net), fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (m.net >= 0) lab.bullish else lab.bearish)
                                 }
                             }
                             Surface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(6.dp), color = lab.panelBg, border = BorderStroke(1.dp, lab.subtleBorder)) {
-                                Column(modifier = Modifier.padding(6.dp)) {
-                                    Text("PF", fontFamily = MonoFont, fontSize = 8.5.sp, color = lab.textMuted)
-                                    Text(fmtRatio(m.profitFactor), fontFamily = MonoFont, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = lab.textPrimary)
+                                Column(modifier = Modifier.padding(8.dp)) {
+                                    Text("PF", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
+                                    Text(fmtRatio(m.profitFactor), fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.textPrimary)
                                 }
                             }
                             Surface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(6.dp), color = lab.panelBg, border = BorderStroke(1.dp, lab.subtleBorder)) {
-                                Column(modifier = Modifier.padding(6.dp)) {
-                                    Text("Win Rate", fontFamily = MonoFont, fontSize = 8.5.sp, color = lab.textMuted)
-                                    Text(fmtPct(m.winRate), fontFamily = MonoFont, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = lab.bullish)
+                                Column(modifier = Modifier.padding(8.dp)) {
+                                    Text("Win Rate", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
+                                    Text(fmtPct(m.winRate), fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.bullish)
                                 }
                             }
                             Surface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(6.dp), color = lab.panelBg, border = BorderStroke(1.dp, lab.subtleBorder)) {
-                                Column(modifier = Modifier.padding(6.dp)) {
-                                    Text("Max DD", fontFamily = MonoFont, fontSize = 8.5.sp, color = lab.textMuted)
-                                    Text(fmtUsd(m.brokerDrawdown, false), fontFamily = MonoFont, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = lab.warningAmber)
+                                Column(modifier = Modifier.padding(8.dp)) {
+                                    Text("Max DD", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
+                                    Text(fmtUsd(m.brokerDrawdown, false), fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.warningAmber)
                                 }
                             }
                         }
 
                         // 4-Column KPI Grid (Row 2): Edge | Trades/Day | Streak | BE
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Surface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(6.dp), color = lab.panelBg, border = BorderStroke(1.dp, lab.subtleBorder)) {
-                                Column(modifier = Modifier.padding(6.dp)) {
-                                    Text("Edge Score", fontFamily = MonoFont, fontSize = 8.5.sp, color = lab.textMuted)
-                                    Text("%.0f / 100".format(m.edge.score), fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = lab.accentCyan)
+                                Column(modifier = Modifier.padding(8.dp)) {
+                                    Text("Edge Score", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
+                                    Text("%.0f / 100".format(m.edge.score), fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.accentCyan)
                                 }
                             }
                             Surface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(6.dp), color = lab.panelBg, border = BorderStroke(1.dp, lab.subtleBorder)) {
-                                Column(modifier = Modifier.padding(6.dp)) {
-                                    Text("Trades / d", fontFamily = MonoFont, fontSize = 8.5.sp, color = lab.textMuted)
-                                    Text("${"%.2f".format(m.averagePerActiveDay)}/d", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = lab.textPrimary)
+                                Column(modifier = Modifier.padding(8.dp)) {
+                                    Text("Trades / d", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
+                                    Text("${"%.2f".format(m.averagePerActiveDay)}/d", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.textPrimary)
                                 }
                             }
                             Surface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(6.dp), color = lab.panelBg, border = BorderStroke(1.dp, lab.subtleBorder)) {
-                                Column(modifier = Modifier.padding(6.dp)) {
-                                    Text("Streak", fontFamily = MonoFont, fontSize = 8.5.sp, color = lab.textMuted)
-                                    Text("${m.losingStreak}L", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = lab.bearish)
+                                Column(modifier = Modifier.padding(8.dp)) {
+                                    Text("Streak", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
+                                    Text("${m.losingStreak}L", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.bearish)
                                 }
                             }
                             Surface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(6.dp), color = lab.panelBg, border = BorderStroke(1.dp, lab.subtleBorder)) {
-                                Column(modifier = Modifier.padding(6.dp)) {
-                                    Text("Trades / BE", fontFamily = MonoFont, fontSize = 8.5.sp, color = lab.textMuted)
-                                    Text("${m.trades} / ${m.beCount}", fontFamily = MonoFont, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = lab.textSecondary)
+                                Column(modifier = Modifier.padding(8.dp)) {
+                                    Text("Trades / BE", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
+                                    Text("${m.trades} / ${m.beCount}", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.textSecondary)
                                 }
                             }
                         }
@@ -2072,7 +2072,7 @@ private fun CombinedTabContent(
                         Text(
                             "Broker Cash: ${fmtUsd(m.brokerNet)} • Max/day: ${m.maxEntriesPerDay}",
                             fontFamily = MonoFont,
-                            fontSize = 9.5.sp,
+                            fontSize = 11.sp,
                             color = lab.textSecondary
                         )
 
@@ -2086,17 +2086,17 @@ private fun CombinedTabContent(
 
                         // Train 4Y vs Holdout 1Y comparison strip (if available)
                         if (tm != null || hm != null) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 Surface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(6.dp), color = lab.panelBg, border = BorderStroke(1.dp, lab.subtleBorder)) {
-                                    Column(modifier = Modifier.padding(6.dp)) {
-                                        Text("Train 4Y", fontFamily = MonoFont, fontSize = 8.5.sp, color = lab.textMuted)
-                                        Text(if (tm != null) "${fmtUsd(tm.net)} • PF ${fmtRatio(tm.profitFactor)}" else "—", fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.textSecondary)
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        Text("Train 4Y", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
+                                        Text(if (tm != null) "${fmtUsd(tm.net)} • PF ${fmtRatio(tm.profitFactor)}" else "—", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
                                     }
                                 }
                                 Surface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(6.dp), color = lab.panelBg, border = BorderStroke(1.dp, lab.subtleBorder)) {
-                                    Column(modifier = Modifier.padding(6.dp)) {
-                                        Text("Holdout 1Y", fontFamily = MonoFont, fontSize = 8.5.sp, color = lab.textMuted)
-                                        Text(if (hm != null) "${fmtUsd(hm.net)} • PF ${fmtRatio(hm.profitFactor)}" else "—", fontFamily = MonoFont, fontSize = 9.5.sp, color = if ((hm?.net ?: 0.0) >= 0) lab.bullish else lab.bearish)
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        Text("Holdout 1Y", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
+                                        Text(if (hm != null) "${fmtUsd(hm.net)} • PF ${fmtRatio(hm.profitFactor)}" else "—", fontFamily = MonoFont, fontSize = 11.sp, color = if ((hm?.net ?: 0.0) >= 0) lab.bullish else lab.bearish)
                                     }
                                 }
                             }
@@ -2109,14 +2109,14 @@ private fun CombinedTabContent(
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                 modifier = Modifier.weight(1f).height(32.dp)
                             ) {
-                                Text("Inspect", fontFamily = MonoFont, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = lab.accentCyan)
+                                Text("Inspect", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.accentCyan)
                             }
                             OutlinedButton(
                                 onClick = { onApplyCombined(combo) },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                 modifier = Modifier.weight(1.2f).height(32.dp)
                             ) {
-                                Text("Apply to Chart", fontFamily = MonoFont, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = lab.bullish)
+                                Text("Apply to Chart", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.bullish)
                             }
                             val allInForward = combo.presetParams.isNotEmpty() && combo.presetParams.all { p -> state.forwardSelectedPresets.any { it.id == p.id } }
                             Button(
@@ -2129,7 +2129,7 @@ private fun CombinedTabContent(
                                 border = BorderStroke(1.dp, lab.bullish.copy(alpha = 0.6f)),
                                 modifier = Modifier.weight(1.4f).height(32.dp)
                             ) {
-                                Text(if (allInForward) "✓ Finalised" else "+ Forward (${combo.presetParams.size})", fontFamily = MonoFont, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Text(if (allInForward) "✓ Finalised" else "+ Forward (${combo.presetParams.size})", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -2184,7 +2184,7 @@ private fun SweepTabContent(
 
     LazyColumn(
         contentPadding = PaddingValues(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         item {
@@ -2210,7 +2210,7 @@ private fun SweepTabContent(
                             spanText,
                             fontFamily = MonoFont,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             color = if (state.minuteArchiveBarsCount > 0) lab.bullish else lab.warningAmber,
                             modifier = Modifier.weight(1f)
                         )
@@ -2222,9 +2222,9 @@ private fun SweepTabContent(
                                 Text(
                                     if (state.minuteArchiveBarsCount > 0) "Refresh 1M" else "Sync 1M",
                                     fontFamily = MonoFont,
-                                    fontSize = 10.5.sp,
+                                    fontSize = 11.sp,
                                     color = lab.accentCyan,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
@@ -2259,13 +2259,13 @@ private fun SweepTabContent(
                         Text(if (showParamSpace) "Hide ▲" else "Show ▼", fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
                     }
                     AnimatedVisibility(visible = showParamSpace) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("TF", fontFamily = MonoFont, fontSize = 10.sp, color = lab.textMuted)
+                                Text("TF", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
                                 val activeTfs = cfg.timeframesRange.split(',').mapNotNull { it.trim().toIntOrNull() }.toSet()
                                 listOf(1, 3, 5, 15, 30, 60).forEach { tf ->
                                     val sel = tf in activeTfs
@@ -2285,39 +2285,39 @@ private fun SweepTabContent(
                                         Text(
                                             lbl,
                                             fontFamily = MonoFont,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
                                             color = if (sel) Color.Black else lab.textSecondary,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                         )
                                     }
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 Surface(shape = RoundedCornerShape(6.dp), color = lab.panelBg, border = BorderStroke(1.dp, lab.subtleBorder), modifier = Modifier.weight(1f)) {
-                                    Column(modifier = Modifier.padding(7.dp)) {
-                                        Text("R:R Targets", fontSize = 9.sp, color = lab.textMuted)
-                                        Text(cfg.rrRange, fontFamily = MonoFont, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = lab.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        Text("R:R Targets", fontSize = 11.sp, color = lab.textMuted)
+                                        Text(cfg.rrRange, fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                                 Surface(shape = RoundedCornerShape(6.dp), color = lab.panelBg, border = BorderStroke(1.dp, lab.subtleBorder), modifier = Modifier.weight(1f)) {
-                                    Column(modifier = Modifier.padding(7.dp)) {
-                                        Text("Stop ATR Mult", fontSize = 9.sp, color = lab.textMuted)
-                                        Text(cfg.stopsRange, fontFamily = MonoFont, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = lab.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        Text("Stop ATR Mult", fontSize = 11.sp, color = lab.textMuted)
+                                        Text(cfg.stopsRange, fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 Surface(shape = RoundedCornerShape(6.dp), color = lab.panelBg, border = BorderStroke(1.dp, lab.subtleBorder), modifier = Modifier.weight(1f)) {
-                                    Column(modifier = Modifier.padding(7.dp)) {
-                                        Text("BE R Triggers", fontSize = 9.sp, color = lab.textMuted)
-                                        Text(cfg.beRange, fontFamily = MonoFont, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = lab.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        Text("BE R Triggers", fontSize = 11.sp, color = lab.textMuted)
+                                        Text(cfg.beRange, fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                                 Surface(shape = RoundedCornerShape(6.dp), color = lab.panelBg, border = BorderStroke(1.dp, lab.subtleBorder), modifier = Modifier.weight(1f)) {
-                                    Column(modifier = Modifier.padding(7.dp)) {
-                                        Text("Risk / Trade", fontSize = 9.sp, color = lab.textMuted)
-                                        Text("$${cfg.riskUsdt.toInt()} • ${cfg.modesRange}", fontFamily = MonoFont, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = lab.bullish, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        Text("Risk / Trade", fontSize = 11.sp, color = lab.textMuted)
+                                        Text("$${cfg.riskUsdt.toInt()} • ${cfg.modesRange}", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.bullish, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }
@@ -2344,28 +2344,28 @@ private fun SweepTabContent(
                         Text(if (showLimits) "Hide ▲" else "Configure ▼", fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
                     }
                     AnimatedVisibility(visible = showLimits) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 MatrixNumField("Capital $", cfg.capital.toInt().toString(), Modifier.weight(1f)) { v -> v.toDoubleOrNull()?.let { onUpdateConfig { c -> c.copy(capital = it) } } }
                                 MatrixNumField("Risk $", cfg.riskUsdt.toInt().toString(), Modifier.weight(1f)) { v -> v.toDoubleOrNull()?.let { onUpdateConfig { c -> c.copy(riskUsdt = it) } } }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 MatrixNumField("Daily Loss $", cfg.dailyLossLimit.toInt().toString(), Modifier.weight(1f)) { v -> v.toDoubleOrNull()?.let { onUpdateConfig { c -> c.copy(dailyLossLimit = it) } } }
                                 MatrixNumField("Total Loss $", cfg.overallLossLimit.toInt().toString(), Modifier.weight(1f)) { v -> v.toDoubleOrNull()?.let { onUpdateConfig { c -> c.copy(overallLossLimit = it) } } }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 MatrixNumField("From IST Hr", cfg.allowedFrom.toString(), Modifier.weight(1f)) { v -> v.toIntOrNull()?.let { onUpdateConfig { c -> c.copy(allowedFrom = it.coerceIn(0, 23)) } } }
                                 MatrixNumField("To IST Hr", cfg.allowedTo.toString(), Modifier.weight(1f)) { v -> v.toIntOrNull()?.let { onUpdateConfig { c -> c.copy(allowedTo = it.coerceIn(1, 24)) } } }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 MatrixNumField("Finalists", cfg.finalists.toString(), Modifier.weight(1f)) { v -> v.toIntOrNull()?.let { onUpdateConfig { c -> c.copy(finalists = it.coerceIn(1, 48)) } } }
                                 MatrixNumField("Holdouts", cfg.holdoutCount.toString(), Modifier.weight(1f)) { v -> v.toIntOrNull()?.let { onUpdateConfig { c -> c.copy(holdoutCount = it.coerceIn(1, 20)) } } }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 MatrixNumField("Seed", cfg.seed.toString(), Modifier.weight(1f)) { v -> v.toIntOrNull()?.let { onUpdateConfig { c -> c.copy(seed = it) } } }
                                 MatrixNumField("Min Tr/Mo", cfg.minTradesPerMonth.toString(), Modifier.weight(1f)) { v -> v.toIntOrNull()?.let { onUpdateConfig { c -> c.copy(minTradesPerMonth = it) } } }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 MatrixNumField("Comm %", cfg.commissionPercent.toString(), Modifier.weight(1f)) { v -> v.toDoubleOrNull()?.let { onUpdateConfig { c -> c.copy(commissionPercent = it) } } }
                                 MatrixNumField("Slippage Ticks", cfg.slippageTicks.toString(), Modifier.weight(1f)) { v -> v.toIntOrNull()?.let { onUpdateConfig { c -> c.copy(slippageTicks = it) } } }
                                 MatrixNumField("Spread Pts", cfg.spreadPoints.toString(), Modifier.weight(1f)) { v -> v.toDoubleOrNull()?.let { onUpdateConfig { c -> c.copy(spreadPoints = it.coerceAtLeast(0.0)) } } }
@@ -2393,33 +2393,33 @@ private fun SweepTabContent(
                         Text(if (showRanges) "Hide ▲" else "Edit Ranges ▼", fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
                     }
                     AnimatedVisibility(visible = showRanges) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 MatrixNumField("Timeframes (m)", cfg.timeframesRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(timeframesRange = v) } }
                                 MatrixNumField("Daily Caps", cfg.capsRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(capsRange = v) } }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 MatrixNumField("Target R", cfg.rrRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(rrRange = v) } }
                                 MatrixNumField("Stop ATR", cfg.stopsRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(stopsRange = v) } }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 MatrixNumField("ATR Lengths", cfg.atrRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(atrRange = v) } }
                                 MatrixNumField("BE R (0=off)", cfg.beRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(beRange = v) } }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 MatrixNumField("Widths (hr)", cfg.windowsRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(windowsRange = v) } }
                                 MatrixNumField("Filters", cfg.filtersRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(filtersRange = v) } }
                             }
                             MatrixNumField("Entry Modes", cfg.modesRange, Modifier.fillMaxWidth()) { v -> onUpdateConfig { it.copy(modesRange = v) } }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 MatrixNumField("Chart EMAs", cfg.directionRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(directionRange = v) } }
                                 MatrixNumField("EMA Pairs", cfg.emaPairsRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(emaPairsRange = v) } }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 MatrixNumField("Levels", cfg.levelsRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(levelsRange = v) } }
                                 MatrixNumField("Wick Ticks", cfg.wickTicksRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(wickTicksRange = v) } }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 MatrixNumField("Weekdays", cfg.daysRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(daysRange = v) } }
                                 MatrixNumField("Lvl in Sess", cfg.levelsInSessionRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(levelsInSessionRange = v) } }
                             }
@@ -2443,7 +2443,7 @@ private fun SweepTabContent(
                         style = MaterialTheme.typography.titleSmall,
                         color = lab.textPrimary
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         MatrixNumField("From Hr (0-23)", cfg.allowedFrom.toString(), Modifier.weight(1f)) { v ->
                             v.toIntOrNull()?.let { onUpdateConfig { c -> c.copy(allowedFrom = it.coerceIn(0, 23)) } }
                         }
@@ -2471,7 +2471,7 @@ private fun SweepTabContent(
                     if (activeSlots.isNotEmpty()) {
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             activeSlots.forEach { (f, t) ->
@@ -2497,7 +2497,7 @@ private fun SweepTabContent(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         SelectablePill(
@@ -2550,12 +2550,12 @@ private fun SweepTabContent(
                         OutlinedButton(onClick = onResetConfig, modifier = Modifier.padding(top = 4.dp)) {
                             Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(3.dp))
-                            Text("Reset", fontSize = 11.5.sp)
+                            Text("Reset", fontSize = 11.sp)
                         }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val maxPossible = minOf(theoretical, 50_000L).toInt().coerceAtLeast(1)
@@ -2584,7 +2584,7 @@ private fun SweepTabContent(
                             ) {
                                 Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Stop Campaign", fontWeight = FontWeight.Bold)
+                                Text("Stop Campaign", fontWeight = FontWeight.SemiBold)
                             }
                         } else {
                             Button(
@@ -2594,7 +2594,7 @@ private fun SweepTabContent(
                             ) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Run Matrix (${fmtInt(effectiveCount)})", fontWeight = FontWeight.Bold)
+                                Text("Run Matrix (${fmtInt(effectiveCount)})", fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -2606,7 +2606,7 @@ private fun SweepTabContent(
                         )
                     }
                     state.matrixStatusMessage?.let {
-                        Text(it, fontFamily = MonoFont, fontSize = 10.5.sp, color = lab.textSecondary)
+                        Text(it, fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
                     }
                 }
             }
@@ -2620,7 +2620,7 @@ private fun SweepTabContent(
                     colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
                     border = BorderStroke(1.dp, lab.subtleBorder)
                 ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth().clickable { showStability = !showStability },
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -2635,7 +2635,7 @@ private fun SweepTabContent(
                                         Text(
                                             "${st.parameter}: ${st.value}",
                                             fontFamily = MonoFont,
-                                            fontSize = 10.5.sp,
+                                            fontSize = 11.sp,
                                             color = lab.textPrimary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -2645,7 +2645,7 @@ private fun SweepTabContent(
                                         Text(
                                             "${st.feasibleCount}/${st.samples} • +${fmtPct(st.positiveFraction * 100)} • Edge ${"%.0f".format(st.avgEdgeScore)}",
                                             fontFamily = MonoFont,
-                                            fontSize = 10.sp,
+                                            fontSize = 11.sp,
                                             maxLines = 1,
                                             softWrap = false,
                                             color = lab.textSecondary
@@ -2667,7 +2667,7 @@ private fun SweepTabContent(
                     colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
                     border = BorderStroke(1.dp, lab.subtleBorder)
                 ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth().clickable { showSavedLib = !showSavedLib },
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -2676,7 +2676,7 @@ private fun SweepTabContent(
                             Text(if (showSavedLib) "Hide ▲" else "Show ▼", fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
                         }
                         AnimatedVisibility(visible = showSavedLib) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 state.savedMatrixPresets.forEach { sp ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -2684,8 +2684,8 @@ private fun SweepTabContent(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(sp.name, fontFamily = MonoFont, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = lab.textPrimary)
-                                            Text(sp.summary, fontFamily = MonoFont, fontSize = 10.sp, color = lab.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(sp.name, fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.textPrimary)
+                                            Text(sp.summary, fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                         IconButton(onClick = { onDeleteSavedPreset(sp.id) }, modifier = Modifier.size(30.dp)) {
                                             Icon(Icons.Default.Close, contentDescription = "Delete", tint = lab.bearish, modifier = Modifier.size(16.dp))
@@ -2736,7 +2736,7 @@ private fun PresetFilterSheet(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2752,7 +2752,7 @@ private fun PresetFilterSheet(
             Text("Evaluation Period", style = MaterialTheme.typography.labelMedium, color = lab.accentCyan)
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 MatrixPeriodFilter.entries.forEach { pf ->
                     SelectablePill(pf.label, periodFilter == pf, onClick = { onChangePeriod(pf) })
@@ -2762,7 +2762,7 @@ private fun PresetFilterSheet(
             Text("Pass/Fail Status", style = MaterialTheme.typography.labelMedium, color = lab.accentCyan)
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 MatrixStatusFilter.entries.forEach { sf ->
                     SelectablePill(sf.label, statusFilter == sf, accentColor = lab.tokyoPurple, onClick = { onChangeStatus(sf) })
@@ -2770,15 +2770,15 @@ private fun PresetFilterSheet(
             }
 
             Text("7 Numeric Thresholds", style = MaterialTheme.typography.labelMedium, color = lab.accentCyan)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MatrixNumField("Min +Months", minPosMonths, Modifier.weight(1f), onChangeMinPosMonths)
                 MatrixNumField("Min WR %", minWinRate, Modifier.weight(1f), onChangeMinWinRate)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MatrixNumField("Max Streak", maxLossStreak, Modifier.weight(1f), onChangeMaxStreak)
                 MatrixNumField("Min PF", minPf, Modifier.weight(1f), onChangeMinPf)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MatrixNumField("Max DD $", maxDd, Modifier.weight(1f), onChangeMaxDd)
                 MatrixNumField("Min Edge", minEdge, Modifier.weight(1f), onChangeMinEdge)
             }
@@ -2799,7 +2799,7 @@ private fun PresetFilterSheet(
                     colors = ButtonDefaults.buttonColors(containerColor = lab.accentCyan, contentColor = Color.Black),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Apply & Close", fontWeight = FontWeight.Bold)
+                    Text("Apply & Close", fontWeight = FontWeight.SemiBold)
                 }
             }
             Spacer(Modifier.height(16.dp))
@@ -2840,7 +2840,7 @@ private fun ComboFilterSheet(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2856,7 +2856,7 @@ private fun ComboFilterSheet(
             Text("Mode Selection", style = MaterialTheme.typography.labelMedium, color = lab.accentCyan)
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 listOf("ALL" to "All Modes", "SINGLE" to "Single", "INDEPENDENT" to "Independent").forEach { (k, lbl) ->
                     SelectablePill(lbl, comboModeFilter == k, accentColor = lab.tokyoPurple, onClick = { onChangeComboMode(k) })
@@ -2866,15 +2866,15 @@ private fun ComboFilterSheet(
             MatrixNumField("Search Preset ID (e.g. NW824)", comboSearch, Modifier.fillMaxWidth(), onChangeComboSearch)
 
             Text("Thresholds", style = MaterialTheme.typography.labelMedium, color = lab.accentCyan)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MatrixNumField("Min +Months", comboMinPosMonths, Modifier.weight(1f), onChangeMinPosMonths)
                 MatrixNumField("Min WR %", comboMinWr, Modifier.weight(1f), onChangeMinWr)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MatrixNumField("Min PF", comboMinPf, Modifier.weight(1f), onChangeMinPf)
                 MatrixNumField("Max DD $", comboMaxDd, Modifier.weight(1f), onChangeMaxDd)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MatrixNumField("Max Streak", comboMaxStreak, Modifier.weight(1f), onChangeMaxStreak)
                 MatrixNumField("Min Trades/d", comboMinDay, Modifier.weight(1f), onChangeMinDay)
             }
@@ -2894,7 +2894,7 @@ private fun ComboFilterSheet(
                     colors = ButtonDefaults.buttonColors(containerColor = lab.accentCyan, contentColor = Color.Black),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Apply & Close", fontWeight = FontWeight.Bold)
+                    Text("Apply & Close", fontWeight = FontWeight.SemiBold)
                 }
             }
             Spacer(Modifier.height(16.dp))
@@ -3042,7 +3042,7 @@ private fun ForwardTestTabContent(
 
     LazyColumn(
         contentPadding = PaddingValues(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         item {
@@ -3071,7 +3071,7 @@ private fun ForwardTestTabContent(
                         )
                         if (state.noWickCandidates.isEmpty()) {
                             TextButton(onClick = onOpenSweep, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {
-                                Text("Go to Matrix Sweep", fontFamily = MonoFont, fontSize = 10.5.sp, color = lab.accentCyan)
+                                Text("Go to Matrix Sweep", fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
                             }
                         }
                     }
@@ -3091,13 +3091,13 @@ private fun ForwardTestTabContent(
                                     border = BorderStroke(1.dp, lab.bullish.copy(alpha = 0.45f))
                                 ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(p.id, fontFamily = MonoFont, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = lab.bullish)
-                                            Text(p.label, fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.textSecondary)
+                                            Text(p.id, fontFamily = MonoFont, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, color = lab.bullish)
+                                            Text(p.label, fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
                                         }
                                         IconButton(onClick = { onTogglePreset(p) }, modifier = Modifier.size(28.dp)) {
                                             Icon(Icons.Default.Close, contentDescription = "Remove", tint = lab.bearish, modifier = Modifier.size(16.dp))
@@ -3144,14 +3144,14 @@ private fun ForwardTestTabContent(
                             Text(
                                 "No preset matching '$forwardSearch' found in ${allSearchable.size} presets.",
                                 fontFamily = MonoFont,
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
                                 color = lab.textSecondary
                             )
                         } else {
                             Text(
                                 "Matches (${matches.size}${if (matches.size == 25) "+" else ""}) — tap to add/remove:",
                                 fontFamily = MonoFont,
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
                                 color = lab.accentCyan
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -3164,20 +3164,20 @@ private fun ForwardTestTabContent(
                                         modifier = Modifier.fillMaxWidth().clickable { onTogglePreset(p) }
                                     ) {
                                         Row(
-                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp),
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
-                                                Text(p.id, fontFamily = MonoFont, fontWeight = FontWeight.Bold, fontSize = 10.5.sp, color = if (sel) lab.bullish else lab.textPrimary)
-                                                Text(p.label, fontFamily = MonoFont, fontSize = 9.sp, color = lab.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(p.id, fontFamily = MonoFont, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, color = if (sel) lab.bullish else lab.textPrimary)
+                                                Text(p.label, fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                             Spacer(Modifier.width(6.dp))
                                             Text(
                                                 if (sel) "✓ Added" else "+ Add",
                                                 fontFamily = MonoFont,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
                                                 color = if (sel) lab.bullish else lab.accentCyan
                                             )
                                         }
@@ -3189,10 +3189,10 @@ private fun ForwardTestTabContent(
 
                     // Quick add from Combined Presets
                     if (state.combinedPresets.isNotEmpty()) {
-                        Text("Quick Add from Combined Presets", fontFamily = MonoFont, fontSize = 10.sp, color = lab.accentCyan)
+                        Text("Quick Add from Combined Presets", fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             state.combinedPresets.take(12).forEach { combo ->
                                 val allIn = combo.presetParams.isNotEmpty() && combo.presetParams.all { cp ->
@@ -3211,10 +3211,10 @@ private fun ForwardTestTabContent(
                     // Quick add from Top Matrix Presets
                     val topParams = state.noWickCandidates.mapNotNull { it.preset }.take(20)
                     if (topParams.isNotEmpty()) {
-                        Text("Quick Add from Matrix Presets", fontFamily = MonoFont, fontSize = 10.sp, color = lab.accentCyan)
+                        Text("Quick Add from Matrix Presets", fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             topParams.forEach { p ->
                                 val sel = state.forwardSelectedPresets.any { it.id == p.id }
@@ -3242,7 +3242,7 @@ private fun ForwardTestTabContent(
                     Text("2. Forward Test Window & Mode", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         listOf(
                             "30D" to today.minusDays(30).toString(),
@@ -3266,7 +3266,7 @@ private fun ForwardTestTabContent(
                             modifier = Modifier.weight(1f)
                         ) { onSetStartDate(it) }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SelectablePill(
                             label = "Independent",
                             selected = !state.forwardSingleMode,
@@ -3290,7 +3290,7 @@ private fun ForwardTestTabContent(
                         Spacer(Modifier.width(4.dp))
                         Text(
                             if (state.isRunningForwardTest) "Running Forward Test…" else "Run Forward Test (${state.forwardSelectedPresets.size} strategies)",
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                     if (state.isRunningForwardTest) {
@@ -3385,28 +3385,28 @@ private fun ForwardSummaryRow(
         color = if (highlight) lab.accentCyan.copy(alpha = 0.08f) else lab.panelBg,
         border = BorderStroke(1.dp, if (highlight) lab.accentCyan.copy(alpha = 0.45f) else lab.subtleBorder)
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(name, fontFamily = MonoFont, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = if (highlight) lab.accentCyan else lab.textPrimary)
+                Text(name, fontFamily = MonoFont, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, color = if (highlight) lab.accentCyan else lab.textPrimary)
                 Text(
                     fmtUsd(metrics.net),
                     fontFamily = MonoFont,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp,
                     color = if (metrics.net >= 0) lab.bullish else lab.bearish
                 )
             }
-            Text(sub, fontFamily = MonoFont, fontSize = 9.sp, color = lab.textSecondary)
+            Text(sub, fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
             Text(
                 "Trd ${fmtInt(metrics.trades)} (${"%.2f".format(metrics.averagePerActiveDay)}/d, max ${metrics.maxEntriesPerDay}/d) • WR ${fmtPct(metrics.winRate)} • PF ${fmtRatio(metrics.profitFactor)}",
                 fontFamily = MonoFont,
-                fontSize = 9.5.sp,
+                fontSize = 11.sp,
                 color = lab.textPrimary
             )
             Text(
                 "DD ${fmtUsd(metrics.brokerDrawdown, false)} • Cash ${fmtUsd(metrics.brokerNet)} • Worst day -${fmtUsd(worstDay, false)} • BE ${metrics.beCount} • ${metrics.losingStreak}L • Edge ${"%.0f".format(metrics.edge.score)}",
                 fontFamily = MonoFont,
-                fontSize = 9.sp,
+                fontSize = 11.sp,
                 color = lab.textSecondary
             )
         }
@@ -3432,30 +3432,30 @@ private fun ForwardReportCard(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
-                    Text(subtitle, fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.textSecondary)
+                    Text(subtitle, fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
                 }
                 Text(
                     fmtUsd(metrics.net),
                     fontFamily = MonoFont,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
                     color = if (metrics.net >= 0) lab.bullish else lab.bearish
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 KpiCard("Trades / Day", "${fmtInt(metrics.trades)} (${"%.2f".format(metrics.averagePerActiveDay)}/d)", valueColor = lab.textPrimary, modifier = Modifier.weight(1f))
                 KpiCard("Win Rate", fmtPct(metrics.winRate), valueColor = if (metrics.winRate >= 45) lab.bullish else lab.warningAmber, modifier = Modifier.weight(1f))
                 KpiCard("PF", fmtRatio(metrics.profitFactor), valueColor = if (metrics.profitFactor >= 1.25) lab.bullish else lab.textPrimary, modifier = Modifier.weight(1f))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 KpiCard("+Months", "${metrics.positiveMonths}/${metrics.completeMonths}", valueColor = lab.accentCyan, modifier = Modifier.weight(1f))
                 KpiCard("Max DD", fmtUsd(metrics.brokerDrawdown, false), valueColor = lab.bearish, modifier = Modifier.weight(1f))
                 KpiCard("BE / Streak", "${metrics.beCount} / ${metrics.losingStreak}L", valueColor = lab.textSecondary, modifier = Modifier.weight(1f))
             }
             val worstDay = months.maxOfOrNull { it.maxDayLoss } ?: 0.0
             val activeDays = months.sumOf { it.days.size }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 KpiCard("Broker Cash", fmtUsd(metrics.brokerNet), valueColor = if (metrics.brokerNet >= 0) lab.bullish else lab.bearish, modifier = Modifier.weight(1f))
                 KpiCard("Max/d • Days", "${metrics.maxEntriesPerDay}/d • ${activeDays}d", valueColor = lab.textPrimary, modifier = Modifier.weight(1f))
                 KpiCard("Worst Day • Edge", "-${fmtUsd(worstDay, false)} • ${"%.0f".format(metrics.edge.score)}", valueColor = lab.warningAmber, modifier = Modifier.weight(1f))
@@ -3493,9 +3493,9 @@ private fun ForwardReportCard(
             }
 
             // Detailed Monthly + Daily Calendar Stats
-            Text("Calendar Stats (${months.size} months • tap a month for daily breakdown)", fontFamily = MonoFont, fontSize = 10.sp, color = lab.accentCyan)
+            Text("Calendar Stats (${months.size} months • tap a month for daily breakdown)", fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
             if (months.isEmpty()) {
-                Text("No closed trades in this forward-test window.", fontFamily = MonoFont, fontSize = 10.sp, color = lab.textSecondary)
+                Text("No closed trades in this forward-test window.", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     months.forEach { mo ->
@@ -3507,12 +3507,12 @@ private fun ForwardReportCard(
                             border = BorderStroke(1.dp, if (mo.netPnl >= 0) lab.bullish.copy(alpha = 0.3f) else lab.bearish.copy(alpha = 0.3f)),
                             modifier = Modifier.fillMaxWidth().clickable { onToggleMonth(mKey) }
                         ) {
-                            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         "${mo.ym}  (${mo.wins}W / ${mo.losses}L / ${mo.beCount}BE • ${fmtPct(mo.winRate)})",
                                         fontFamily = MonoFont,
-                                        fontSize = 10.sp,
+                                        fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = lab.textPrimary,
                                         modifier = Modifier.weight(1f)
@@ -3520,8 +3520,8 @@ private fun ForwardReportCard(
                                     Text(
                                         fmtUsd(mo.netPnl),
                                         fontFamily = MonoFont,
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = if (mo.netPnl >= 0) lab.bullish else lab.bearish
                                     )
                                 }
@@ -3529,34 +3529,34 @@ private fun ForwardReportCard(
                                     Text(
                                         "${mo.trades} trades • Worst day -${fmtUsd(mo.maxDayLoss, false)}",
                                         fontFamily = MonoFont,
-                                        fontSize = 9.sp,
+                                        fontSize = 11.sp,
                                         color = lab.textSecondary
                                     )
                                     Text(
                                         if (isExp) "Hide days ▲" else "${mo.days.size} active days ▼",
                                         fontFamily = MonoFont,
-                                        fontSize = 9.sp,
+                                        fontSize = 11.sp,
                                         color = lab.accentCyan
                                     )
                                 }
                                 AnimatedVisibility(visible = isExp) {
                                     Column(
-                                        modifier = Modifier.padding(top = 4.dp).background(lab.chartBg.copy(alpha = 0.65f), RoundedCornerShape(5.dp)).padding(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        modifier = Modifier.padding(top = 4.dp).background(lab.chartBg.copy(alpha = 0.65f), RoundedCornerShape(5.dp)).padding(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         mo.days.forEach { d ->
                                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                                 Text(
                                                     "${d.date} • ${d.trades}t (${d.wins}W/${d.losses}L/${d.beCount}BE)",
                                                     fontFamily = MonoFont,
-                                                    fontSize = 9.sp,
+                                                    fontSize = 11.sp,
                                                     color = lab.textSecondary
                                                 )
                                                 Text(
                                                     fmtUsd(d.netPnl),
                                                     fontFamily = MonoFont,
-                                                    fontSize = 9.sp,
-                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
                                                     color = if (d.netPnl >= 0) lab.bullish else lab.bearish
                                                 )
                                             }
@@ -3591,7 +3591,7 @@ private fun MatrixNumField(
             draft = next
             onValueChange(next)
         },
-        label = { Text(label, fontSize = 10.sp, maxLines = 1) },
+        label = { Text(label, fontSize = 11.sp, maxLines = 1) },
         singleLine = true,
         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
         modifier = modifier
@@ -3623,7 +3623,7 @@ private fun PresetDetailCard(
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, color = lab.accentCyan)
-            Text(subtitle, fontFamily = MonoFont, fontSize = 10.sp, color = lab.textSecondary)
+            Text(subtitle, fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
 
             // --- Train / Forward-Test two-column summary (combined presets only) ---
             if (trainMetrics != null || holdoutMetrics != null) {
@@ -3637,16 +3637,16 @@ private fun PresetDetailCard(
                         color = lab.panelBg,
                         border = BorderStroke(1.dp, lab.subtleBorder)
                     ) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("Training 4Y", fontFamily = MonoFont, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = lab.textSecondary)
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Training 4Y", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.textSecondary)
                             Text(
                                 if (tm != null) fmtUsd(tm.net) else fmtUsd(metrics.net),
-                                fontFamily = MonoFont, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                                fontFamily = MonoFont, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                                 color = if ((tm?.net ?: metrics.net) >= 0) lab.bullish else lab.bearish
                             )
-                            Text(if (tm != null) "${tm.positiveMonths}/${tm.completeMonths} +mo" else "", fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.textSecondary)
-                            Text(if (tm != null) "WR ${fmtPct(tm.winRate)} • PF ${fmtRatio(tm.profitFactor)}" else "", fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.textSecondary)
-                            Text(if (tm != null) "DD ${fmtUsd(tm.brokerDrawdown, false)} • ${tm.losingStreak}L" else "", fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.textSecondary)
+                            Text(if (tm != null) "${tm.positiveMonths}/${tm.completeMonths} +mo" else "", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
+                            Text(if (tm != null) "WR ${fmtPct(tm.winRate)} • PF ${fmtRatio(tm.profitFactor)}" else "", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
+                            Text(if (tm != null) "DD ${fmtUsd(tm.brokerDrawdown, false)} • ${tm.losingStreak}L" else "", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
                         }
                     }
                     Surface(
@@ -3655,28 +3655,28 @@ private fun PresetDetailCard(
                         color = if (holdoutPositive) lab.bullish.copy(alpha = 0.1f) else lab.bearish.copy(alpha = 0.1f),
                         border = BorderStroke(1.5.dp, if (holdoutPositive) lab.bullish.copy(alpha = 0.6f) else lab.bearish.copy(alpha = 0.6f))
                     ) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     "Forward Test 1Y",
-                                    fontFamily = MonoFont, fontSize = 9.5.sp, fontWeight = FontWeight.Bold,
+                                    fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                                     color = if (holdoutPositive) lab.bullish else lab.bearish
                                 )
-                                Text(if (holdoutPositive) "✓ PASS" else "✗ FAIL", fontFamily = MonoFont, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (holdoutPositive) lab.bullish else lab.bearish)
+                                Text(if (holdoutPositive) "✓ PASS" else "✗ FAIL", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (holdoutPositive) lab.bullish else lab.bearish)
                             }
                             Text(
                                 if (hm != null) fmtUsd(hm.net) else "—",
-                                fontFamily = MonoFont, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                                fontFamily = MonoFont, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                                 color = if (holdoutPositive) lab.bullish else lab.bearish
                             )
-                            Text(if (hm != null) "${hm.positiveMonths}/${hm.completeMonths} +mo" else "", fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.textSecondary)
-                            Text(if (hm != null) "WR ${fmtPct(hm.winRate)} • PF ${fmtRatio(hm.profitFactor)}" else "", fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.textSecondary)
-                            Text(if (hm != null) "DD ${fmtUsd(hm.brokerDrawdown, false)} • ${hm.losingStreak}L" else "", fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.textSecondary)
+                            Text(if (hm != null) "${hm.positiveMonths}/${hm.completeMonths} +mo" else "", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
+                            Text(if (hm != null) "WR ${fmtPct(hm.winRate)} • PF ${fmtRatio(hm.profitFactor)}" else "", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
+                            Text(if (hm != null) "DD ${fmtUsd(hm.brokerDrawdown, false)} • ${hm.losingStreak}L" else "", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
                         }
                     }
                 }
                 HorizontalDivider(color = lab.subtleBorder)
-                Text("Full 5Y Combined Stats", fontFamily = MonoFont, fontSize = 9.sp, color = lab.textSecondary, fontWeight = FontWeight.Bold)
+                Text("Full 5Y Combined Stats", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary, fontWeight = FontWeight.SemiBold)
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3703,12 +3703,12 @@ private fun PresetDetailCard(
                     border = BorderStroke(1.dp, lab.subtleBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             if (presetParams.size > 1) "Constituent Preset Specs (${presetParams.size})" else "Preset Specifications",
                             fontFamily = MonoFont,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = lab.accentCyan
                         )
                         presetParams.forEachIndexed { idx, p ->
@@ -3716,20 +3716,20 @@ private fun PresetDetailCard(
                             Text(
                                 "${p.id} • TF ${p.step}m • RR ${p.rr}R • SL ${p.stopAtr} ATR (len ${p.atrLen}) • BE ${if (p.beR > 0) "${p.beR}R" else "Off"}",
                                 fontFamily = MonoFont,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 color = lab.textPrimary
                             )
                             Text(
                                 "IST ${"%02d:00–%02d:00".format(p.startHour, p.endHour)} • ${p.mode} (${p.cap}/d) • ${p.filter} • EMA ${p.directionEma}/${p.fastEma}/${p.slowEma}",
                                 fontFamily = MonoFont,
-                                fontSize = 9.5.sp,
+                                fontSize = 11.sp,
                                 color = lab.textSecondary
                             )
                             Text(
                                 "Levels=${p.levels} • Wick=${p.wickTicks}t • Days=${p.days} • LvlOnly=${if (p.levelsOnly) "Y" else "N"} • PriceSide=${if (p.priceSide) "Y" else "N"}",
                                 fontFamily = MonoFont,
-                                fontSize = 9.5.sp,
+                                fontSize = 11.sp,
                                 color = lab.textSecondary
                             )
                         }
@@ -3738,7 +3738,7 @@ private fun PresetDetailCard(
             }
 
             // Curve Switcher + Equity/DD Canvas + 6-Axis Edge Radar
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SelectablePill("BE-neutral P&L", curveMode == "pnl", onClick = { onChangeCurveMode("pnl") })
                 SelectablePill("Broker cash", curveMode == "brokerPnl", onClick = { onChangeCurveMode("brokerPnl") })
                 SelectablePill("Drawdown", curveMode == "drawdown", accentColor = lab.bearish, onClick = { onChangeCurveMode("drawdown") })
@@ -3756,7 +3756,7 @@ private fun PresetDetailCard(
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = onApplyToChart,
                     colors = ButtonDefaults.buttonColors(containerColor = lab.accentCyan, contentColor = Color.Black),
@@ -3765,7 +3765,7 @@ private fun PresetDetailCard(
                 ) {
                     Icon(Icons.AutoMirrored.Filled.ShowChart, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Apply to Chart", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    Text("Apply to Chart", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                 }
                 OutlinedButton(
                     onClick = onSaveToLibrary,
@@ -3793,8 +3793,8 @@ private fun PresetDetailCard(
                 modifier = Modifier.fillMaxWidth().clickable { showBreakdown = !showBreakdown },
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Monthly (${metrics.monthlyRows.size}m) & Hourly IST Breakdown", fontFamily = MonoFont, fontSize = 10.5.sp, color = lab.accentCyan)
-                Text(if (showBreakdown) "Hide ▲" else "Show ▼", fontFamily = MonoFont, fontSize = 10.5.sp, color = lab.accentCyan)
+                Text("Monthly (${metrics.monthlyRows.size}m) & Hourly IST Breakdown", fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
+                Text(if (showBreakdown) "Hide ▲" else "Show ▼", fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
             }
             AnimatedVisibility(visible = showBreakdown) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -3982,7 +3982,7 @@ private fun EmaSweepMatrixTab(
 
     LazyColumn(
         contentPadding = PaddingValues(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         item {
@@ -4008,40 +4008,40 @@ private fun EmaSweepMatrixTab(
                                 Text(
                                     "${fmtInt(theoretical.toInt())} combos (sampling ${cfg.budget}) • Comm ${cfg.commissionPercent}% • Spread ${cfg.spreadPoints.toInt()}pt",
                                     fontFamily = MonoFont,
-                                    fontSize = 9.5.sp,
+                                    fontSize = 11.sp,
                                     color = lab.textSecondary
                                 )
                             }
                             Text(if (effectiveShowCfg) "Hide ▲" else "Edit ▾", fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
                         }
                         if (effectiveShowCfg) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             MatrixNumField("Timeframes (m)", cfg.timeframesRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(timeframesRange = v) } }
                             MatrixNumField("EMA Lengths", cfg.emaRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(emaRange = v) } }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             MatrixNumField("RR TP (0=Trail)", cfg.rrRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(rrRange = v) } }
                             MatrixNumField("SL Buffer Pts", cfg.bufferRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(bufferRange = v) } }
                             MatrixNumField("BE R (0=Off)", cfg.beRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(beRange = v) } }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             MatrixNumField("Dir (BOTH/BUY/SELL)", cfg.directionsRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(directionsRange = v) } }
                             MatrixNumField("Trail (ALWAYS/TIGHTEN)", cfg.trailModesRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(trailModesRange = v) } }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             MatrixNumField("IST Sessions", cfg.sessionWindowsRange, Modifier.weight(1.3f)) { v -> onUpdateConfig { it.copy(sessionWindowsRange = v) } }
                             MatrixNumField("Weekdays", cfg.weekdaysOnlyRange, Modifier.weight(0.7f)) { v -> onUpdateConfig { it.copy(weekdaysOnlyRange = v) } }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             MatrixNumField("Daily Cap", cfg.dailyCapRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(dailyCapRange = v) } }
                             MatrixNumField("Pend Exp Bars", cfg.pendExpiryBarsRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(pendExpiryBarsRange = v) } }
                             MatrixNumField("Budget", cfg.budget.toString(), Modifier.weight(0.8f)) { v -> v.toIntOrNull()?.let { b -> onUpdateConfig { it.copy(budget = b.coerceIn(1, 1000)) } } }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             MatrixNumField("Min SL ATR", cfg.minRiskAtrRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(minRiskAtrRange = v) } }
                             MatrixNumField("Max SL ATR", cfg.maxRiskAtrRange, Modifier.weight(1f)) { v -> onUpdateConfig { it.copy(maxRiskAtrRange = v) } }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             MatrixNumField("Risk $", cfg.riskUsdt.toString(), Modifier.weight(1f)) { v -> v.toDoubleOrNull()?.let { r -> onUpdateConfig { it.copy(riskUsdt = r.coerceAtLeast(1.0)) } } }
                             MatrixNumField("Comm %/side", cfg.commissionPercent.toString(), Modifier.weight(1f)) { v -> v.toDoubleOrNull()?.let { c -> onUpdateConfig { it.copy(commissionPercent = c.coerceAtLeast(0.0)) } } }
                             MatrixNumField("Spread Pts", cfg.spreadPoints.toString(), Modifier.weight(1f)) { v -> v.toDoubleOrNull()?.let { sp -> onUpdateConfig { it.copy(spreadPoints = sp.coerceAtLeast(0.0)) } } }
@@ -4049,22 +4049,22 @@ private fun EmaSweepMatrixTab(
                     }
                     if (state.isRunningSweepMatrix) {
                         LinearProgressIndicator(progress = { state.sweepMatrixProgress }, modifier = Modifier.fillMaxWidth())
-                        Text(state.sweepMatrixStatus, fontFamily = MonoFont, fontSize = 10.sp, color = lab.accentCyan)
+                        Text(state.sweepMatrixStatus, fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
                     } else if (state.sweepMatrixStatus.isNotBlank()) {
-                        Text(state.sweepMatrixStatus, fontFamily = MonoFont, fontSize = 10.sp, color = lab.textSecondary)
+                        Text(state.sweepMatrixStatus, fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (state.isRunningSweepMatrix) {
                             Button(onClick = onCancelSweep, colors = ButtonDefaults.buttonColors(containerColor = lab.bearish), modifier = Modifier.weight(1f)) {
                                 Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Stop Sweep", fontWeight = FontWeight.Bold)
+                                Text("Stop Sweep", fontWeight = FontWeight.SemiBold)
                             }
                         } else {
                             Button(onClick = onRunSweep, colors = ButtonDefaults.buttonColors(containerColor = lab.tokyoPurple), modifier = Modifier.weight(1f)) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Run EMA Sweep Matrix", fontWeight = FontWeight.Bold)
+                                Text("Run EMA Sweep Matrix", fontWeight = FontWeight.SemiBold)
                             }
                         }
                         OutlinedButton(onClick = onResetConfig) {
@@ -4078,7 +4078,7 @@ private fun EmaSweepMatrixTab(
         if (state.sweepMatrixResults.isNotEmpty()) {
             item {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.horizontalScroll(rememberScrollState())
                 ) {
                     listOf("VAL_PF" to "Val PF", "NET" to "Net P&L", "ALL_PF" to "All PF", "DD" to "Lowest DD", "WR" to "Win Rate").forEach { (k, lbl) ->
@@ -4094,14 +4094,14 @@ private fun EmaSweepMatrixTab(
                 colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
                 border = BorderStroke(1.dp, lab.subtleBorder)
             ) {
-                Column(modifier = Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("#${cand.rank}  ${cand.name}", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary, modifier = Modifier.weight(1f))
                         Text(
                             fmtUsd(cand.all.pnl),
                             fontFamily = MonoFont,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
                             color = if (cand.all.pnl >= 0) lab.bullish else lab.bearish
                         )
                     }
@@ -4114,7 +4114,7 @@ private fun EmaSweepMatrixTab(
                     Text(
                         "Train ${fmtUsd(cand.train.pnl)}  |  Val ${fmtUsd(cand.validation.pnl)}  |  Hold ${fmtUsd(cand.holdout.pnl)}",
                         fontFamily = MonoFont,
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         color = lab.textMuted
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -4123,7 +4123,7 @@ private fun EmaSweepMatrixTab(
                             colors = ButtonDefaults.buttonColors(containerColor = lab.accentCyan, contentColor = lab.chartBg),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier.weight(1f)
-                        ) { Text("Apply to Chart", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        ) { Text("Apply to Chart", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
                         OutlinedButton(
                             onClick = { onApplyCandidate(cand, false) },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),

@@ -1,0 +1,27 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// https://mozilla.org/MPL/2.0/
+// Tokyo-London native Strategy Tester strategy, 2026.
+//@version=6
+strategy("Tokyo-London Fibonacci | Native Strategy", "TL Fib Strategy", overlay = true, initial_capital = 100000, default_qty_type = strategy.fixed, default_qty_value = 1, pyramiding = 20, close_entries_rule = "ANY", margin_long = 1, margin_short = 1, commission_type = strategy.commission.percent, commission_value = 0.001, slippage = 10, use_bar_magnifier = true, calc_on_every_tick = false, calc_on_order_fills = false, process_orders_on_close = false, max_lines_count = 500, max_boxes_count = 500, max_labels_count = 500)
+
+string G_TIME = "01 / Sessions and dates"
+string G_EXEC = "02 / Native order execution"
+string G_A = "03 / Long zone A"
+string G_B = "04 / Long zone B"
+string G_C = "05 / Short zone C"
+
+string tz = input.string("GMT+1", "Session timezone (IANA or GMT offset)", group = G_TIME)
+string tokyo = input.session("0000-0600", "Tokyo", group = G_TIME)
+string london = input.session("0800-1700", "London", group = G_TIME)
+string days = input.string("23456", "Setup weekdays: 1 Sun ... 7 Sat", group = G_TIME)
+string researchPreset = input.string("Auto / symbol", "Research entry preset", options = ["Auto / symbol", "Custom", "Baseline", "Mid-zone", "Deep-zone", "Zone-edge", "Deep / zero offset", "Deep / 10pt offset", "Deep / nearer TP", "NAS both 20 buffer", "NAS both 30 buffer", "NAS both shallow", "NAS both middle target", "NAS trend 20", "NAS trend 50", "NAS trend 100", "NAS trend 200", "Gold balanced", "Gold deep", "Gold wide", "Gold original targets", "Gold both 5", "Gold both 10", "Gold both 5 nearer", "Gold both 5 original", "Gold both shallow", "Gold trend 20", "Gold trend 50", "Gold trend 100", "Gold trend 200", "Gold trend target1 200", "Gold trend target15 200", "Gold trend entry15 200", "Gold trend target175 200", "Gold trend target19 200", "Gold trend shortbuf2 200", "Gold trend shortbuf10 200"], group = G_TIME)
+string goldAutoDays = input.string("2346", "Gold Auto weekdays: 1 Sun ... 7 Sat", group = G_TIME)
+float aEntry = input.float(-0.17, "Entry fib", step = 0.01, group = G_A)
+float aStop = input.float(-0.4, "Stop fib", step = 0.01, group = G_A)
+float aTarget = input.float(2, "Target fib", step = 0.01, group = G_A)
+float bEntry = input.float(-2, "Entry fib", step = 0.01, group = G_B)
+float bStop = input.float(-2.25, "Stop fib", step = 0.01, group = G_B)
+float bTarget = input.float(-0.4, "Target fib", step = 0.01, group = G_B)
+float cEntry = input.float(2, "Entry fib", step = 0.01, group = G_C)
+float cStop = input.float(2.25, "Stop fib", step = 0.01, group = G_C)
+float cTarget = input.float(-0.17, "Target fib", step = 0.01, group = G_C)

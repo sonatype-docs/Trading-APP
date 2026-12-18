@@ -129,7 +129,7 @@ fun OptimizerScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
-                        .padding(horizontal = 6.dp),
+                        .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = onOpenDrawer, modifier = Modifier.size(48.dp)) {
@@ -157,7 +157,7 @@ fun OptimizerScreen(
                             onAuditWithAi(if (liveMode) "Live Fib Matrix" else "Four-Zone Optimizer", arr)
                         }
                     ) {
-                        Text("AI Audit", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = lab.tokyoPurple)
+                        Text("AI Audit", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.tokyoPurple)
                     }
                     IconButton(onClick = onExportCsv, modifier = Modifier.size(44.dp).testTag("export_optimizer_csv")) {
                         Icon(Icons.Default.Download, contentDescription = "Export Optimizer CSV", tint = lab.accentCyan)
@@ -175,9 +175,9 @@ fun OptimizerScreen(
             item {
                 DisclaimerBanner(
                     text = if (liveMode) {
-                        "Live Fib ABCD Matrix sweeps StrategySimulator over your loaded archive with custom zones, BE, buffer, commission & spread."
+                        "Sweeps StrategySimulator with custom zones, BE, buffer, commission, and spread."
                     } else {
-                        "Screening estimates only (independent 1m model, fixed $100 risk, no compounding). Legacy all-closed-trades WR shown in matrix; confirm finalists in PineTS. Not TradingView-verified."
+                        "Independent 1m screening ($100 fixed risk). Confirm finalists in PineTS."
                     }
                 )
             }
@@ -220,7 +220,7 @@ fun OptimizerScreen(
                                     Text(
                                         "${fmtInt(theoretical.toInt())} combos (${if (mCfg.budget <= 0) "ALL" else "max ${mCfg.budget}"}) • Comm ${mCfg.commissionPercent}% • Spread ${mCfg.spreadPoints.toInt()}pt",
                                         fontFamily = MonoFont,
-                                        fontSize = 10.sp,
+                                        fontSize = 11.sp,
                                         color = lab.textSecondary
                                     )
                                 }
@@ -228,7 +228,7 @@ fun OptimizerScreen(
                             }
 
                             if (showLiveConfig) {
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     SelectablePill("Tokyo Fib (Wide)", mCfg.useTokyoFib, { onUpdateFourZoneConfig { it.copy(useTokyoFib = true) } }, accentColor = lab.accentCyan)
                                     SelectablePill("Gap Fib (Tight)", !mCfg.useTokyoFib, { onUpdateFourZoneConfig { it.copy(useTokyoFib = false) } }, accentColor = lab.warningAmber)
                                     SelectablePill(
@@ -256,7 +256,7 @@ fun OptimizerScreen(
                                         accentColor = lab.bullish
                                     )
                                 }
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     SelectablePill("Zone A (Buy)", mCfg.includeA, { onUpdateFourZoneConfig { it.copy(includeA = !it.includeA) } }, accentColor = lab.bullish)
                                     SelectablePill("Zone B (Buy)", mCfg.includeB, { onUpdateFourZoneConfig { it.copy(includeB = !it.includeB) } }, accentColor = lab.bullish)
                                     SelectablePill("Zone C (Sell)", mCfg.includeC, { onUpdateFourZoneConfig { it.copy(includeC = !it.includeC) } }, accentColor = lab.bearish)
@@ -292,7 +292,7 @@ fun OptimizerScreen(
                                     )
                                 }
 
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     FzCompactField("BE R", mCfg.beRange, Modifier.weight(1f)) { v -> onUpdateFourZoneConfig { it.copy(beRange = v) } }
                                     FzCompactField("Buffer Pts", mCfg.bufferRange, Modifier.weight(1f)) { v -> onUpdateFourZoneConfig { it.copy(bufferRange = v) } }
                                     FzCompactField("Max (0=ALL)", mCfg.budget.toString(), Modifier.weight(0.75f)) { v ->
@@ -300,12 +300,12 @@ fun OptimizerScreen(
                                         onUpdateFourZoneConfig { it.copy(budget = b.coerceAtLeast(0)) }
                                     }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     FzCompactField("Risk $", mCfg.riskUsdt.toString(), Modifier.weight(1f)) { v -> v.toDoubleOrNull()?.let { r -> onUpdateFourZoneConfig { it.copy(riskUsdt = r.coerceAtLeast(1.0)) } } }
                                     FzCompactField("Comm %/side", mCfg.commissionPercent.toString(), Modifier.weight(1f)) { v -> v.toDoubleOrNull()?.let { c -> onUpdateFourZoneConfig { it.copy(commissionPercent = c.coerceAtLeast(0.0)) } } }
                                     FzCompactField("Spread Pts", mCfg.spreadPoints.toString(), Modifier.weight(1f)) { v -> v.toDoubleOrNull()?.let { sp -> onUpdateFourZoneConfig { it.copy(spreadPoints = sp.coerceAtLeast(0.0)) } } }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     FzCompactField("Min Tok %", mCfg.minTokyoRangePct.toString(), Modifier.weight(1f)) { v -> v.toDoubleOrNull()?.let { t -> onUpdateFourZoneConfig { it.copy(minTokyoRangePct = t.coerceAtLeast(0.0)) } } }
                                     FzCompactField("Max Gap/Tok", mCfg.maxGapTokyoRatio.toString(), Modifier.weight(1f)) { v -> v.toDoubleOrNull()?.let { g -> onUpdateFourZoneConfig { it.copy(maxGapTokyoRatio = g.coerceAtLeast(0.0)) } } }
                                     FzCompactField("Max Gap %", mCfg.maxGapRangePct.toString(), Modifier.weight(1f)) { v -> v.toDoubleOrNull()?.let { gp -> onUpdateFourZoneConfig { it.copy(maxGapRangePct = gp.coerceAtLeast(0.0)) } } }
@@ -314,9 +314,9 @@ fun OptimizerScreen(
 
                             if (state.isRunningFourZoneMatrix) {
                                 LinearProgressIndicator(progress = { state.fourZoneMatrixProgress }, modifier = Modifier.fillMaxWidth())
-                                Text(state.fourZoneMatrixStatus, fontFamily = MonoFont, fontSize = 10.sp, color = lab.accentCyan)
+                                Text(state.fourZoneMatrixStatus, fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
                             } else if (state.fourZoneMatrixStatus.isNotBlank()) {
-                                Text(state.fourZoneMatrixStatus, fontFamily = MonoFont, fontSize = 10.sp, color = lab.textSecondary)
+                                Text(state.fourZoneMatrixStatus, fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
                             }
 
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -328,7 +328,7 @@ fun OptimizerScreen(
                                     ) {
                                         Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("Stop Sweep", fontWeight = FontWeight.Bold)
+                                        Text("Stop Sweep", fontWeight = FontWeight.SemiBold)
                                     }
                                 } else {
                                     Button(
@@ -338,7 +338,7 @@ fun OptimizerScreen(
                                     ) {
                                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("Run Fib Matrix", fontWeight = FontWeight.Bold)
+                                        Text("Run Fib Matrix", fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                                 OutlinedButton(onClick = onResetFourZoneConfig) {
@@ -365,14 +365,14 @@ fun OptimizerScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("RANK #${selected.rank} SELECTED", fontFamily = MonoFont, fontSize = 10.sp, color = lab.accentCyan, fontWeight = FontWeight.Bold)
+                                    Text("RANK #${selected.rank} SELECTED", fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan, fontWeight = FontWeight.SemiBold)
                                     Text(selected.name, style = MaterialTheme.typography.titleMedium, color = lab.textPrimary)
                                 }
                                 Text(
                                     fmtUsd(selected.all.pnl),
                                     fontFamily = MonoFont,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 15.sp,
                                     color = if (selected.all.pnl >= 0) lab.bullish else lab.bearish
                                 )
                             }
@@ -391,12 +391,12 @@ fun OptimizerScreen(
                                     "${z.zone} (${if (z.isBuy) "BUY" else "SELL"}): E ${z.entryRatio} | SL ${z.stopRatio} | TP ${z.targetRatio} | BE ${z.breakEvenR}R"
                                 }
                                 if (zSummary.isNotBlank()) {
-                                    Text(zSummary, fontFamily = MonoFont, fontSize = 10.sp, color = lab.textPrimary)
+                                    Text(zSummary, fontFamily = MonoFont, fontSize = 11.sp, color = lab.textPrimary)
                                 }
                             }
                             if (selected.exitCounts.isNotEmpty()) {
                                 val exSummary = selected.exitCounts.entries.joinToString("  •  ") { "${it.key}: ${it.value}" }
-                                Text("Exits: $exSummary", fontFamily = MonoFont, fontSize = 10.5.sp, color = lab.textSecondary)
+                                Text("Exits: $exSummary", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
                             }
                             selected.extraBpsPnl?.let { bps ->
                                 MetricKeyValueRow("Stress Test (+1 bps/side)", fmtUsd(bps), if (bps >= 0) lab.bullish else lab.bearish)
@@ -410,14 +410,14 @@ fun OptimizerScreen(
                                 ) {
                                     Icon(Icons.AutoMirrored.Filled.ShowChart, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(5.dp))
-                                    Text("Apply to Chart", fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                                    Text("Apply to Chart", fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
                                 }
                                 Button(
                                     onClick = { onOpenStrategyPerf(selected) },
                                     colors = ButtonDefaults.buttonColors(containerColor = lab.tokyoPurple, contentColor = lab.textPrimary),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text("Strategy Perf", fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                                    Text("Strategy Perf", fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
                                 }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -453,7 +453,7 @@ fun OptimizerScreen(
                         colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
                         border = BorderStroke(1.dp, lab.subtleBorder)
                     ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().clickable { showSavedLib = !showSavedLib },
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -465,13 +465,13 @@ fun OptimizerScreen(
                             if (showSavedLib) {
                                 state.savedMatrixPresets.forEach { sp ->
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(sp.name, fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = lab.textPrimary)
-                                            Text(sp.summary, fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.textSecondary)
+                                            Text(sp.name, fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.textPrimary)
+                                            Text(sp.summary, fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
                                         }
                                         TextButton(onClick = { onLoadSavedPreset(sp) }) {
                                             Text("Load", fontSize = 11.sp, color = lab.accentCyan)
@@ -496,12 +496,12 @@ fun OptimizerScreen(
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SectionHeader("Filter & Sort Matrix", "${filtered.size} matching presets")
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("RANK" to "Train+Val Rank", "NET" to "Net P&L", "PF" to "Profit Factor", "DD" to "Lowest DD").forEach { (k, lbl) ->
                                 SelectablePill(label = lbl, selected = sortBy == k, onClick = { sortBy = k })
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                             SelectablePill(label = "PF >= 1.0", selected = minPf == 1.0, onClick = { minPf = 1.0 })
                             SelectablePill(label = "PF >= 1.20", selected = minPf == 1.20, onClick = { minPf = 1.20 })
                             SelectablePill(label = "PF >= 1.25", selected = minPf == 1.25, onClick = { minPf = 1.25 })
@@ -522,7 +522,7 @@ fun OptimizerScreen(
                         .fillMaxWidth()
                         .clickable { onSelectCandidate(idx) }
                 ) {
-                    Column(modifier = Modifier.padding(11.dp)) {
+                    Column(modifier = Modifier.padding(12.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -540,8 +540,8 @@ fun OptimizerScreen(
                             Text(
                                 fmtUsd(cand.all.pnl),
                                 fontFamily = MonoFont,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
                                 maxLines = 1,
                                 softWrap = false,
                                 color = if (cand.all.pnl >= 0) lab.bullish else lab.bearish
@@ -557,7 +557,7 @@ fun OptimizerScreen(
                         Text(
                             "Train ${fmtUsd(cand.train.pnl)}  |  Val ${fmtUsd(cand.validation.pnl)}  |  Hold ${fmtUsd(cand.holdout.pnl)}",
                             fontFamily = MonoFont,
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
                             color = lab.textMuted
                         )
                     }
@@ -579,8 +579,8 @@ private fun ZoneRangeRow(
 ) {
     val lab = LocalLabColors.current
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Zone $title", fontFamily = MonoFont, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = lab.textSecondary)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Zone $title", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.textSecondary)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FzCompactField("Entry", entries, Modifier.weight(1f), onE)
             FzCompactField("SL", sls, Modifier.weight(1f), onS)
             FzCompactField("TP", tps, Modifier.weight(1f), onT)
@@ -598,7 +598,7 @@ private fun FzCompactField(
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        label = { Text(label, fontSize = 9.5.sp) },
+        label = { Text(label, fontSize = 11.sp) },
         singleLine = true,
         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont, fontSize = 11.sp),
         modifier = modifier

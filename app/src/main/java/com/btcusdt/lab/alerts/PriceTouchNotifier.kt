@@ -43,8 +43,18 @@ object PriceTouchNotifier {
     private var prevPrice: Double? = null
     private val prevPriceBySymbol = ConcurrentHashMap<String, Double>()
 
+    private fun canonicalAlertSymbol(symbol: String): String = when (symbol.uppercase().trim()) {
+        "BTCUSD", "BTCUSDT" -> "BTC"
+        "XAUUSD", "XAUUSDT" -> "XAU"
+        "XAGUSD", "XAGUSDT" -> "XAG"
+        "NDX100", "USTEC", "NAS100" -> "NDX100"
+        "SPX500", "US500" -> "SPX500"
+        else -> symbol.uppercase().trim()
+    }
+
     /**
-     * Checks custom one-shot PriceAlerts for [symbol] against [currentPrice].
+     * Checks custom one-shot PriceAlerts for [symbol] against [currentPrice] (plus optional live M1 [barLow]/[barHigh] wick).
+     * Persists the last seen price across restarts so background/cold-start polls never miss a cross.
      * Fires a high-priority notification for each crossed alert and returns the triggered list
      * so the caller can remove them immediately.
      */
@@ -52,23 +62,39 @@ object PriceTouchNotifier {
         context: Context,
         symbol: String,
         currentPrice: Double,
-        alerts: List<PriceAlert>
+        alerts: List<PriceAlert>,
+        barLow: Double? = null,
+        barHigh: Double? = null
     ): List<PriceAlert> {
-        val prev = prevPriceBySymbol.put(symbol, currentPrice)
-        if (prev == null || alerts.isEmpty()) return emptyList()
+        if (currentPrice <= 0.0) return emptyList()
+        val canon = canonicalAlertSymbol(symbol)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prevKey = "last_custom_px_$canon"
+        val prev = prevPriceBySymbol.put(canon, currentPrice)
+            ?: prefs.getString(prevKey, null)?.toDoubleOrNull()
+        prefs.edit().putString(prevKey, currentPrice.toString()).apply()
 
-        val lo = min(prev, currentPrice)
-        val hi = max(prev, currentPrice)
-        val triggered = alerts.filter { it.symbol == symbol && it.price in lo..hi }
+        val bounds = ArrayList<Double>(4).apply {
+            if (prev != null && prev > 0.0) add(prev)
+            add(currentPrice)
+            if (barLow != null && barLow > 0.0) add(barLow)
+            if (barHigh != null && barHigh > 0.0) add(barHigh)
+        }
+        if (bounds.size < 2 || alerts.isEmpty()) return emptyList()
+
+        val lo = bounds.min()
+        val hi = bounds.max()
+        val triggered = alerts.filter { canonicalAlertSymbol(it.symbol) == canon && it.price in lo..hi }
         if (triggered.isEmpty()) return emptyList()
 
         if (canPost(context)) {
             for (alert in triggered) {
+                val labelSym = alert.symbol.ifBlank { symbol }
                 postNotification(
                     context = context,
                     notifId = alert.id.hashCode(),
-                    title = "$symbol Price Alert Triggered",
-                    body = "$symbol crossed ${"%.2f".format(alert.price)} (now ${"%.2f".format(currentPrice)})"
+                    title = "$labelSym Price Alert Triggered",
+                    body = "$labelSym crossed ${"%.2f".format(alert.price)} (now ${"%.2f".format(currentPrice)})"
                 )
             }
         }

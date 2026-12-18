@@ -8,7 +8,11 @@ import com.btcusdt.lab.engine.StagedMatrixOutput
 import com.btcusdt.lab.model.BoxKind
 import com.btcusdt.lab.model.Candle
 import com.btcusdt.lab.model.CandleCorrectionRecord
+import com.btcusdt.lab.model.AccountedPosition
 import com.btcusdt.lab.model.ChartScriptAttachment
+import com.btcusdt.lab.model.PositionOutcome
+import com.btcusdt.lab.model.FiveEmaCandidateResult
+import com.btcusdt.lab.model.SavedComboStrategy
 import com.btcusdt.lab.model.ChartType
 import com.btcusdt.lab.model.CombinedPresetResult
 import com.btcusdt.lab.model.CustomThemePalette
@@ -59,6 +63,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -129,6 +134,12 @@ class RepoDataLoader(private val context: Context) {
 
     fun saveChartType(type: ChartType) {
         prefs.edit().putString("chart_type", type.name).apply()
+    }
+
+    fun loadUiFocusMode(): Boolean = prefs.getBoolean("ui_focus_mode", false)
+
+    fun saveUiFocusMode(enabled: Boolean) {
+        prefs.edit().putBoolean("ui_focus_mode", enabled).apply()
     }
 
     fun loadLayers(): LayerVisibility {
@@ -230,7 +241,12 @@ class RepoDataLoader(private val context: Context) {
         val excludedWeekdays: Set<String> = emptySet(),
         val excludedHours: Set<Int> = emptySet(),
         val skipNewsDays: Boolean = false,
-        val directionFilter: String = "BOTH"
+        val directionFilter: String = "BOTH",
+        val slCushionR: Double = 0.0,
+        val tpTrimR: Double = 0.0,
+        val beMode: String = "NONE",
+        val beLockTriggerR: Double = 3.0,
+        val beLockProfitR: Double = 1.0
     )
 
     fun savePerfTuning(tuning: PerfTuningPrefs) {
@@ -239,6 +255,11 @@ class RepoDataLoader(private val context: Context) {
             .putString("perf_excl_hours_v1", tuning.excludedHours.sorted().joinToString(","))
             .putBoolean("perf_skip_news_v1", tuning.skipNewsDays)
             .putString("perf_dir_filter_v1", tuning.directionFilter)
+            .putFloat("perf_sl_cushion_v1", tuning.slCushionR.toFloat())
+            .putFloat("perf_tp_trim_v1", tuning.tpTrimR.toFloat())
+            .putString("perf_be_mode_v1", tuning.beMode)
+            .putFloat("perf_be_trig_v1", tuning.beLockTriggerR.toFloat())
+            .putFloat("perf_be_lock_v1", tuning.beLockProfitR.toFloat())
             .apply()
     }
 
@@ -250,7 +271,73 @@ class RepoDataLoader(private val context: Context) {
             .toSet()
         val skipNews = prefs.getBoolean("perf_skip_news_v1", false)
         val dir = prefs.getString("perf_dir_filter_v1", "BOTH") ?: "BOTH"
-        return PerfTuningPrefs(days, hrs, skipNews, dir)
+        val slC = prefs.getFloat("perf_sl_cushion_v1", 0f).toDouble()
+        val tpT = prefs.getFloat("perf_tp_trim_v1", 0f).toDouble()
+        val beM = prefs.getString("perf_be_mode_v1", "NONE") ?: "NONE"
+        val beTr = prefs.getFloat("perf_be_trig_v1", 3f).toDouble()
+        val beLk = prefs.getFloat("perf_be_lock_v1", 1f).toDouble()
+        return PerfTuningPrefs(days, hrs, skipNews, dir, slC, tpT, beM, beTr, beLk)
+    }
+
+    fun saveActivePositionsCache(label: String, positions: List<AccountedPosition>) {
+        runCatching {
+            val arr = JSONArray()
+            for (p in positions) {
+                arr.put(JSONObject().apply {
+                    put("id", p.id); put("zone", p.zone); put("side", p.side)
+                    put("entryMs", p.entryMs); put("exitMs", p.exitMs)
+                    put("entryPrice", p.entryPrice); put("exitPrice", p.exitPrice)
+                    put("originalSize", p.originalSize); put("reportedPnl", p.reportedPnl)
+                    put("brokerPnl", p.brokerPnl); put("outcome", p.outcome.name)
+                    put("rawComment", p.rawComment); put("wr", p.isCountedInWinRate)
+                    put("win", p.isWin); put("loss", p.isLoss)
+                    put("mfe", p.mfe); put("mae", p.mae); put("dur", p.durationMinutes)
+                    if (p.slPrice != null) put("sl", p.slPrice)
+                    if (p.tpPrice != null) put("tp", p.tpPrice)
+                })
+            }
+            val root = JSONObject().apply {
+                put("label", label)
+                put("positions", arr)
+            }
+            java.io.File(context.filesDir, "active_positions_cache_v1.json").writeText(root.toString())
+        }
+    }
+
+    fun loadActivePositionsCache(expectedLabel: String): List<AccountedPosition>? {
+        return runCatching {
+            val f = java.io.File(context.filesDir, "active_positions_cache_v1.json")
+            if (!f.exists()) return null
+            val root = JSONObject(f.readText())
+            if (root.optString("label") != expectedLabel) return null
+            val arr = root.getJSONArray("positions")
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                AccountedPosition(
+                    id = o.getString("id"),
+                    zone = o.optString("zone", "A"),
+                    side = o.getString("side"),
+                    entryMs = o.getLong("entryMs"),
+                    exitMs = o.getLong("exitMs"),
+                    entryPrice = o.getDouble("entryPrice"),
+                    exitPrice = o.getDouble("exitPrice"),
+                    originalSize = o.getDouble("originalSize"),
+                    reportedPnl = o.getDouble("reportedPnl"),
+                    brokerPnl = o.getDouble("brokerPnl"),
+                    outcome = PositionOutcome.valueOf(o.optString("outcome", "WIN")),
+                    rawComment = o.optString("rawComment", ""),
+                    isCountedInWinRate = o.optBoolean("wr", true),
+                    isWin = o.optBoolean("win", false),
+                    isLoss = o.optBoolean("loss", false),
+                    mfe = o.optDouble("mfe", 0.0),
+                    mae = o.optDouble("mae", 0.0),
+                    legs = emptyList(),
+                    durationMinutes = o.optLong("dur", 1L),
+                    slPrice = if (o.has("sl")) o.getDouble("sl") else null,
+                    tpPrice = if (o.has("tp")) o.getDouble("tp") else null
+                )
+            }
+        }.getOrNull()
     }
 
     fun savePropFirmConfig(cfg: PropFirmSimConfig) {
@@ -398,6 +485,7 @@ class RepoDataLoader(private val context: Context) {
         }.getOrDefault(emptyList())
     }
 
+
     fun saveUserDrawings(symbol: String, drawings: List<VelaDrawing>) {
         val arr = JSONArray()
         for (d in drawings) {
@@ -437,6 +525,7 @@ class RepoDataLoader(private val context: Context) {
             }
         }.getOrDefault(emptyList())
     }
+
 
     fun savePriceAlerts(symbol: String, alerts: List<PriceAlert>) {
         val arr = JSONArray()
@@ -589,6 +678,7 @@ class RepoDataLoader(private val context: Context) {
             }
         }.getOrDefault(emptyList())
     }
+
 
     fun saveJournalNotes(notes: List<JournalNote>) {
         val arr = JSONArray()
@@ -1303,49 +1393,50 @@ class RepoDataLoader(private val context: Context) {
     }
 
     /** The audited, immutable FundingPips M1 archive bundled for each market. */
-    suspend fun loadFundingPipsMinuteArchive(symbol: MarketSymbol): PackedMinuteArchive = withContext(Dispatchers.IO) {
+    suspend fun loadFundingPipsMinuteArchive(symbol: MarketSymbol, includeVolumes: Boolean = true): PackedMinuteArchive = withContext(Dispatchers.IO) {
         // Android's asset packager expands .gz inputs and drops that suffix in the APK.
         val path = "data/mt5/${symbol.mt5Symbol}.fpm1"
         DataInputStream(BufferedInputStream(context.assets.open(path), 65536)).use { input ->
-                require(input.readInt() == 0x46504D31) { "Invalid FundingPips archive magic: $path" }
-                val count = input.readInt()
-                val scale = input.readInt()
-                val first = input.readLong()
-                val last = input.readLong()
-                require(count in 1..3_000_000 && scale == 1000 && first < last) { "Invalid FundingPips archive header: $path" }
-                val times = LongArray(count)
-                val opens = IntArray(count)
-                val highs = IntArray(count)
-                val lows = IntArray(count)
-                val closes = IntArray(count)
-                val ticks = IntArray(count)
-                val spreads = IntArray(count)
-                val reals = IntArray(count)
-                for (i in 0 until count) {
-                    val t = input.readLong()
-                    val o = input.readInt()
-                    val h = input.readInt()
-                    val l = input.readInt()
-                    val c = input.readInt()
-                    val tick = input.readInt()
-                    val spread = input.readInt()
-                    val real = input.readInt()
-                    require(t % 60_000L == 0L && (i == 0 || t > times[i - 1]) && l > 0 && h >= maxOf(o, c) && l <= minOf(o, c)) {
-                        "Invalid FundingPips candle $i in $path"
-                    }
-                    times[i] = t
-                    opens[i] = o
-                    highs[i] = h
-                    lows[i] = l
-                    closes[i] = c
-                    ticks[i] = tick
-                    spreads[i] = spread
-                    reals[i] = real
+            require(input.readInt() == 0x46504D31) { "Invalid FundingPips archive magic: $path" }
+            val count = input.readInt()
+            val scale = input.readInt()
+            val first = input.readLong()
+            val last = input.readLong()
+            require(count in 1..3_000_000 && scale == 1000 && first < last) { "Invalid FundingPips archive header: $path" }
+            val times = LongArray(count)
+            val opens = IntArray(count)
+            val highs = IntArray(count)
+            val lows = IntArray(count)
+            val closes = IntArray(count)
+            val ticks = if (includeVolumes) IntArray(count) else null
+            val spreads = if (includeVolumes) IntArray(count) else null
+            val reals = if (includeVolumes) IntArray(count) else null
+            for (i in 0 until count) {
+                if (i % 4096 == 0) coroutineContext.ensureActive()
+                val t = input.readLong()
+                val o = input.readInt()
+                val h = input.readInt()
+                val l = input.readInt()
+                val c = input.readInt()
+                val tick = input.readInt()
+                val spread = input.readInt()
+                val real = input.readInt()
+                require(t % 60_000L == 0L && (i == 0 || t > times[i - 1]) && l > 0 && h >= maxOf(o, c) && l <= minOf(o, c)) {
+                    "Invalid FundingPips candle $i in $path"
                 }
-                require(times.first() == first && times.last() == last && input.read() == -1) {
-                    "FundingPips archive length/range mismatch: $path"
-                }
-                PackedMinuteArchive(times, opens, highs, lows, closes, scale, ticks, spreads, reals)
+                times[i] = t
+                opens[i] = o
+                highs[i] = h
+                lows[i] = l
+                closes[i] = c
+                ticks?.set(i, tick)
+                spreads?.set(i, spread)
+                reals?.set(i, real)
+            }
+            require(times.first() == first && times.last() == last && input.read() == -1) {
+                "FundingPips archive length/range mismatch: $path"
+            }
+            PackedMinuteArchive(times, opens, highs, lows, closes, scale, ticks, spreads, reals)
         }
     }
 
@@ -2812,22 +2903,37 @@ class RepoDataLoader(private val context: Context) {
                 )
             }
         }.getOrDefault(emptyList())
-        if (loaded.any { it.id == "xau_a_zone" || it.name == "XAU-A ZONE" }) return loaded
-        val basePine = runCatching {
-            context.assets.open("Tokyo-London-Four-Zone-Partial.pine").bufferedReader().use { it.readText() }
-        }.getOrDefault("")
-        val xauAPine = basePine
-            .replace("strategy(\"Tokyo-London Fibonacci | Four Zone P05\", \"TL Four Zone P05\"", "strategy(\"XAU-A ZONE\", \"XAU-A\"")
-            .replace("var array<bool> researchEnabled = array.from(true, true, true, true)", "var array<bool> researchEnabled = array.from(true, false, false, false)")
-        val seeded = SavedPineScript(
-            id = "xau_a_zone",
-            name = "XAU-A ZONE",
-            kind = "strategy",
-            code = xauAPine,
-            subtitle = "XAUUSD Zone A BUY • 50% @ 1.0R • 1.5R BE",
-            createdAtMs = 1796905000000L
-        )
-        return loaded + seeded
+        val out = loaded.toMutableList()
+        if (out.none { it.id == "xau_a_zone" || it.name == "XAU-A ZONE" }) {
+            val basePine = runCatching {
+                context.assets.open("Tokyo-London-Four-Zone-Partial.pine").bufferedReader().use { it.readText() }
+            }.getOrDefault("")
+            val xauAPine = basePine
+                .replace("strategy(\"Tokyo-London Fibonacci | Four Zone P05\", \"TL Four Zone P05\"", "strategy(\"XAU-A ZONE\", \"XAU-A\"")
+                .replace("var array<bool> researchEnabled = array.from(true, true, true, true)", "var array<bool> researchEnabled = array.from(true, false, false, false)")
+            out += SavedPineScript(
+                id = "xau_a_zone",
+                name = "XAU-A ZONE",
+                kind = "strategy",
+                code = xauAPine,
+                subtitle = "XAUUSD Zone A BUY • 50% @ 1.0R • 1.5R BE",
+                createdAtMs = 1796905000000L
+            )
+        }
+        if (out.none { it.id == "tl_fib_native_research" || it.name == "TL Fib Native Research" }) {
+            val nativePine = runCatching {
+                context.assets.open("strategies/Tokyo-London-Native-Research.pine").bufferedReader().use { it.readText() }
+            }.getOrDefault("")
+            out += SavedPineScript(
+                id = "tl_fib_native_research",
+                name = "TL Fib Native Research",
+                kind = "strategy",
+                code = nativePine,
+                subtitle = "36 Presets • Auto XAU/NAS • Trend EMA",
+                createdAtMs = 1796906000000L
+            )
+        }
+        return out
     }
 
     fun saveCustomPineScripts(list: List<SavedPineScript>) {
@@ -2862,6 +2968,7 @@ class RepoDataLoader(private val context: Context) {
             }
         }.getOrDefault(emptyList())
     }
+
 
     fun saveSavedMatrixPresets(list: List<SavedMatrixPreset>) {
         val arr = JSONArray()
@@ -3254,6 +3361,7 @@ class RepoDataLoader(private val context: Context) {
         }.getOrDefault(emptyList())
     }
 
+
     fun saveShadowInterventions(records: List<com.btcusdt.lab.model.ShadowInterventionRecord>) {
         val trimmed = records.takeLast(500)
         val arr = org.json.JSONArray()
@@ -3283,6 +3391,140 @@ class RepoDataLoader(private val context: Context) {
             )
         }
         prefs.edit().putString("shadow_interventions_v1", arr.toString()).apply()
+    }
+
+    fun saveFiveEmaResults(symbol: String, results: List<FiveEmaCandidateResult>) {
+        fun snapToJson(s: PeriodMetricSnapshot) = JSONObject().apply {
+            put("trades", s.trades); put("pnl", s.pnl); put("wins", s.wins); put("losses", s.losses)
+            put("flat", s.flat); put("maxWins", s.maxWins); put("maxLosses", s.maxLosses)
+            put("dd", s.dd); put("pf", s.pf); put("winRate", s.winRate)
+        }
+        val arr = JSONArray()
+        for (c in results.take(200)) {
+            arr.put(JSONObject().apply {
+                put("rank", c.rank); put("name", c.name); put("ema", c.emaLength)
+                put("sTf", c.shortTimeframeMinutes); put("bTf", c.buyTimeframeMinutes)
+                put("rr", c.rewardRisk); put("exp", c.pendingExpiry); put("dir", c.directionMode)
+                put("be", c.moveStopToBreakEven); put("beR", c.breakEvenTriggerR)
+                put("tr", c.enableTrailingStop); put("trS", c.trailStartR); put("trD", c.trailingDistance)
+                put("sf", c.sessionFilter); put("dMax", c.dailyMaxEntries)
+                put("all", snapToJson(c.all)); put("train", snapToJson(c.train))
+                put("val", snapToJson(c.validation)); put("hold", snapToJson(c.holdout))
+            })
+        }
+        prefs.edit().putString("five_ema_results_${symbol}_v1", arr.toString()).apply()
+    }
+
+    fun loadFiveEmaResults(symbol: String): List<FiveEmaCandidateResult> {
+        val raw = prefs.getString("five_ema_results_${symbol}_v1", null) ?: return emptyList()
+        fun jsonToSnap(o: JSONObject) = PeriodMetricSnapshot(
+            trades = o.optInt("trades"), pnl = o.optDouble("pnl"), wins = o.optInt("wins"),
+            losses = o.optInt("losses"), flat = o.optInt("flat"), maxWins = o.optInt("maxWins"),
+            maxLosses = o.optInt("maxLosses"), dd = o.optDouble("dd"), pf = o.optDouble("pf"),
+            winRate = o.optDouble("winRate")
+        )
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                FiveEmaCandidateResult(
+                    rank = o.optInt("rank"), name = o.optString("name"),
+                    emaLength = o.optInt("ema", 5),
+                    shortTimeframeMinutes = o.optInt("sTf", 5),
+                    buyTimeframeMinutes = o.optInt("bTf", 15),
+                    rewardRisk = o.optDouble("rr", 5.0),
+                    pendingExpiry = o.optInt("exp", 3),
+                    directionMode = o.optString("dir", "BOTH"),
+                    moveStopToBreakEven = o.optBoolean("be", false),
+                    breakEvenTriggerR = o.optDouble("beR", 1.0),
+                    enableTrailingStop = o.optBoolean("tr", false),
+                    trailStartR = o.optDouble("trS", 1.0),
+                    trailingDistance = o.optDouble("trD", 1.0),
+                    sessionFilter = o.optString("sf", "ALL"),
+                    dailyMaxEntries = o.optInt("dMax", 5),
+                    all = jsonToSnap(o.getJSONObject("all")),
+                    train = jsonToSnap(o.getJSONObject("train")),
+                    validation = jsonToSnap(o.getJSONObject("val")),
+                    holdout = jsonToSnap(o.getJSONObject("hold"))
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+
+    fun saveComboStrategies(list: List<SavedComboStrategy>) {
+        val arr = org.json.JSONArray()
+        for (c in list.take(50)) {
+            arr.put(org.json.JSONObject().apply {
+                put("id", c.id)
+                put("name", c.name)
+                put("baseScriptId", c.baseScriptId)
+                put("baseScriptName", c.baseScriptName)
+                put("symbol", c.symbol.name)
+                put("pineCode", c.pineCode)
+                put("excludedWeekdays", org.json.JSONArray(c.excludedWeekdays.toList()))
+                put("excludedHours", org.json.JSONArray(c.excludedHours.toList()))
+                put("skipNewsDays", c.skipNewsDays)
+                put("directionFilter", c.directionFilter)
+                put("slCushionR", c.slCushionR)
+                put("tpTrimR", c.tpTrimR)
+                put("beOverrideMode", c.beOverrideMode)
+                put("beLockTriggerR", c.beLockTriggerR)
+                put("beLockProfitR", c.beLockProfitR)
+                put("includedZones", org.json.JSONArray(c.includedZones.toList()))
+                put("excludeWeekends", c.excludeWeekends)
+                put("netPnl", c.netPnl)
+                put("winRate", c.winRate)
+                put("profitFactor", c.profitFactor)
+                put("maxDd", c.maxDd)
+                put("tradesCount", c.tradesCount)
+                put("createdAtMs", c.createdAtMs)
+            })
+        }
+        prefs.edit().putString("saved_combo_strategies_v1", arr.toString()).apply()
+    }
+
+    fun loadComboStrategies(): List<SavedComboStrategy> {
+        val raw = prefs.getString("saved_combo_strategies_v1", null) ?: return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            (0 until arr.length()).mapNotNull { idx ->
+                val o = arr.optJSONObject(idx) ?: return@mapNotNull null
+                val symName = o.optString("symbol", "BTCUSDT")
+                val sym = MarketSymbol.entries.firstOrNull { it.name == symName } ?: MarketSymbol.BTCUSDT
+                val wdArr = o.optJSONArray("excludedWeekdays")
+                val wd = if (wdArr != null) (0 until wdArr.length()).map { wdArr.optString(it) }.toSet() else emptySet()
+                val hrArr = o.optJSONArray("excludedHours")
+                val hr = if (hrArr != null) (0 until hrArr.length()).map { hrArr.optInt(it) }.toSet() else emptySet()
+                val zArr = o.optJSONArray("includedZones")
+                val zones = if (zArr != null) (0 until zArr.length()).map { zArr.optString(it) }.toSet() else setOf("A", "B", "C", "D")
+                SavedComboStrategy(
+                    id = o.optString("id", "combo_$idx"),
+                    name = o.optString("name", "Saved Combo"),
+                    baseScriptId = o.optString("baseScriptId", ""),
+                    baseScriptName = o.optString("baseScriptName", ""),
+                    symbol = sym,
+                    pineCode = o.optString("pineCode", ""),
+                    excludedWeekdays = wd,
+                    excludedHours = hr,
+                    skipNewsDays = o.optBoolean("skipNewsDays", false),
+                    directionFilter = o.optString("directionFilter", "ALL"),
+                    slCushionR = o.optDouble("slCushionR", 0.0),
+                    tpTrimR = o.optDouble("tpTrimR", 0.0),
+                    beOverrideMode = o.optString("beOverrideMode", "NATIVE"),
+                    beLockTriggerR = o.optDouble("beLockTriggerR", 3.0),
+                    beLockProfitR = o.optDouble("beLockProfitR", 1.0),
+                    includedZones = zones,
+                    excludeWeekends = o.optBoolean("excludeWeekends", false),
+                    netPnl = o.optDouble("netPnl", 0.0),
+                    winRate = o.optDouble("winRate", 0.0),
+                    profitFactor = o.optDouble("profitFactor", 0.0),
+                    maxDd = o.optDouble("maxDd", 0.0),
+                    tradesCount = o.optInt("tradesCount", 0),
+                    createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis())
+                )
+            }
+        }.getOrDefault(emptyList())
     }
 
     companion object {

@@ -114,7 +114,7 @@ fun TokyoAlertsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
-                    .padding(horizontal = 6.dp),
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onOpenDrawer, modifier = Modifier.size(48.dp)) {
@@ -161,7 +161,7 @@ fun TokyoAlertsScreen(
                         border = BorderStroke(1.dp, lab.bearish.copy(alpha = 0.5f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(err, color = lab.bearish, fontSize = 12.sp, modifier = Modifier.padding(10.dp))
+                        Text(err, color = lab.bearish, fontSize = 13.sp, modifier = Modifier.padding(12.dp))
                     }
                 }
             }
@@ -173,7 +173,7 @@ fun TokyoAlertsScreen(
                     colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
                     border = BorderStroke(1.dp, lab.subtleBorder)
                 ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -303,7 +303,7 @@ fun TokyoAlertsScreen(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                             modifier = Modifier.weight(1f).testTag("tokyo_import_pine")
                         ) {
-                            Text("Import Pine inputs", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Text("Import Pine inputs", fontSize = 13.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                         Button(
                             onClick = onSaveProfile,
@@ -311,7 +311,7 @@ fun TokyoAlertsScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = lab.bullish, contentColor = lab.chartBg),
                             modifier = Modifier.weight(1f).testTag("tokyo_save_profile")
                         ) {
-                            Text("Save alert profile", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Text("Save alert profile", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     Button(
@@ -328,7 +328,7 @@ fun TokyoAlertsScreen(
                         } else {
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Check 12:30 IST Formation (480 M1)", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Text("Check 12:30 IST Formation (480 M1)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -343,7 +343,7 @@ fun TokyoAlertsScreen(
                         colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
                         border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.55f))
                     ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
@@ -352,7 +352,7 @@ fun TokyoAlertsScreen(
                                     "Formation ${RepoDataLoader.formatTimestamp(snap.formedMs, state.timezoneMode)}",
                                     fontFamily = MonoFont,
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = lab.accentCyan,
                                     maxLines = 1,
                                     softWrap = false,
@@ -368,9 +368,9 @@ fun TokyoAlertsScreen(
                                     Text(
                                         if (basis.applyOffset) "Adjusted ${if (basis.medianOffset >= 0) "+" else ""}${"%.2f".format(basis.medianOffset)}" else "Raw Feed",
                                         fontFamily = MonoFont,
-                                        fontSize = 9.5.sp,
+                                        fontSize = 11.sp,
                                         color = if (basis.applyOffset) lab.bullish else lab.textSecondary,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
                                 IconButton(
@@ -404,7 +404,7 @@ fun TokyoAlertsScreen(
                                 snap.orders.forEach { ord ->
                                     HorizontalDivider(color = lab.subtleBorder, modifier = Modifier.padding(vertical = 4.dp))
                                     val sideCol = if (ord.zone == "B") lab.bullish else lab.bearish
-                                    Text("Zone ${ord.zone} · ${ord.side}", fontFamily = MonoFont, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = sideCol)
+                                    Text("Zone ${ord.zone} · ${ord.side}", fontFamily = MonoFont, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = sideCol)
                                     MetricKeyValueRow("Entry / SL / TP", "${fmtPrice(ord.entryPrice + off)} / ${fmtPrice(ord.stopPrice + off)} / ${fmtPrice(ord.targetPrice + off)}")
                                     MetricKeyValueRow("Risk / BE Trigger", "$${ord.riskUsdt} • ${ord.breakEvenR}R")
                                     MetricKeyValueRow("Expires", RepoDataLoader.formatTimestamp(ord.expiresMs, state.timezoneMode))
@@ -458,16 +458,16 @@ private fun ZoneAlertConfigCard(
                 Text(
                     "${if (expanded) "▼" else "▶"} $title",
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     color = accentColor
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = enabled, onCheckedChange = onEnabledChange)
-                    Text("Monitor", fontSize = 12.sp, color = lab.textSecondary)
+                    Text("Monitor", fontSize = 13.sp, color = lab.textSecondary)
                 }
             }
             AnimatedVisibility(visible = expanded) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AlertNumberField("Entry Fib", entryFib.toString(), Modifier.weight(1f)) { s ->
                             s.toDoubleOrNull()?.let { onUpdate(it, stopFib, targetFib, breakEvenR, expiryMin, gapMin, gapMax) }
@@ -517,7 +517,7 @@ private fun AlertNumberField(
             text = next
             onValueChange(next)
         },
-        label = { Text(label, fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+        label = { Text(label, fontSize = 11.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(
             keyboardType = if (isNumeric) KeyboardType.Decimal else KeyboardType.Ascii

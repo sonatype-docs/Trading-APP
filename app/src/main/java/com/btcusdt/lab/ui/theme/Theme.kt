@@ -13,10 +13,24 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.btcusdt.lab.R
 import com.btcusdt.lab.model.CustomThemePalette
 import com.btcusdt.lab.model.ThemeMode
+
+object LabSpacing {
+    val xs = 4.dp
+    val sm = 8.dp
+    val md = 12.dp
+    val lg = 16.dp
+    val xl = 24.dp
+    val xxl = 32.dp
+    val cardPad = 16.dp
+    val sectionGap = 24.dp
+    val contentMaxWidth = 600.dp
+    val minTap = 48.dp
+}
 
 val DisplayFont = FontFamily(
     Font(R.font.space_grotesk, FontWeight.Normal),
@@ -53,7 +67,12 @@ data class LabColors(
     val textPrimary: Color,
     val textSecondary: Color,
     val textMuted: Color
-)
+) {
+    val textBody: Color get() = textPrimary.copy(alpha = 0.80f)
+    val textLabel: Color get() = textPrimary.copy(alpha = 0.65f)
+    val accentTint: Color get() = accentCyan.copy(alpha = 0.06f)
+    val cardBorderSubtle: Color get() = textPrimary.copy(alpha = 0.08f)
+}
 
 val NavyLabColors = LabColors(
     isDark = true,
@@ -71,10 +90,10 @@ val NavyLabColors = LabColors(
     zoneBuyGreen = Color(0xFF10B981),
     zoneSellTeal = Color(0xFFEF4444),
     warningAmber = Color(0xFFFBBF24),
-    subtleBorder = Color(0x3838BDF8),
-    textPrimary = Color(0xFFFFFFFF),
-    textSecondary = Color(0xFF93C5FD),
-    textMuted = Color(0xFF64748B)
+    subtleBorder = Color(0x16FFFFFF),
+    textPrimary = Color(0xFFF8FAFC),
+    textSecondary = Color(0xCCEEF6FF),
+    textMuted = Color(0xA6CBD5E1)
 )
 
 val DarkLabColors = NavyLabColors
@@ -95,10 +114,10 @@ val AmoledLabColors = LabColors(
     zoneBuyGreen = Color(0xFF10B981),
     zoneSellTeal = Color(0xFFEF4444),
     warningAmber = Color(0xFFF59E0B),
-    subtleBorder = Color(0xFF262626),
+    subtleBorder = Color(0x18FFFFFF),
     textPrimary = Color(0xFFFFFFFF),
-    textSecondary = Color(0xFFA1A1AA),
-    textMuted = Color(0xFF71717A)
+    textSecondary = Color(0xCCE4E4E7),
+    textMuted = Color(0xA6A1A1AA)
 )
 
 val LightLabColors = LabColors(
@@ -117,10 +136,10 @@ val LightLabColors = LabColors(
     zoneBuyGreen = Color(0xFF065F46),
     zoneSellTeal = Color(0xFF991B1B),
     warningAmber = Color(0xFFB45309),
-    subtleBorder = Color(0xFFCBD5E1),
+    subtleBorder = Color(0x160F172A),
     textPrimary = Color(0xFF0F172A),
-    textSecondary = Color(0xFF334155),
-    textMuted = Color(0xFF475569)
+    textSecondary = Color(0xCC0F172A),
+    textMuted = Color(0xA6334155)
 )
 
 val LocalLabColors = staticCompositionLocalOf { NavyLabColors }
@@ -207,15 +226,15 @@ private val CrispLightScheme = lightColorScheme(
 val LabTypography = Typography(
     headlineSmall = TextStyle(
         fontFamily = DisplayFont,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 20.sp,
         lineHeight = 26.sp
     ),
     titleLarge = TextStyle(
         fontFamily = DisplayFont,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp,
-        lineHeight = 24.sp
+        fontSize = 15.sp,
+        lineHeight = 20.sp
     ),
     titleMedium = TextStyle(
         fontFamily = DisplayFont,
@@ -225,7 +244,7 @@ val LabTypography = Typography(
     ),
     titleSmall = TextStyle(
         fontFamily = DisplayFont,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 13.sp,
         lineHeight = 18.sp
     ),
@@ -238,7 +257,7 @@ val LabTypography = Typography(
     bodySmall = TextStyle(
         fontFamily = DisplayFont,
         fontWeight = FontWeight.Normal,
-        fontSize = 11.5.sp,
+        fontSize = 11.sp,
         lineHeight = 16.sp
     ),
     labelLarge = TextStyle(
@@ -249,16 +268,53 @@ val LabTypography = Typography(
     ),
     labelMedium = TextStyle(
         fontFamily = MonoFont,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 11.sp,
         lineHeight = 15.sp
     ),
     labelSmall = TextStyle(
         fontFamily = MonoFont,
         fontWeight = FontWeight.Normal,
-        fontSize = 10.sp,
-        lineHeight = 13.sp
+        fontSize = 11.sp,
+        lineHeight = 14.sp
     )
+)
+
+val CatppuccinMochaLabColors = LabColors(
+    isDark = true,
+    chartBg = Color(0xFF11111B),       // Crust
+    panelBg = Color(0xFF181825),       // Mantle
+    panelElevated = Color(0xFF1E1E2E), // Base
+    gridLine = Color(0xFF313244),      // Surface0
+    axisText = Color(0xFF6C7086),      // Overlay0
+    bullish = Color(0xFFA6E3A1),       // Green
+    bearish = Color(0xFFF38BA8),       // Red
+    accentCyan = Color(0xFF89DCEB),    // Sky
+    tokyoPurple = Color(0xFFCBA6F7),   // Mauve
+    gapAmber = Color(0xFFF9E2AF),      // Yellow
+    londonCyan = Color(0xFF94E2D5),    // Teal
+    zoneBuyGreen = Color(0xFFA6E3A1),  // Green
+    zoneSellTeal = Color(0xFF94E2D5),  // Teal
+    warningAmber = Color(0xFFFAB387),  // Peach
+    subtleBorder = Color(0x16CDD6F4),  // ~8% neutral border
+    textPrimary = Color(0xFFCDD6F4),   // Text (100%)
+    textSecondary = Color(0xCCCDD6F4), // Subtext (~80%)
+    textMuted = Color(0xA6BAC2DE)      // Overlay (~65%)
+)
+
+private val CatppuccinMochaScheme = darkColorScheme(
+    primary = Color(0xFF89DCEB),
+    onPrimary = Color(0xFF11111B),
+    secondary = Color(0xFFCBA6F7),
+    onSecondary = Color(0xFF11111B),
+    background = Color(0xFF11111B),
+    onBackground = Color(0xFFCDD6F4),
+    surface = Color(0xFF181825),
+    onSurface = Color(0xFFCDD6F4),
+    surfaceVariant = Color(0xFF1E1E2E),
+    onSurfaceVariant = Color(0xFFBAC2DE),
+    outline = Color(0xFF45475A),
+    error = Color(0xFFF38BA8)
 )
 
 @Composable
@@ -270,6 +326,7 @@ fun BtcLabTheme(
     val base = when (themeMode) {
         ThemeMode.DARK_NAVY -> NavyLabColors
         ThemeMode.PURE_AMOLED -> AmoledLabColors
+        ThemeMode.CATPPUCCIN_MOCHA -> CatppuccinMochaLabColors
         ThemeMode.LIGHT -> LightLabColors
     }
     val colors = if (!customPalette.enabled) {
@@ -290,6 +347,7 @@ fun BtcLabTheme(
     val scheme = when (themeMode) {
         ThemeMode.DARK_NAVY -> NavyDarkScheme
         ThemeMode.PURE_AMOLED -> PureAmoledDarkScheme
+        ThemeMode.CATPPUCCIN_MOCHA -> CatppuccinMochaScheme
         ThemeMode.LIGHT -> CrispLightScheme
     }
     CompositionLocalProvider(LocalLabColors provides colors) {

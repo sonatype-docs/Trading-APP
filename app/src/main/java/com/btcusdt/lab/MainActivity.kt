@@ -17,6 +17,9 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -52,6 +55,7 @@ import com.btcusdt.lab.model.ThemeMode
 import com.btcusdt.lab.model.WorkspaceDestination
 import com.btcusdt.lab.ui.MainViewModel
 import com.btcusdt.lab.ui.components.LabDrawerSheet
+import com.btcusdt.lab.ui.components.PeakEndSummaryDialog
 import com.btcusdt.lab.ui.components.ScrollableBottomDock
 import com.btcusdt.lab.ui.screens.AuditScreen
 import com.btcusdt.lab.ui.screens.JournalScreen
@@ -136,6 +140,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun BtcLabRoot(viewModel: MainViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val silverScreenState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val lab = LocalLabColors.current
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -241,21 +246,44 @@ private fun BtcLabRoot(viewModel: MainViewModel) {
     }
 
     if (state.isBooting) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(lab.chartBg),
-            contentAlignment = Alignment.Center
+                .background(lab.chartBg)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                CircularProgressIndicator(color = lab.accentCyan)
-                Spacer(Modifier.height(14.dp))
-                Text("Loading 5-Year BTC/USDT Archive…", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
-                Spacer(Modifier.height(4.dp))
-                Text("Parsing 43,800+ candles & 2,861 audited positions", style = MaterialTheme.typography.bodySmall, color = lab.textSecondary)
+                Box(Modifier.width(140.dp).height(24.dp).background(lab.panelElevated, androidx.compose.foundation.shape.RoundedCornerShape(6.dp)))
+                Box(Modifier.width(80.dp).height(24.dp).background(lab.panelElevated, androidx.compose.foundation.shape.RoundedCornerShape(6.dp)))
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(260.dp)
+                    .background(lab.panelElevated, androidx.compose.foundation.shape.RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator(color = lab.accentCyan, modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                    Spacer(Modifier.height(12.dp))
+                    Text("Loading 5-Year BTC/USDT Archive…", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
+                    Spacer(Modifier.height(4.dp))
+                    Text("Parsing candles & audited positions", style = MaterialTheme.typography.bodySmall, color = lab.textSecondary)
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f).height(76.dp).background(lab.panelElevated, androidx.compose.foundation.shape.RoundedCornerShape(10.dp)))
+                Box(Modifier.weight(1f).height(76.dp).background(lab.panelElevated, androidx.compose.foundation.shape.RoundedCornerShape(10.dp)))
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f).height(76.dp).background(lab.panelElevated, androidx.compose.foundation.shape.RoundedCornerShape(10.dp)))
+                Box(Modifier.weight(1f).height(76.dp).background(lab.panelElevated, androidx.compose.foundation.shape.RoundedCornerShape(10.dp)))
             }
         }
         return
@@ -291,6 +319,7 @@ private fun BtcLabRoot(viewModel: MainViewModel) {
                     scope.launch { drawerState.close() }
                 },
                 onToggleTheme = viewModel::toggleTheme,
+                onToggleFocusMode = viewModel::toggleUiFocusMode,
                 onToggleTimezone = viewModel::toggleTimezone,
                 onSelectChartType = viewModel::setChartType,
                 onSyncLive = {
@@ -327,6 +356,7 @@ private fun BtcLabRoot(viewModel: MainViewModel) {
                         current = state.destination,
                         mt5LivePnl = mt5LivePnl,
                         mt5OpenCount = mt5OpenCnt,
+                        focusMode = state.uiFocusMode,
                         onSelect = viewModel::navigateTo
                     )
                 }
@@ -417,6 +447,8 @@ private fun BtcLabRoot(viewModel: MainViewModel) {
                         onSetZones = viewModel::setIncludedZones,
                         onToggleExcludeWeekends = viewModel::toggleExcludeWeekends,
                         onUpdatePerfTuning = viewModel::updatePerfTuning,
+                        onUpdatePerfPrecision = viewModel::updatePerfPrecision,
+                        onUpdateBeOverride = viewModel::updateBeOverride,
                         onPushToAutoTrader = viewModel::pushActiveStrategyToAutoTrader,
                         onFocusTrade = viewModel::focusTradeOnChart,
                         onFitAllTrades = viewModel::fitAllTradesOnChart,
@@ -444,7 +476,11 @@ private fun BtcLabRoot(viewModel: MainViewModel) {
                         onAddCustomScript = viewModel::addCustomPineScript,
                         onDeleteCustomScript = viewModel::deleteCustomPineScript,
                         onSelectSymbol = { sym -> viewModel.selectMarketSymbol(sym, openChartAfter = false) },
-                        onGeneratePineWithAi = viewModel::generatePineWithAi
+                        onGeneratePineWithAi = viewModel::generatePineWithAi,
+                        onSelectTlNativePreset = viewModel::selectTlNativePreset,
+                        onRunTlNativeMatrix = viewModel::runTlNativeAllPresetsMatrix,
+                        onApplyTlNativeRow = viewModel::applyTlNativePresetOnSymbol,
+                        onSaveComboStrategy = viewModel::saveCurrentComboStrategy
                     )
                     WorkspaceDestination.RESEARCH -> ResearchScreen(
                         state = state,
@@ -523,6 +559,66 @@ private fun BtcLabRoot(viewModel: MainViewModel) {
                         onSaveCandidate = viewModel::saveLiquiditySweepCandidate,
                         onPushToLive = viewModel::pushLiquiditySweepToLive
                     )
+                    WorkspaceDestination.FIVE_EMA -> com.btcusdt.lab.ui.screens.FiveEmaScreen(
+                        state = state,
+                        onOpenDrawer = openDrawer,
+                        onSelectSymbol = viewModel::selectFiveEmaSymbol,
+                        onUpdateConfig = viewModel::updateFiveEmaConfig,
+                        onUpdateMatrixConfig = viewModel::updateFiveEmaMatrixConfig,
+                        onResetDefaults = viewModel::resetFiveEmaDefaults,
+                        onRunSingle = viewModel::runFiveEmaSingle,
+                        onRunMatrix = viewModel::runFiveEmaMatrix,
+                        onCancelRun = viewModel::cancelFiveEmaRun,
+                        onApplyCandidate = viewModel::applyFiveEmaCandidate,
+                        onLoadCandidate = { cand ->
+                            viewModel.updateFiveEmaConfig { cand.toConfig(it) }
+                            viewModel.showSnackbar("Loaded '${cand.name}' inputs")
+                        },
+                        onSaveCandidate = viewModel::saveFiveEmaCandidate,
+                        onDeleteSaved = viewModel::deleteCustomPineScript
+                    )
+                    WorkspaceDestination.SAVED_STRATEGIES -> com.btcusdt.lab.ui.screens.SavedStrategiesScreen(
+                        state = state,
+                        onApplyCombo = viewModel::applySavedComboStrategy,
+                        onDeleteCombo = viewModel::deleteSavedComboStrategy,
+                        onNavigateToStrategy = { viewModel.navigateTo(WorkspaceDestination.STRATEGY_TESTER) }
+                    )
+                    WorkspaceDestination.SILVER_BULLET -> silverScreenState.SaveableStateProvider("silver-bullet") {
+                        com.btcusdt.lab.ui.screens.SilverBulletScreen(
+                            state = state.silverBullet,
+                            applying = state.isRunningStrategy,
+                            saved = state.customPineScripts,
+                            defaultSpread = viewModel::silverDefaultSpread,
+                            onOpenDrawer = openDrawer,
+                            onRun = viewModel::runSilverMatrix,
+                            onCancel = viewModel::cancelSilverMatrix,
+                            onSave = viewModel::saveSilverPreset,
+                            onOpen = viewModel::openSilverPreset
+                        )
+                    }
+                    WorkspaceDestination.SUPERTREND -> silverScreenState.SaveableStateProvider("supertrend") {
+                        com.btcusdt.lab.ui.screens.SupertrendScreen(
+                            state = state.supertrend,
+                            saved = state.customPineScripts,
+                            applying = state.isRunningStrategy,
+                            loadResearch = viewModel::loadSupertrendResearch,
+                            openDrawer = openDrawer,
+                            cancel = viewModel::cancelSupertrendMatrix,
+                            run = viewModel::runSupertrendMatrix,
+                            save = viewModel::saveSupertrendPreset,
+                            open = viewModel::openSupertrendPreset
+                        )
+                    }
+                    WorkspaceDestination.DOJI_BREAKOUT -> silverScreenState.SaveableStateProvider("doji-breakout") {
+                        com.btcusdt.lab.ui.screens.DojiScreen(
+                            state = state.doji,
+                            saved = state.customPineScripts,
+                            onOpenDrawer = openDrawer,
+                            onRun = viewModel::runDojiMatrix,
+                            onSave = viewModel::saveDojiPreset,
+                            onOpen = viewModel::openDojiPreset
+                        )
+                    }
                     WorkspaceDestination.PROP_FIRM -> com.btcusdt.lab.ui.screens.PropFirmScreen(
                         state = state,
                         sources = viewModel.availablePropFirmSources(state),
@@ -583,7 +679,12 @@ private fun BtcLabRoot(viewModel: MainViewModel) {
                         onCancelOrder = viewModel::cancelMt5Order,
                         onModifyPosition = viewModel::modifyMt5Position,
                         onModifyOrder = viewModel::modifyMt5Order,
-                        onUpdateAutoConfig = viewModel::updateMt5AutoConfig,
+                        onUpdateAutoConfig = { armed, dryRun, riskUsd, triggerSync ->
+                            viewModel.updateMt5AutoConfig(armed, dryRun, riskUsd, triggerSync)
+                        },
+                        onStopTodayToggle = { stop ->
+                            viewModel.updateMt5AutoConfig(stopToday = stop)
+                        },
                         onToggleAutoRunner = viewModel::toggleAutoRunner,
                         onToggleMacWatchdog = viewModel::toggleMacWatchdog,
                         onUpdateMacWatchdogTimes = viewModel::updateMacWatchdogTimes,
@@ -598,6 +699,18 @@ private fun BtcLabRoot(viewModel: MainViewModel) {
                 }
             }
         }
+    }
+
+    state.peakEndSummary?.let { summary ->
+        PeakEndSummaryDialog(
+            summary = summary,
+            onDismiss = viewModel::dismissPeakEndSummary,
+            onPrimaryAction = {
+                val dest = summary.nextDestination
+                viewModel.dismissPeakEndSummary()
+                if (dest != null) viewModel.navigateTo(dest)
+            }
+        )
     }
 
     if (state.showAiDialog) {

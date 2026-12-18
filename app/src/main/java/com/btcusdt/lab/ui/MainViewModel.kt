@@ -97,6 +97,7 @@ data class ExportRequest(
     val content: String
 )
 
+@androidx.compose.runtime.Immutable
 data class LabUiState(
     val isBooting: Boolean = true,
     val bootError: String? = null,
@@ -112,6 +113,9 @@ data class LabUiState(
     // Market candle data + Vela drawing tools
     val hourlyCandles: List<Candle> = emptyList(),
     val displayCandles: List<Candle> = emptyList(),
+    val live5mCandles: List<Candle> = emptyList(),
+    val live30mCandles: List<Candle> = emptyList(),
+    val minuteArchive: com.btcusdt.lab.model.PackedMinuteArchive? = null,
     val isLiveSyncing: Boolean = false,
     val syncStatusText: String = "Archive ready",
     val lastSyncedPrice: Double? = null,
@@ -136,8 +140,18 @@ data class LabUiState(
     val perfExcludedHours: Set<Int> = emptySet(),
     val perfSkipNewsDays: Boolean = false,
     val perfDirectionFilter: String = "BOTH",
+    val perfSlCushionR: Double = 0.0,
+    val perfTpTrimR: Double = 0.0,
+    val beOverrideMode: String = "NONE",
+    val beLockTriggerR: Double = 3.0,
+    val beLockProfitR: Double = 1.0,
+    val tlNativePreset: String = "Auto / symbol",
+    val tlNativeMatrixRows: List<com.btcusdt.lab.engine.TlNativeMatrixRow> = emptyList(),
+    val isRunningTlNativeMatrix: Boolean = false,
     val stats: StrategyStats? = null,
     val isCustomMatrixApplied: Boolean = false,
+    val activeSimNativeFiveEma: Boolean = false,
+    val activeRawFiveEmaPositions: List<AccountedPosition> = emptyList(),
 
     // Market focus signals (monotonically incremented request IDs)
     val jumpToTimeMs: Long? = null,
@@ -206,6 +220,18 @@ data class LabUiState(
     val liquiditySweepMatrixConfig: com.btcusdt.lab.model.LiquiditySweepMatrixConfig = com.btcusdt.lab.model.LiquiditySweepMatrixConfig(),
     val liquiditySweepResults: List<com.btcusdt.lab.model.LiquiditySweepCandidateResult> = emptyList(),
     val liquiditySweepSingleStats: StrategyStats? = null,
+    val fiveEmaSymbol: MarketSymbol = MarketSymbol.BTCUSDT,
+    val fiveEmaConfig: com.btcusdt.lab.model.FiveEmaConfig = com.btcusdt.lab.model.FiveEmaConfig(),
+    val fiveEmaMatrixConfig: com.btcusdt.lab.model.FiveEmaMatrixConfig = com.btcusdt.lab.model.FiveEmaMatrixConfig(),
+    val fiveEmaResults: List<com.btcusdt.lab.model.FiveEmaCandidateResult> = emptyList(),
+    val isRunningFiveEma: Boolean = false,
+    val fiveEmaProgress: Float = 0f,
+    val fiveEmaStatus: String = "",
+    val fiveEmaSingleStats: StrategyStats? = null,
+    val savedComboStrategies: List<com.btcusdt.lab.model.SavedComboStrategy> = emptyList(),
+    val silverBullet: com.btcusdt.lab.model.SilverState = com.btcusdt.lab.model.SilverState(),
+    val supertrend: com.btcusdt.lab.model.SupertrendState = com.btcusdt.lab.model.SupertrendState(),
+    val doji: com.btcusdt.lab.model.DojiState = com.btcusdt.lab.model.DojiState(),
     val isRunningLiquiditySweep: Boolean = false,
     val liquiditySweepProgress: Float = 0f,
     val liquiditySweepStatus: String = "",
@@ -308,7 +334,9 @@ data class LabUiState(
 
     // Snackbar / status banner
     val snackbarMessage: String? = null,
-    val pendingExport: ExportRequest? = null
+    val pendingExport: ExportRequest? = null,
+    val uiFocusMode: Boolean = false,
+    val peakEndSummary: com.btcusdt.lab.model.PeakEndSummary? = null
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -324,6 +352,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             activeTimeframe = loader.loadTimeframe(),
             chartType = loader.loadChartType(),
             layers = loader.loadLayers(),
+            uiFocusMode = loader.loadUiFocusMode(),
             mt5Config = loader.loadMt5Config(),
             macWatchdogEnabled = TokyoBackgroundScheduler.isWatchdogEnabled(application.applicationContext),
             macWatchdogTimes = TokyoBackgroundScheduler.getWatchdogTimesLabel(application.applicationContext),
@@ -345,7 +374,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             perfExcludedWeekdays = loader.loadPerfTuning().excludedWeekdays,
             perfExcludedHours = loader.loadPerfTuning().excludedHours,
             perfSkipNewsDays = loader.loadPerfTuning().skipNewsDays,
-            perfDirectionFilter = loader.loadPerfTuning().directionFilter
+            perfDirectionFilter = loader.loadPerfTuning().directionFilter,
+            perfSlCushionR = loader.loadPerfTuning().slCushionR,
+            perfTpTrimR = loader.loadPerfTuning().tpTrimR,
+            beOverrideMode = loader.loadPerfTuning().beMode,
+            beLockTriggerR = loader.loadPerfTuning().beLockTriggerR,
+            beLockProfitR = loader.loadPerfTuning().beLockProfitR,
+            fiveEmaResults = loader.loadFiveEmaResults(MarketSymbol.BTCUSDT.symbol),
+            savedComboStrategies = loader.loadComboStrategies()
         )
     )
     val uiState: StateFlow<LabUiState> = _uiState.asStateFlow()
@@ -391,6 +427,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var symbolSwitchJob: Job? = null
     private var minuteArchiveSyncJob: Job? = null
     private var lastAlertedAutoEventKey: String? = null
+    private var lastSyncedAlertsKey: String? = null
 
     private fun mergeSortedCandles(archive: List<Candle>, live: List<Candle>): List<Candle> {
         if (archive.isEmpty()) return live
@@ -427,6 +464,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val fundingPipsArchives = mutableMapOf<MarketSymbol, com.btcusdt.lab.model.PackedMinuteArchive>()
     private val fundingPipsHourly = mutableMapOf<MarketSymbol, List<Candle>>()
+    private val fundingPipsTails = mutableMapOf<MarketSymbol, List<Candle>>()
+    private var lastSyncedBridgeTailAtMs: Long = 0L
+    private var lastLiveBarMinuteMs: Long = 0L
+
+    private fun compactInactiveScripts(scripts: List<ChartScriptAttachment>): List<ChartScriptAttachment> =
+        scripts.map { cs ->
+            if (cs.kind == "strategy" && !cs.visible && (cs.positions.isNotEmpty() || cs.openLegs.isNotEmpty())) {
+                cs.copy(positions = emptyList(), openLegs = emptyList())
+            } else cs
+        }
 
     private suspend fun ensurePackedMinuteForSymbol(
         symbol: MarketSymbol,
@@ -435,6 +482,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         fundingPipsArchives[symbol]?.let { return it }
         _uiState.update { it.copy(isSyncingMinuteArchive = true, minuteArchiveStatus = "Loading FundingPips ${symbol.mt5Symbol} M1…") }
         return runCatching {
+            // Keep at most 1 full 5Y 1m archive in RAM (~110MB) so multi-symbol switches never exhaust 512MB heap
+            if (fundingPipsArchives.isNotEmpty()) {
+                fundingPipsArchives.clear()
+                packedMinuteCache = null
+                xauPackedMinuteCache = null
+                nas100PackedMinuteCache = null
+                dukascopyM1Cache.clear()
+            }
             val loaded = loader.loadFundingPipsMinuteArchive(symbol)
             require(loaded.size >= 40) { "Empty FundingPips ${symbol.mt5Symbol} archive" }
             fundingPipsArchives[symbol] = loaded
@@ -461,16 +516,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }.getOrNull()
     }
 
+    private suspend fun ensurePackedMinuteWithTail(
+        symbol: MarketSymbol,
+        onStatus: (String) -> Unit = {}
+    ): com.btcusdt.lab.model.PackedMinuteArchive? {
+        val arch = ensurePackedMinuteForSymbol(symbol, onStatus) ?: return null
+        val tail = (fundingPipsTails[symbol] ?: withContext(Dispatchers.IO) {
+            loader.loadFundingPipsTail(symbol).also { fundingPipsTails[symbol] = it }
+        }).filter { it.openTimeMs > arch.lastMs }
+        return if (tail.isEmpty()) arch else withContext(Dispatchers.Default) { appendTailToArchive(arch, tail) }
+    }
+
+    private val fundingPipsHourlyLastMinMs = HashMap<MarketSymbol, Long>()
+
     private suspend fun ensureHourlyForSymbol(
         symbol: MarketSymbol,
         minuteArch: com.btcusdt.lab.model.PackedMinuteArchive?
     ): List<Candle> {
-        fundingPipsHourly[symbol]?.let { return it }
-        val archive = minuteArch ?: ensurePackedMinuteForSymbol(symbol) ?: return emptyList()
+        val cached = fundingPipsHourly[symbol]
+        val minLastMs = minuteArch?.lastMs ?: 0L
+        if (cached != null && minLastMs > 0L && fundingPipsHourlyLastMinMs[symbol] == minLastMs) {
+            return cached
+        }
+        val archive = minuteArch ?: ensurePackedMinuteWithTail(symbol) ?: return emptyList()
         val hourly = withContext(Dispatchers.Default) {
             com.btcusdt.lab.engine.StrategyAnalyticsHelpers.aggregatePackedToHourly(archive)
         }
         fundingPipsHourly[symbol] = hourly
+        if (archive.size > 0) fundingPipsHourlyLastMinMs[symbol] = archive.lastMs
         when (symbol) {
             MarketSymbol.XAUUSD -> xauHourlyCache = hourly
             MarketSymbol.NAS100 -> nas100HourlyCache = hourly
@@ -512,20 +585,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun bootRepositoryData() {
         viewModelScope.launch {
             runCatching {
-                val (hourly, selectedPayload, pineCode) = kotlinx.coroutines.coroutineScope {
+                val (archWithTail, hourly, selectedPayload, pineCode) = kotlinx.coroutines.coroutineScope {
                     val hDef = async(Dispatchers.IO) {
                         val archive = loader.loadFundingPipsMinuteArchive(MarketSymbol.BTCUSDT)
                         packedMinuteCache = archive
                         fundingPipsArchives[MarketSymbol.BTCUSDT] = archive
-                        val bars = com.btcusdt.lab.engine.StrategyAnalyticsHelpers.aggregatePackedToHourly(archive)
+                        val tail = loader.loadFundingPipsTail(MarketSymbol.BTCUSDT).filter { it.openTimeMs > archive.lastMs }
+                        fundingPipsTails[MarketSymbol.BTCUSDT] = tail
+                        val fullArch = if (tail.isEmpty()) archive else appendTailToArchive(archive, tail)
+                        val bars = com.btcusdt.lab.engine.StrategyAnalyticsHelpers.aggregatePackedToHourly(fullArch)
                         fundingPipsHourly[MarketSymbol.BTCUSDT] = bars
-                        bars
+                        fullArch to bars
                     }
                     val sDef = async(Dispatchers.IO) {
                         StrategyRunPayload("FundingPips MT5 • run strategy for broker results", "fundingpips-m1-unrun", "", "", emptyList(), emptyList(), emptyList(), null)
                     }
                     val pDef = async(Dispatchers.IO) { loader.loadPineScript(StrategyPresetTemplate.SELECTED_PARTIAL) }
-                    Triple(hDef.await(), sDef.await(), pDef.await())
+                    val (fullArch, bars) = hDef.await()
+                    data class BootData(val arch: com.btcusdt.lab.model.PackedMinuteArchive, val hourly: List<Candle>, val payload: StrategyRunPayload, val pine: String)
+                    BootData(fullArch, bars, sDef.await(), pDef.await())
                 }
                 selectedPayloadCache = selectedPayload
 
@@ -562,10 +640,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 val tf = _uiState.value.activeTimeframe
                 val display = if (tf.isLiveIntraday) {
-                    buildDisplayFromPackedTail(packedMinuteCache!!, maxOf(1, tf.minutes), 10_000)
+                    buildDisplayFromPackedTail(archWithTail, maxOf(1, tf.minutes), 10_000)
                 } else {
                     buildDisplayCandlesFor(hourly, tf)
                 }
+                val init5m = buildDisplayFromPackedTail(archWithTail, 5, 120)
+                val init30m = buildDisplayFromPackedTail(archWithTail, 30, 120)
                 val lastBar = hourly.lastOrNull()
                 val prev24 = hourly.getOrNull((hourly.size - 25).coerceAtLeast(0))
                 val chg24 = if (lastBar != null && prev24 != null && prev24.close > 0.0) {
@@ -649,18 +729,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     val visibleStratInit = initialScripts.filter { it.kind == "strategy" && it.visible }
-                    val initPositions = visibleStratInit.flatMap { it.positions }.sortedBy { it.exitMs }
+                    val rawInitPositions = visibleStratInit.flatMap { it.positions }.sortedBy { it.exitMs }
+                    val initRunLabel = if (savedChartScripts != null && visibleStratInit.isNotEmpty()) {
+                        when {
+                            visibleStratInit.size > 1 -> "Combined (${visibleStratInit.size} scripts)"
+                            else -> visibleStratInit.first().name
+                        }
+                    } else selectedPayload.label
+                    val initPositions = if (savedChartScripts != null && rawInitPositions.isEmpty()) {
+                        loader.loadActivePositionsCache(initRunLabel) ?: rawInitPositions
+                    } else rawInitPositions
                     val initOpenLegs = visibleStratInit.flatMap { it.openLegs }
                     val initFourZone = visibleStratInit.lastOrNull { it.boxes.isNotEmpty() || it.plans.isNotEmpty() }
                     val initBoxes = initFourZone?.boxes ?: emptyList()
                     val initPlans = initFourZone?.plans ?: emptyList()
                     val initHasCustomOnly = visibleStratInit.isEmpty() || visibleStratInit.all { it.template == null }
+                    val initIsFiveEma = visibleStratInit.any {
+                        com.btcusdt.lab.engine.FiveEmaEngine.decodeConfigComment(it.pineCode) != null
+                    }
                     val initStats = if (savedChartScripts != null) {
-                        val effInitPos = applyAllPositionFilters(
+                        val baseInit = applyAllPositionFilters(
                             initPositions, savedExcludeWeekends, st.timezoneMode,
                             st.perfExcludedWeekdays, st.perfExcludedHours, st.perfSkipNewsDays, st.perfDirectionFilter
                         )
-                        val anyPerfFilter = st.perfExcludedWeekdays.isNotEmpty() || st.perfExcludedHours.isNotEmpty() || st.perfSkipNewsDays || st.perfDirectionFilter != "BOTH"
+                        val effInitPos = if (initIsFiveEma) baseInit else TradeAccounting.applyBeOverride(
+                            TradeAccounting.applyPrecisionTuning(
+                                baseInit,
+                                hourly,
+                                st.perfSlCushionR,
+                                st.perfTpTrimR,
+                                minuteArchive = archWithTail
+                            ),
+                            hourly,
+                            st.beOverrideMode,
+                            st.beLockTriggerR,
+                            st.beLockProfitR,
+                            minuteArchive = archWithTail
+                        )
+                        val anyPerfFilter = st.perfExcludedWeekdays.isNotEmpty() || st.perfExcludedHours.isNotEmpty() || st.perfSkipNewsDays || st.perfDirectionFilter != "BOTH" || st.perfSlCushionR > 0.0 || st.perfTpTrimR > 0.0 || st.beOverrideMode != "NONE"
                         TradeAccounting.computeStats(
                             allPositions = effInitPos,
                             includedZones = st.includedZones,
@@ -679,14 +785,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             brokerEngineDrawdown = null
                         )
                     } else stats
-                    val initRunLabel = if (savedChartScripts != null) {
-                        when {
-                            visibleStratInit.isEmpty() -> "No active strategy"
-                            visibleStratInit.size > 1 -> "${visibleStratInit.size} Active Scripts (${visibleStratInit.last().name})"
-                            visibleStratInit.first().template == StrategyPresetTemplate.SELECTED_PARTIAL -> selectedPayload.label
-                            else -> visibleStratInit.first().name
+                    val hydratedScripts = if (savedChartScripts != null && rawInitPositions.isEmpty() && initPositions.isNotEmpty()) {
+                        initialScripts.map { cs ->
+                            if (cs.kind == "strategy" && cs.visible && cs.positions.isEmpty() && cs.name == initRunLabel) {
+                                cs.copy(positions = initPositions)
+                            } else cs
                         }
-                    } else selectedPayload.label
+                    } else initialScripts
                     st.copy(
                         isBooting = false,
                         excludeWeekends = savedExcludeWeekends,
@@ -697,6 +802,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         minuteArchiveStatus = if (minHeader != null) "${minHeader.first} FundingPips BTCUSD M1 bars ready" else "FundingPips archive unavailable",
                         hourlyCandles = hourly,
                         displayCandles = display,
+                        live5mCandles = init5m,
+                        live30mCandles = init30m,
+                        minuteArchive = archWithTail,
                         lastSyncedPrice = lastBar?.close,
                         priceChange24hPct = chg24,
                         syncStatusText = if (hourly.isNotEmpty()) "Vela • ${hourly.size} 1H bars" else "Offline • Tap Sync Live",
@@ -712,12 +820,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         savedPineCode = pineCode,
                         parsedPineInputs = parsedInputs,
                         pineInputValues = parsedInputs.associate { it.variable to it.value },
-                        chartScripts = initialScripts,
+                        chartScripts = hydratedScripts,
                         isCustomMatrixApplied = visibleStratInit.any { it.isMatrixPreset },
+                        activeSimNativeFiveEma = initIsFiveEma,
                         pineAssets = pineAssets,
                         selectedPineAsset = initialAsset,
                         selectedPineAssetCode = initialAssetCode
                     )
+                }
+                val visibleRestores = _uiState.value.chartScripts.filter { it.kind == "strategy" && it.visible && it.positions.isEmpty() }
+                android.util.Log.i("BtcLabBoot", "label='${_uiState.value.activeRunLabel}' allPos=${_uiState.value.allPositions.size} visibleRestores=${visibleRestores.map { it.id + "|" + it.name }}")
+                if (visibleRestores.isNotEmpty() && _uiState.value.allPositions.isEmpty()) {
+                    val emaRestore = visibleRestores.lastOrNull {
+                        it.id.startsWith("five_ema_") ||
+                            it.name.startsWith("5 EMA ") ||
+                            com.btcusdt.lab.engine.FiveEmaEngine.decodeConfigComment(it.pineCode) != null
+                    }
+                    val lsRestore = visibleRestores.lastOrNull { it.id.startsWith("liq_sweep_") || it.name.startsWith("Liq Sweep ") }
+                    val activeLbl = _uiState.value.activeRunLabel
+                    val preferEma = emaRestore != null && (lsRestore == null || activeLbl.startsWith("5 EMA "))
+                    if (preferEma && emaRestore != null) {
+                        val decoded = com.btcusdt.lab.engine.FiveEmaEngine.decodeConfigComment(emaRestore.pineCode) ?: run {
+                            val m = Regex("5 EMA (\\S+) (\\d+)/(\\d+)m ([0-9.]+)R").find(emaRestore.name)
+                            if (m != null) {
+                                val sym = MarketSymbol.entries.firstOrNull { it.symbol == m.groupValues[1] } ?: MarketSymbol.BTCUSDT
+                                val sTf = m.groupValues[2].toIntOrNull() ?: 5
+                                val bTf = m.groupValues[3].toIntOrNull() ?: 15
+                                val rr = m.groupValues[4].toDoubleOrNull() ?: 5.0
+                                val savedCand = _uiState.value.fiveEmaResults.firstOrNull {
+                                    it.shortTimeframeMinutes == sTf && it.buyTimeframeMinutes == bTf && kotlin.math.abs(it.rewardRisk - rr) < 1e-6 && it.moveStopToBreakEven
+                                } ?: _uiState.value.fiveEmaResults.firstOrNull {
+                                    it.shortTimeframeMinutes == sTf && it.buyTimeframeMinutes == bTf && kotlin.math.abs(it.rewardRisk - rr) < 1e-6
+                                }
+                                val baseCfg = com.btcusdt.lab.model.FiveEmaConfig(shortTimeframeMinutes = sTf, buyTimeframeMinutes = bTf, rewardRisk = rr)
+                                sym to (savedCand?.toConfig(baseCfg) ?: baseCfg)
+                            } else null
+                        }
+                        android.util.Log.i("BtcLabBoot", "emaRestore decoded=$decoded")
+                        if (decoded != null) {
+                            _uiState.update { it.copy(fiveEmaSymbol = decoded.first, fiveEmaConfig = decoded.second) }
+                            runFiveEmaSingle(destination = null, restoreActiveStats = true)
+                        }
+                    } else if (lsRestore != null) {
+                        val decoded = com.btcusdt.lab.engine.LiquiditySweepEngine.decodeConfigComment(lsRestore.pineCode)
+                        android.util.Log.i("BtcLabBoot", "lsRestore decoded=$decoded")
+                        if (decoded != null) {
+                            _uiState.update { it.copy(liquiditySweepSymbol = decoded.first, liquiditySweepConfig = decoded.second) }
+                            runLiquiditySweepSingle(destination = null, restoreActiveStats = true)
+                        }
+                    }
                 }
                 // Defer secondary tab datasets (Optimizer, Provenance, Audits, Coverage, Benchmarks) until after initial chart render
                 viewModelScope.launch(Dispatchers.IO) {
@@ -743,6 +894,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (needRefreshVisibleCustom) {
                     refreshActiveStrategiesRealtime(hourly)
+                } else if (_uiState.value.chartScripts.any { it.kind == "strategy" && it.visible }) {
+                    val latestPosMs = _uiState.value.allPositions.maxOfOrNull { it.exitMs } ?: 0L
+                    if (archWithTail.lastMs > latestPosMs + 60_000L) {
+                        lastStrategyCandleSyncMs = archWithTail.lastMs
+                        refreshActiveStrategyOnNewCandles(MarketSymbol.BTCUSDT, hourly, archWithTail)
+                    }
                 }
 
                 // Trigger initial matrix sweep, live WS stream, PineTS prewarm, background scheduler & 1M archive sync
@@ -816,6 +973,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val next = _uiState.value.themeMode.next()
         loader.saveThemeMode(next)
         _uiState.update { it.copy(themeMode = next) }
+    }
+
+    fun toggleUiFocusMode() {
+        val next = !_uiState.value.uiFocusMode
+        loader.saveUiFocusMode(next)
+        _uiState.update {
+            it.copy(
+                uiFocusMode = next,
+                snackbarMessage = if (next) "Focus Mode enabled (core 5 views)" else "Quant Lab Mode enabled (all 17 tools)"
+            )
+        }
+    }
+
+    fun dismissPeakEndSummary() {
+        _uiState.update { it.copy(peakEndSummary = null) }
     }
 
     fun toggleTimezone() {
@@ -947,12 +1119,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             context = getApplication(),
             symbol = st.activeSymbol.symbol,
             currentPrice = tick.close,
-            alerts = st.priceAlerts
+            alerts = st.priceAlerts,
+            barLow = tick.low,
+            barHigh = tick.high
         )
         val remainingAlerts = if (triggeredAlerts.isNotEmpty()) {
             val trigIds = triggeredAlerts.map { it.id }.toSet()
             val next = st.priceAlerts.filterNot { it.id in trigIds }
             loader.savePriceAlerts(st.activeSymbol.symbol, next)
+            viewModelScope.launch { runCatching { metaApiClient.pushPriceAlertsToBridge(_uiState.value.mt5Config, next) } }
             next
         } else {
             st.priceAlerts
@@ -1517,6 +1692,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 snackbarMessage = "🔔 Alert set for $sym @ ${"%.2f".format(price)}"
             )
         }
+        viewModelScope.launch { runCatching { metaApiClient.pushPriceAlertsToBridge(_uiState.value.mt5Config, next) } }
     }
 
     fun removePriceAlert(id: String) {
@@ -1524,6 +1700,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val next = _uiState.value.priceAlerts.filterNot { it.id == id }
         loader.savePriceAlerts(sym, next)
         _uiState.update { it.copy(priceAlerts = next) }
+        viewModelScope.launch { runCatching { metaApiClient.pushPriceAlertsToBridge(_uiState.value.mt5Config, next) } }
     }
 
     fun clearPriceAlerts() {
@@ -1535,6 +1712,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 snackbarMessage = "Cleared all price alerts for $sym"
             )
         }
+        viewModelScope.launch { runCatching { metaApiClient.pushPriceAlertsToBridge(_uiState.value.mt5Config, emptyList()) } }
     }
 
     fun focusDrawing(drawing: VelaDrawing) {
@@ -1605,8 +1783,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             // 2. Ensure 5Y 1M archive for this symbol & re-evaluate active scripts
-            val minuteArch = ensurePackedMinuteForSymbol(symbol)
+            val minuteArch = ensurePackedMinuteWithTail(symbol)
             val symHourly = ensureHourlyForSymbol(symbol, minuteArch)
+            _uiState.update { cur -> if (cur.activeSymbol != symbol) cur else cur.copy(minuteArchive = minuteArch) }
             val stNow = _uiState.value
             if (stNow.activeSymbol != symbol) return@launch
             val visibleScripts = stNow.chartScripts.filter { it.kind == "strategy" && it.visible }
@@ -1783,6 +1962,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return out
     }
 
+    private fun effectiveFiveEmaConfig(
+        cfg: com.btcusdt.lab.model.FiveEmaConfig,
+        st: LabUiState = _uiState.value
+    ): com.btcusdt.lab.model.FiveEmaConfig {
+        val lockTrig = if (st.beOverrideMode == "PROFIT_LOCK") st.beLockTriggerR else cfg.beLockTriggerR
+        val lockProf = if (st.beOverrideMode == "PROFIT_LOCK") st.beLockProfitR else cfg.beLockProfitR
+        return cfg.copy(
+            slCushionR = st.perfSlCushionR,
+            tpTrimR = st.perfTpTrimR,
+            beOverrideMode = st.beOverrideMode,
+            beLockTriggerR = lockTrig,
+            beLockProfitR = lockProf
+        )
+    }
+
+    private fun hasBridgeTailGap(archLastMs: Long, tail: List<Candle>): Boolean {
+        if (tail.isEmpty()) return true
+        if (tail.first().openTimeMs - archLastMs > 90 * 60_000L) return true
+        for (i in 1 until tail.size) {
+            val gap = tail[i].openTimeMs - tail[i - 1].openTimeMs
+            if (gap > 90 * 60_000L) {
+                if (gap > 60L * 3_600_000L) return true
+                val midDow = java.time.Instant.ofEpochMilli((tail[i - 1].openTimeMs + tail[i].openTimeMs) / 2L)
+                    .atOffset(java.time.ZoneOffset.UTC).dayOfWeek
+                if (midDow != java.time.DayOfWeek.SATURDAY && midDow != java.time.DayOfWeek.SUNDAY) return true
+            }
+        }
+        return false
+    }
+
     private fun syncDukascopyMarket(symbol: MarketSymbol, silent: Boolean, forceNetwork: Boolean = false) {
         liveSyncJob?.cancel()
         liveSyncJob = viewModelScope.launch {
@@ -1795,53 +2004,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val tf = _uiState.value.activeTimeframe
             val step = maxOf(1, tf.minutes)
             val maxBars = if (step <= 3) 20_000 else if (step <= 15) 14_000 else 10_000
-            val cachedTail = withContext(Dispatchers.IO) { loader.loadFundingPipsTail(symbol) }
-            val fetched = metaApiClient.fetchBridgeCandles(_uiState.value.mt5Config, symbol.mt5Symbol, 1, 1500)
+            val cachedTail = fundingPipsTails[symbol] ?: withContext(Dispatchers.IO) {
+                loader.loadFundingPipsTail(symbol).also { fundingPipsTails[symbol] = it }
+            }
+            val needFullTail = forceNetwork || hasBridgeTailGap(arch.lastMs, cachedTail)
+            val fetchLimit = if (needFullTail) 50_000 else 1500
+            val sinceMs = if (needFullTail) (arch.lastMs - 60_000L) else (cachedTail.last().openTimeMs - 10 * 60_000L)
+            val fetched = metaApiClient.fetchBridgeCandles(_uiState.value.mt5Config, symbol.mt5Symbol, 1, fetchLimit, sinceMs)
             val newBars = fetched.getOrNull().orEmpty().filter { it.openTimeMs > arch.lastMs }
             val tail = loader.mergeCandles(cachedTail, newBars).filter { it.openTimeMs > arch.lastMs }
-            if (newBars.isNotEmpty()) withContext(Dispatchers.IO) { loader.saveFundingPipsTail(symbol, tail) }
+            if (tail.isNotEmpty()) {
+                fundingPipsTails[symbol] = tail
+                if (newBars.isNotEmpty()) withContext(Dispatchers.IO) { loader.saveFundingPipsTail(symbol, tail) }
+            }
+            lastSyncedBridgeTailAtMs = System.currentTimeMillis()
             if (_uiState.value.replayState.active || _uiState.value.activeSymbol != symbol) {
                 _uiState.update { it.copy(isLiveSyncing = false) }
                 return@launch
             }
-            val base = withContext(Dispatchers.Default) { buildDisplayFromPackedTail(arch, step, maxBars) }
-            val tailAgg = if (step == 1) tail else loader.aggregateCandles(tail, step)
-            val display = if (tailAgg.isEmpty()) base else {
-                val merged = ArrayList<Candle>(base.size + tailAgg.size)
-                merged.addAll(base)
-                for (c in tailAgg) {
-                    val prev = merged.lastOrNull()
-                    if (prev != null && prev.openTimeMs == c.openTimeMs) {
-                        merged[merged.lastIndex] = prev.copy(high = maxOf(prev.high, c.high), low = minOf(prev.low, c.low), close = c.close,
-                            volume = prev.volume + c.volume, minutesCovered = prev.minutesCovered + c.minutesCovered,
-                            isPartial = prev.minutesCovered + c.minutesCovered < step)
-                    } else if (prev == null || c.openTimeMs > prev.openTimeMs) merged.add(c)
-                }
-                merged.takeLast(maxBars)
+            val fullMinuteArch = withContext(Dispatchers.Default) {
+                if (tail.isEmpty()) arch else appendTailToArchive(arch, tail)
             }
-            val archivedHourly = ensureHourlyForSymbol(symbol, arch)
-            val hourlyTail = loader.aggregateCandles(tail, 60)
-            val hourly = if (hourlyTail.isEmpty()) archivedHourly else {
-                val merged = ArrayList<Candle>(archivedHourly.size + hourlyTail.size)
-                merged.addAll(archivedHourly)
-                for (c in hourlyTail) {
-                    val prev = merged.lastOrNull()
-                    if (prev != null && prev.openTimeMs == c.openTimeMs) {
-                        val covered = prev.minutesCovered + c.minutesCovered
-                        merged[merged.lastIndex] = prev.copy(
-                            high = maxOf(prev.high, c.high), low = minOf(prev.low, c.low), close = c.close,
-                            volume = prev.volume + c.volume, minutesCovered = covered,
-                            isPartial = covered < 60
-                        )
-                    } else if (prev == null || c.openTimeMs > prev.openTimeMs) merged.add(c)
-                }
-                merged
-            }
+            val display = withContext(Dispatchers.Default) { buildDisplayFromPackedTail(fullMinuteArch, step, maxBars) }
+            val hud5m = withContext(Dispatchers.Default) { buildDisplayFromPackedTail(fullMinuteArch, 5, 120) }
+            val hud30m = withContext(Dispatchers.Default) { buildDisplayFromPackedTail(fullMinuteArch, 30, 120) }
+            val hourly = ensureHourlyForSymbol(symbol, fullMinuteArch)
+            val prevLastMs = _uiState.value.displayCandles.lastOrNull()?.openTimeMs ?: 0L
             val last = display.lastOrNull()
             val prev = display.getOrNull((display.size - 25).coerceAtLeast(0))
+            val appendedNewer = last != null && last.openTimeMs > prevLastMs
             _uiState.update { st ->
                 if (st.activeSymbol != symbol) st else st.copy(
                     displayCandles = display,
+                    live5mCandles = hud5m,
+                    live30mCandles = hud30m,
+                    minuteArchive = fullMinuteArch,
                     hourlyCandles = hourly,
                     isLiveSyncing = false,
                     wsConnected = fetched.isSuccess,
@@ -1849,9 +2046,138 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     lastSyncedPrice = last?.close,
                     priceChange24hPct = if (last != null && prev != null && prev.close > 0) (last.close - prev.close) / prev.close * 100 else null,
                     syncStatusText = if (fetched.isSuccess) "FundingPips MT5 live • ${display.size} ${tf.label} bars" else "FundingPips archive • live bridge unavailable",
-                    latestNonce = if (!silent) st.latestNonce + 1 else st.latestNonce,
+                    latestNonce = if ((!silent || appendedNewer) && st.focusedPosition == null) st.latestNonce + 1 else st.latestNonce,
                     snackbarMessage = if (!silent && fetched.isFailure) fetched.exceptionOrNull()?.message else st.snackbarMessage
                 )
+            }
+            if (hourly.isNotEmpty()) {
+                val latestMinMs = fullMinuteArch.lastMs
+                val needsInitialSim = _uiState.value.allPositions.isEmpty() && _uiState.value.chartScripts.any { it.kind == "strategy" && it.visible }
+                if (latestMinMs > lastStrategyCandleSyncMs || needsInitialSim) {
+                    lastStrategyCandleSyncMs = latestMinMs
+                    refreshActiveStrategyOnNewCandles(symbol, hourly, fullMinuteArch)
+                }
+            }
+        }
+    }
+
+    private var lastStrategyCandleSyncMs: Long = 0L
+
+    private fun appendTailToArchive(
+        arch: com.btcusdt.lab.model.PackedMinuteArchive,
+        tail: List<Candle>
+    ): com.btcusdt.lab.model.PackedMinuteArchive {
+        if (tail.isEmpty()) return arch
+        val baseN = arch.size
+        val extraN = tail.size
+        val total = baseN + extraN
+        val scale = arch.priceScale.toDouble()
+        val openMs = arch.openMs.copyOf(total)
+        val openC = arch.openCents.copyOf(total)
+        val highC = arch.highCents.copyOf(total)
+        val lowC = arch.lowCents.copyOf(total)
+        val closeC = arch.closeCents.copyOf(total)
+        val vols = IntArray(total)
+        val srcVols = arch.tickVolumes
+        if (srcVols != null) {
+            System.arraycopy(srcVols, 0, vols, 0, minOf(srcVols.size, baseN))
+        }
+        for (i in 0 until extraN) {
+            val c = tail[i]
+            val idx = baseN + i
+            openMs[idx] = c.openTimeMs
+            openC[idx] = kotlin.math.round(c.open * scale).toInt()
+            highC[idx] = kotlin.math.round(c.high * scale).toInt()
+            lowC[idx] = kotlin.math.round(c.low * scale).toInt()
+            closeC[idx] = kotlin.math.round(c.close * scale).toInt()
+            vols[idx] = c.volume.toInt().coerceAtLeast(0)
+        }
+        return com.btcusdt.lab.model.PackedMinuteArchive(
+            openMs = openMs,
+            openCents = openC,
+            highCents = highC,
+            lowCents = lowC,
+            closeCents = closeC,
+            priceScale = arch.priceScale,
+            tickVolumes = vols
+        )
+    }
+
+    private suspend fun refreshActiveStrategyOnNewCandles(
+        symbol: MarketSymbol,
+        hourly: List<Candle>,
+        fullMinuteArch: com.btcusdt.lab.model.PackedMinuteArchive,
+        ignoreSymbolMismatch: Boolean = false
+    ) {
+        val st = _uiState.value
+        if (!ignoreSymbolMismatch && st.activeSymbol != symbol) return
+        val visibleStrats = st.chartScripts.filter { it.kind == "strategy" && it.visible }
+        val activeScript = visibleStrats.lastOrNull {
+            com.btcusdt.lab.engine.FiveEmaEngine.decodeConfigComment(it.pineCode)?.first == symbol ||
+                com.btcusdt.lab.engine.LiquiditySweepEngine.decodeConfigComment(it.pineCode)?.first == symbol
+        } ?: visibleStrats.lastOrNull() ?: return
+        val fiveEmaDecoded = com.btcusdt.lab.engine.FiveEmaEngine.decodeConfigComment(activeScript.pineCode)
+        val liqDecoded = com.btcusdt.lab.engine.LiquiditySweepEngine.decodeConfigComment(activeScript.pineCode)
+        val effFiveEmaCfg = fiveEmaDecoded?.let { effectiveFiveEmaConfig(it.second, st) }
+        val (newLegs, rawBaseLegs) = withContext(Dispatchers.Default) {
+            when {
+                fiveEmaDecoded != null && effFiveEmaCfg != null && fiveEmaDecoded.first == symbol -> {
+                    val simLegs = com.btcusdt.lab.engine.FiveEmaEngine.simulateLegs(hourly, fullMinuteArch, effFiveEmaCfg)
+                    val needRawBe = effFiveEmaCfg.slCushionR > 0.0 || effFiveEmaCfg.tpTrimR > 0.0 || effFiveEmaCfg.beOverrideMode != "NONE"
+                    val baseLegs = if (needRawBe) {
+                        com.btcusdt.lab.engine.FiveEmaEngine.simulateLegs(
+                            hourly, fullMinuteArch,
+                            effFiveEmaCfg.copy(slCushionR = 0.0, tpTrimR = 0.0, beOverrideMode = "NONE")
+                        )
+                    } else null
+                    simLegs to baseLegs
+                }
+                liqDecoded != null && liqDecoded.first == symbol ->
+                    com.btcusdt.lab.engine.LiquiditySweepEngine.simulateLegs(hourly, fullMinuteArch, liqDecoded.second) to null
+                else -> null to null
+            }
+        }
+        if (newLegs != null) {
+            val (rawPositions, openCnt) = TradeAccounting.groupPositions(newLegs)
+            val rawBasePositions = rawBaseLegs?.let { TradeAccounting.groupPositions(it).first } ?: emptyList()
+            val baseFiltered = applyAllPositionFilters(
+                rawPositions, st.excludeWeekends, st.timezoneMode,
+                st.perfExcludedWeekdays, st.perfExcludedHours, st.perfSkipNewsDays, st.perfDirectionFilter
+            )
+            val effectivePositions = if (fiveEmaDecoded != null) baseFiltered else {
+                val precApplied = TradeAccounting.applyPrecisionTuning(baseFiltered, hourly, st.perfSlCushionR, st.perfTpTrimR, minuteArchive = fullMinuteArch)
+                TradeAccounting.applyBeOverride(precApplied, hourly, st.beOverrideMode, st.beLockTriggerR, st.beLockProfitR, minuteArchive = fullMinuteArch)
+            }
+            val newStats = TradeAccounting.computeStats(
+                allPositions = effectivePositions,
+                includedZones = st.includedZones,
+                openPositions = openCnt,
+                brokerEngineDrawdown = null
+            )
+            withContext(Dispatchers.IO) { loader.saveActivePositionsCache(st.activeRunLabel, rawPositions) }
+            _uiState.update { cur ->
+                if (!ignoreSymbolMismatch && cur.activeSymbol != symbol) cur else {
+                    val updatedScripts = compactInactiveScripts(cur.chartScripts.map { cs ->
+                        if (cs.id == activeScript.id) {
+                            cs.copy(
+                                subtitle = "${newStats.closedPositions} trades • PF ${"%.2f".format(newStats.profitFactor)}",
+                                positions = rawPositions,
+                                openLegs = newLegs.filter { !it.isClosed },
+                                stats = newStats
+                            )
+                        } else cs
+                    })
+                    loader.saveChartScriptsState(updatedScripts)
+                    cur.copy(
+                        allPositions = rawPositions,
+                        openLegs = newLegs.filter { !it.isClosed },
+                        openPositionsCount = openCnt,
+                        activeSimNativeFiveEma = fiveEmaDecoded != null,
+                        activeRawFiveEmaPositions = if (fiveEmaDecoded != null) rawBasePositions else cur.activeRawFiveEmaPositions,
+                        stats = newStats,
+                        chartScripts = updatedScripts
+                    )
+                }
             }
         }
     }
@@ -1860,8 +2186,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectTimeframe(tf: Timeframe) {
         loader.saveTimeframe(tf)
-        _uiState.update { it.copy(activeTimeframe = tf) }
-        if (!_uiState.value.replayState.active) syncDukascopyMarket(_uiState.value.activeSymbol, silent = true)
+        val sym = _uiState.value.activeSymbol
+        val arch = fundingPipsArchives[sym]
+        if (arch != null && !_uiState.value.replayState.active) {
+            viewModelScope.launch {
+                val tail = fundingPipsTails[sym].orEmpty().filter { it.openTimeMs > arch.lastMs }
+                val step = maxOf(1, tf.minutes)
+                val maxBars = if (step <= 3) 20_000 else if (step <= 15) 14_000 else 10_000
+                val rebuilt = withContext(Dispatchers.Default) {
+                    val fullArch = if (tail.isEmpty()) arch else appendTailToArchive(arch, tail)
+                    buildDisplayFromPackedTail(fullArch, step, maxBars)
+                }
+                _uiState.update { cur ->
+                    if (cur.activeSymbol != sym) cur else cur.copy(
+                        activeTimeframe = tf,
+                        displayCandles = if (rebuilt.isNotEmpty()) rebuilt else cur.displayCandles
+                    )
+                }
+                syncDukascopyMarket(sym, silent = true)
+            }
+        } else {
+            _uiState.update { it.copy(activeTimeframe = tf) }
+            if (!_uiState.value.replayState.active) syncDukascopyMarket(sym, silent = true)
+        }
     }
 
     private fun buildDisplayCandlesFor(hourly: List<Candle>, tf: Timeframe): List<Candle> {
@@ -2078,27 +2425,226 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val st = _uiState.value
         loader.savePerfTuning(
-            RepoDataLoader.PerfTuningPrefs(excludedWeekdays, excludedHours, skipNewsDays, directionFilter)
-        )
-        val filtered = applyAllPositionFilters(
-            st.allPositions, st.excludeWeekends, st.timezoneMode,
-            excludedWeekdays, excludedHours, skipNewsDays, directionFilter
-        )
-        val anyPerf = excludedWeekdays.isNotEmpty() || excludedHours.isNotEmpty() || skipNewsDays || directionFilter != "BOTH"
-        val newStats = TradeAccounting.computeStats(
-            allPositions = filtered,
-            includedZones = st.includedZones,
-            openPositions = st.openPositionsCount,
-            brokerEngineDrawdown = if (st.excludeWeekends || anyPerf) null else st.brokerEngineDrawdown
+            RepoDataLoader.PerfTuningPrefs(excludedWeekdays, excludedHours, skipNewsDays, directionFilter, st.perfSlCushionR, st.perfTpTrimR, st.beOverrideMode, st.beLockTriggerR, st.beLockProfitR)
         )
         _uiState.update {
             it.copy(
                 perfExcludedWeekdays = excludedWeekdays,
                 perfExcludedHours = excludedHours,
                 perfSkipNewsDays = skipNewsDays,
-                perfDirectionFilter = directionFilter,
-                stats = newStats
+                perfDirectionFilter = directionFilter
             )
+        }
+        viewModelScope.launch {
+            val cur = _uiState.value
+            val anyPerf = excludedWeekdays.isNotEmpty() || excludedHours.isNotEmpty() || skipNewsDays || directionFilter != "BOTH" || cur.perfSlCushionR > 0.0 || cur.perfTpTrimR > 0.0 || cur.beOverrideMode != "NONE"
+            val newStats = withContext(Dispatchers.Default) {
+                val filtered = applyAllPositionFilters(
+                    cur.allPositions, cur.excludeWeekends, cur.timezoneMode,
+                    excludedWeekdays, excludedHours, skipNewsDays, directionFilter
+                )
+                val tuned = if (cur.activeSimNativeFiveEma) filtered else {
+                    val arch = cur.minuteArchive ?: fundingPipsArchives[cur.activeSymbol]
+                    val prec = TradeAccounting.applyPrecisionTuning(filtered, cur.hourlyCandles, cur.perfSlCushionR, cur.perfTpTrimR, minuteArchive = arch)
+                    TradeAccounting.applyBeOverride(prec, cur.hourlyCandles, cur.beOverrideMode, cur.beLockTriggerR, cur.beLockProfitR, minuteArchive = arch)
+                }
+                TradeAccounting.computeStats(
+                    allPositions = tuned,
+                    includedZones = cur.includedZones,
+                    openPositions = cur.openPositionsCount,
+                    brokerEngineDrawdown = if (cur.excludeWeekends || anyPerf) null else cur.brokerEngineDrawdown
+                )
+            }
+            _uiState.update { s ->
+                val updatedScripts = compactInactiveScripts(s.chartScripts.map { cs ->
+                    if (cs.kind == "strategy" && cs.visible) {
+                        cs.copy(subtitle = "${newStats.closedPositions} trades • PF ${"%.2f".format(newStats.profitFactor)}", stats = newStats)
+                    } else cs
+                })
+                s.copy(stats = newStats, chartScripts = updatedScripts)
+            }
+        }
+    }
+
+    fun updatePerfPrecision(slCushionR: Double, tpTrimR: Double) {
+        val st = _uiState.value
+        val sCush = slCushionR.coerceAtLeast(0.0)
+        val tTrim = tpTrimR.coerceAtLeast(0.0)
+        loader.savePerfTuning(
+            RepoDataLoader.PerfTuningPrefs(st.perfExcludedWeekdays, st.perfExcludedHours, st.perfSkipNewsDays, st.perfDirectionFilter, sCush, tTrim, st.beOverrideMode, st.beLockTriggerR, st.beLockProfitR)
+        )
+        val decodedFiveEmaSym = st.chartScripts
+            .lastOrNull { it.kind == "strategy" && it.visible && com.btcusdt.lab.engine.FiveEmaEngine.decodeConfigComment(it.pineCode) != null }
+            ?.let { com.btcusdt.lab.engine.FiveEmaEngine.decodeConfigComment(it.pineCode)?.first }
+        if (decodedFiveEmaSym != null) {
+            _uiState.update {
+                it.copy(
+                    perfSlCushionR = sCush,
+                    perfTpTrimR = tTrim,
+                    isRunningStrategy = true,
+                    strategyRunProgress = 0.35f,
+                    strategyRunMessage = "Recalculating precision on 1m archive…",
+                    snackbarMessage = when {
+                        sCush > 0.0 && tTrim > 0.0 -> "Precision applied: SL +${"%.2f".format(sCush)}R & TP -${"%.2f".format(tTrim)}R"
+                        sCush > 0.0 -> "Precision applied: SL +${"%.2f".format(sCush)}R"
+                        tTrim > 0.0 -> "Precision applied: TP -${"%.2f".format(tTrim)}R"
+                        else -> "Precision settings reset"
+                    }
+                )
+            }
+            viewModelScope.launch {
+                try {
+                    val cur = _uiState.value
+                    val arch = ensurePackedMinuteWithTail(decodedFiveEmaSym) ?: cur.minuteArchive ?: return@launch
+                    val symHourly = ensureHourlyForSymbol(decodedFiveEmaSym, arch)
+                    refreshActiveStrategyOnNewCandles(decodedFiveEmaSym, symHourly, arch, ignoreSymbolMismatch = true)
+                } finally {
+                    _uiState.update { it.copy(isRunningStrategy = false, strategyRunProgress = 1f, strategyRunMessage = null) }
+                }
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                perfSlCushionR = sCush,
+                perfTpTrimR = tTrim,
+                activeSimNativeFiveEma = false,
+                isRunningStrategy = true,
+                strategyRunProgress = 0.45f,
+                strategyRunMessage = "Applying 1m precision tuning…"
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val cur = _uiState.value
+                val arch = cur.minuteArchive ?: ensurePackedMinuteWithTail(cur.activeSymbol)
+                val symHourly = if (cur.hourlyCandles.isNotEmpty()) cur.hourlyCandles else ensureHourlyForSymbol(cur.activeSymbol, arch)
+                val anyPerf = cur.perfExcludedWeekdays.isNotEmpty() || cur.perfExcludedHours.isNotEmpty() || cur.perfSkipNewsDays || cur.perfDirectionFilter != "BOTH" || sCush > 0.0 || tTrim > 0.0 || cur.beOverrideMode != "NONE"
+                val newStats = withContext(Dispatchers.Default) {
+                    val baseFiltered = applyAllPositionFilters(
+                        cur.allPositions, cur.excludeWeekends, cur.timezoneMode,
+                        cur.perfExcludedWeekdays, cur.perfExcludedHours, cur.perfSkipNewsDays, cur.perfDirectionFilter
+                    )
+                    val precisionApplied = TradeAccounting.applyBeOverride(
+                        TradeAccounting.applyPrecisionTuning(baseFiltered, symHourly, sCush, tTrim, minuteArchive = arch),
+                        symHourly, cur.beOverrideMode, cur.beLockTriggerR, cur.beLockProfitR, minuteArchive = arch
+                    )
+                    TradeAccounting.computeStats(
+                        allPositions = precisionApplied,
+                        includedZones = cur.includedZones,
+                        openPositions = cur.openPositionsCount,
+                        brokerEngineDrawdown = if (cur.excludeWeekends || anyPerf) null else cur.brokerEngineDrawdown
+                    )
+                }
+                _uiState.update { s ->
+                    val updatedScripts = compactInactiveScripts(s.chartScripts.map { cs ->
+                        if (cs.kind == "strategy" && cs.visible) {
+                            cs.copy(subtitle = "${newStats.closedPositions} trades • PF ${"%.2f".format(newStats.profitFactor)}", stats = newStats)
+                        } else cs
+                    })
+                    s.copy(
+                        stats = newStats,
+                        chartScripts = updatedScripts,
+                        snackbarMessage = when {
+                            sCush > 0.0 && tTrim > 0.0 -> "Precision applied: SL +${"%.2f".format(sCush)}R & TP -${"%.2f".format(tTrim)}R"
+                            sCush > 0.0 -> "Precision applied: SL +${"%.2f".format(sCush)}R"
+                            tTrim > 0.0 -> "Precision applied: TP -${"%.2f".format(tTrim)}R"
+                            else -> "Precision settings reset"
+                        }
+                    )
+                }
+            } finally {
+                _uiState.update { it.copy(isRunningStrategy = false, strategyRunProgress = 1f, strategyRunMessage = null) }
+            }
+        }
+    }
+
+    fun updateBeOverride(mode: String, lockTriggerR: Double = _uiState.value.beLockTriggerR, lockProfitR: Double = _uiState.value.beLockProfitR) {
+        val st = _uiState.value
+        loader.savePerfTuning(
+            RepoDataLoader.PerfTuningPrefs(st.perfExcludedWeekdays, st.perfExcludedHours, st.perfSkipNewsDays, st.perfDirectionFilter, st.perfSlCushionR, st.perfTpTrimR, mode, lockTriggerR, lockProfitR)
+        )
+        val decodedFiveEmaSym = st.chartScripts
+            .lastOrNull { it.kind == "strategy" && it.visible && com.btcusdt.lab.engine.FiveEmaEngine.decodeConfigComment(it.pineCode) != null }
+            ?.let { com.btcusdt.lab.engine.FiveEmaEngine.decodeConfigComment(it.pineCode)?.first }
+        if (decodedFiveEmaSym != null) {
+            _uiState.update {
+                it.copy(
+                    beOverrideMode = mode,
+                    beLockTriggerR = lockTriggerR,
+                    beLockProfitR = lockProfitR,
+                    isRunningStrategy = true,
+                    strategyRunProgress = 0.35f,
+                    strategyRunMessage = "Recalculating BE policy on 1m archive…",
+                    snackbarMessage = when (mode) {
+                        "NO_BE" -> "BE Override: No BE (Take SL or TP)"
+                        "PROFIT_LOCK" -> "BE Override: Lock +${lockProfitR}R after ${lockTriggerR}R"
+                        else -> "BE Override reset to strategy default"
+                    }
+                )
+            }
+            viewModelScope.launch {
+                try {
+                    val cur = _uiState.value
+                    val arch = ensurePackedMinuteWithTail(decodedFiveEmaSym) ?: cur.minuteArchive ?: return@launch
+                    val symHourly = ensureHourlyForSymbol(decodedFiveEmaSym, arch)
+                    refreshActiveStrategyOnNewCandles(decodedFiveEmaSym, symHourly, arch, ignoreSymbolMismatch = true)
+                } finally {
+                    _uiState.update { it.copy(isRunningStrategy = false, strategyRunProgress = 1f, strategyRunMessage = null) }
+                }
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                beOverrideMode = mode,
+                beLockTriggerR = lockTriggerR,
+                beLockProfitR = lockProfitR,
+                activeSimNativeFiveEma = false,
+                isRunningStrategy = true,
+                strategyRunProgress = 0.45f,
+                strategyRunMessage = "Applying BE policy on 1m archive…"
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val cur = _uiState.value
+                val arch = cur.minuteArchive ?: ensurePackedMinuteWithTail(cur.activeSymbol)
+                val symHourly = if (cur.hourlyCandles.isNotEmpty()) cur.hourlyCandles else ensureHourlyForSymbol(cur.activeSymbol, arch)
+                val anyPerf = cur.perfExcludedWeekdays.isNotEmpty() || cur.perfExcludedHours.isNotEmpty() || cur.perfSkipNewsDays || cur.perfDirectionFilter != "BOTH" || cur.perfSlCushionR > 0.0 || cur.perfTpTrimR > 0.0 || mode != "NONE"
+                val newStats = withContext(Dispatchers.Default) {
+                    val baseFiltered = applyAllPositionFilters(
+                        cur.allPositions, cur.excludeWeekends, cur.timezoneMode,
+                        cur.perfExcludedWeekdays, cur.perfExcludedHours, cur.perfSkipNewsDays, cur.perfDirectionFilter
+                    )
+                    val precApplied = TradeAccounting.applyPrecisionTuning(baseFiltered, symHourly, cur.perfSlCushionR, cur.perfTpTrimR, minuteArchive = arch)
+                    val beApplied = TradeAccounting.applyBeOverride(precApplied, symHourly, mode, lockTriggerR, lockProfitR, minuteArchive = arch)
+                    TradeAccounting.computeStats(
+                        allPositions = beApplied,
+                        includedZones = cur.includedZones,
+                        openPositions = cur.openPositionsCount,
+                        brokerEngineDrawdown = if (cur.excludeWeekends || anyPerf) null else cur.brokerEngineDrawdown
+                    )
+                }
+                _uiState.update { s ->
+                    val updatedScripts = compactInactiveScripts(s.chartScripts.map { cs ->
+                        if (cs.kind == "strategy" && cs.visible) {
+                            cs.copy(subtitle = "${newStats.closedPositions} trades • PF ${"%.2f".format(newStats.profitFactor)}", stats = newStats)
+                        } else cs
+                    })
+                    s.copy(
+                        stats = newStats,
+                        chartScripts = updatedScripts,
+                        snackbarMessage = when (mode) {
+                            "NO_BE" -> "BE Override: No BE (Take SL or TP)"
+                            "PROFIT_LOCK" -> "BE Override: Lock +${lockProfitR}R after ${lockTriggerR}R"
+                            else -> "BE Override reset to strategy default"
+                        }
+                    )
+                }
+            } finally {
+                _uiState.update { it.copy(isRunningStrategy = false, strategyRunProgress = 1f, strategyRunMessage = null) }
+            }
         }
     }
 
@@ -3398,14 +3944,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(liquiditySweepMatrixConfig = com.btcusdt.lab.model.LiquiditySweepMatrixConfig()) }
     }
 
-    fun runLiquiditySweepSingle(destination: WorkspaceDestination? = null) {
+    fun runLiquiditySweepSingle(destination: WorkspaceDestination? = null, restoreActiveStats: Boolean = false) {
         val sym = _uiState.value.liquiditySweepSymbol
         val cfg = _uiState.value.liquiditySweepConfig
         liquiditySweepJob?.cancel()
         _uiState.update { it.copy(isRunningLiquiditySweep = true, liquiditySweepProgress = 0.2f, liquiditySweepStatus = "Running ${sym.symbol} ${cfg.timeframeMinutes}m (${cfg.rewardRisk}R)...") }
         liquiditySweepJob = viewModelScope.launch {
             runCatching {
-                val arch = ensurePackedMinuteForSymbol(sym)
+                val arch = ensurePackedMinuteWithTail(sym)
                 val hourly = ensureHourlyForSymbol(sym, arch)
                 val legs = withContext(Dispatchers.Default) {
                     com.btcusdt.lab.engine.LiquiditySweepEngine.simulateLegs(hourly, arch, cfg)
@@ -3415,9 +3961,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val stats = TradeAccounting.computeStats(effPositions, openPositions = openCnt)
                 val rawPine = runCatching { loader.loadPineAssetContent("strategies/Liquidity-Sweep-Breakout.pine") }.getOrDefault("")
                 val pine = com.btcusdt.lab.engine.LiquiditySweepEngine.encodeConfigComment(sym, cfg) + "\n" + rawPine
-                if (destination != null) {
-                    symbolSwitchJob?.cancel()
-                    liveSyncJob?.cancel()
+                if (destination != null || restoreActiveStats) {
+                    if (destination != null) {
+                        symbolSwitchJob?.cancel()
+                        liveSyncJob?.cancel()
+                    }
                     val targetTf = Timeframe.entries.firstOrNull { it.minutes == cfg.timeframeMinutes } ?: Timeframe.M15
                     val chartBars = withContext(Dispatchers.Default) {
                         when {
@@ -3445,6 +3993,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         .filterNot { it.id == overlay.id || it.name == overlay.name }
                         .map { if (it.kind == "strategy") it.copy(visible = false) else it } + overlay
                     loader.saveChartScriptsState(newScripts)
+                    withContext(Dispatchers.IO) { loader.saveActivePositionsCache(label, positions) }
                     _uiState.update {
                         it.copy(
                             activeSymbol = sym,
@@ -3463,13 +4012,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             allPositions = positions,
                             openLegs = legs.filter { l -> !l.isClosed },
                             openPositionsCount = openCnt,
+                            activeSimNativeFiveEma = false,
                             brokerEngineDrawdown = null,
                             stats = stats,
                             savedPineCode = pine.ifBlank { it.savedPineCode },
                             chartScripts = newScripts,
                             latestNonce = it.latestNonce + 1,
-                            destination = destination,
-                            snackbarMessage = "Applied $label (${stats.closedPositions} trades)"
+                            destination = destination ?: it.destination,
+                            snackbarMessage = if (destination != null) "Applied $label (${stats.closedPositions} trades)" else it.snackbarMessage
                         )
                     }
                 } else {
@@ -3682,7 +4232,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var propFirmJob: Job? = null
 
     fun availablePropFirmSources(st: LabUiState = _uiState.value): List<com.btcusdt.lab.model.PropFirmSourceOption> {
-        val list = ArrayList<com.btcusdt.lab.model.PropFirmSourceOption>(32)
+        val list = ArrayList<com.btcusdt.lab.model.PropFirmSourceOption>(st.savedComboStrategies.size + 1)
         list.add(
             com.btcusdt.lab.model.PropFirmSourceOption(
                 id = "ACTIVE_TESTER",
@@ -3691,86 +4241,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 detail = "${st.allPositions.size} positions"
             )
         )
-        list.add(
-            com.btcusdt.lab.model.PropFirmSourceOption(
-                id = "SCRIPT_FOUR_ZONE_PARTIAL",
-                label = "Tokyo Four-Zone (Selected Partial)",
-                group = "Scripts",
-                detail = "5Y BTCUSDT PineTS / Sim"
-            )
-        )
-        list.add(
-            com.btcusdt.lab.model.PropFirmSourceOption(
-                id = "SCRIPT_FOUR_ZONE_P05",
-                label = "Tokyo Four-Zone (P05 Baseline)",
-                group = "Scripts",
-                detail = "5Y BTCUSDT 4-Zone"
-            )
-        )
-        list.add(
-            com.btcusdt.lab.model.PropFirmSourceOption(
-                id = "SCRIPT_LIQ_SWEEP",
-                label = "Liquidity Sweep (${st.liquiditySweepSymbol.symbol} ${st.liquiditySweepConfig.timeframeMinutes}m ${st.liquiditySweepConfig.rewardRisk}R)",
-                group = "Scripts",
-                detail = if (st.liquiditySweepConfig.useIntrabar1m) "1M Real" else "Chart OHLC"
-            )
-        )
-        list.add(
-            com.btcusdt.lab.model.PropFirmSourceOption(
-                id = "SCRIPT_IST_GOLD",
-                label = "IST Gold Fib SBM (XAUUSD)",
-                group = "Scripts",
-                detail = "5Y XAUUSD"
-            )
-        )
-        list.add(
-            com.btcusdt.lab.model.PropFirmSourceOption(
-                id = "SCRIPT_XAU_1400",
-                label = "XAU 14:00 Fib (XAUUSD)",
-                group = "Scripts",
-                detail = "5Y XAUUSD"
-            )
-        )
-        st.chartScripts.filter { it.kind == "strategy" && it.template == null }.forEach { cs ->
+        for (c in st.savedComboStrategies) {
             list.add(
                 com.btcusdt.lab.model.PropFirmSourceOption(
-                    id = "CHART_SCRIPT:${cs.id}",
-                    label = cs.name,
-                    group = "Strategy Page Scripts",
-                    detail = cs.stats?.let { "PF ${String.format("%.2f", it.profitFactor)} • WR ${String.format("%.1f", it.winRate)}% • ${it.closedPositions} trd" } ?: cs.subtitle
+                    id = "COMBO_${c.id}",
+                    label = c.name,
+                    group = "Saved Combos",
+                    detail = "${c.symbol.symbol} • ${c.tradesCount}t • ${String.format("%.1f", c.winRate)}% WR"
                 )
             )
         }
-        st.customPineScripts.filter { saved ->
-            st.chartScripts.none { it.customScriptId == saved.id || it.name == saved.name }
-        }.forEach { saved ->
-            list.add(
-                com.btcusdt.lab.model.PropFirmSourceOption(
-                    id = "CUSTOM_SCRIPT:${saved.id}",
-                    label = saved.name,
-                    group = "Saved Scripts & Presets",
-                    detail = saved.subtitle
-                )
-            )
-        }
-        st.savedMatrixPresets.forEach { preset ->
-            list.add(
-                com.btcusdt.lab.model.PropFirmSourceOption(
-                    id = "SAVED_PRESET:${preset.id}",
-                    label = preset.name,
-                    group = "Saved Scripts & Presets",
-                    detail = preset.summary
-                )
-            )
-        }
-        list.add(
-            com.btcusdt.lab.model.PropFirmSourceOption(
-                id = "MANUAL_STATS",
-                label = "Custom Manual Stats (WR / Avg R / Trades-per-Day)",
-                group = "Manual",
-                detail = "Synthetic Monte Carlo"
-            )
-        )
         return list
     }
 
@@ -3808,7 +4288,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val legs: List<RawTradeLeg> = when {
                     sourceId == "MANUAL_STATS" -> emptyList()
-                    sourceId == "ACTIVE_TESTER" -> st.allPositions.flatMap { it.legs }
+                    sourceId == "ACTIVE_TESTER" -> {
+                        val base = applyAllPositionFilters(
+                            st.allPositions, st.excludeWeekends, st.timezoneMode,
+                            st.perfExcludedWeekdays, st.perfExcludedHours, st.perfSkipNewsDays, st.perfDirectionFilter
+                        )
+                        val tuned = if (st.activeSimNativeFiveEma) base else {
+                            val prec = TradeAccounting.applyPrecisionTuning(base, st.hourlyCandles, st.perfSlCushionR, st.perfTpTrimR, minuteArchive = st.minuteArchive)
+                            TradeAccounting.applyBeOverride(prec, st.hourlyCandles, st.beOverrideMode, st.beLockTriggerR, st.beLockProfitR, minuteArchive = st.minuteArchive)
+                        }
+                        tuned.filter { it.zone in st.includedZones }.flatMap { it.legs }
+                    }
+                    sourceId.startsWith("COMBO_") -> {
+                        val cid = sourceId.removePrefix("COMBO_")
+                        val combo = st.savedComboStrategies.firstOrNull { it.id == cid }
+                            ?: error("Saved combo not found")
+                        val arch = ensurePackedMinuteForSymbol(combo.symbol)
+                        val hourly = ensureHourlyForSymbol(combo.symbol, arch)
+                        val emaDec = com.btcusdt.lab.engine.FiveEmaEngine.decodeConfigComment(combo.pineCode)
+                        val lsDec = com.btcusdt.lab.engine.LiquiditySweepEngine.decodeConfigComment(combo.pineCode)
+                        val rawLegs = withContext(Dispatchers.Default) {
+                            when {
+                                emaDec != null -> com.btcusdt.lab.engine.FiveEmaEngine.simulateLegs(
+                                    hourly,
+                                    arch,
+                                    emaDec.second.copy(
+                                        slCushionR = combo.slCushionR,
+                                        tpTrimR = combo.tpTrimR,
+                                        beOverrideMode = combo.beOverrideMode,
+                                        beLockTriggerR = combo.beLockTriggerR,
+                                        beLockProfitR = combo.beLockProfitR
+                                    )
+                                )
+                                lsDec != null -> com.btcusdt.lab.engine.LiquiditySweepEngine.simulateLegs(hourly, arch, lsDec.second)
+                                else -> StrategySimulator.runFourZone(hourly, configForTemplate(StrategyPresetTemplate.SELECTED_PARTIAL)).rawLegs
+                            }
+                        }
+                        val (rawPos, _) = TradeAccounting.groupPositions(rawLegs)
+                        val base = applyAllPositionFilters(
+                            rawPos, combo.excludeWeekends, st.timezoneMode,
+                            combo.excludedWeekdays, combo.excludedHours, combo.skipNewsDays, combo.directionFilter
+                        )
+                        val eff = if (emaDec != null) base else {
+                            val prec = TradeAccounting.applyPrecisionTuning(base, hourly, combo.slCushionR, combo.tpTrimR, minuteArchive = arch)
+                            TradeAccounting.applyBeOverride(prec, hourly, combo.beOverrideMode, combo.beLockTriggerR, combo.beLockProfitR, minuteArchive = arch)
+                        }
+                        eff.filter { it.zone in combo.includedZones }.flatMap { it.legs }
+                    }
                     sourceId == "SCRIPT_FOUR_ZONE_PARTIAL" -> {
                         selectedPayloadCache?.rawLegs ?: withContext(Dispatchers.Default) {
                             StrategySimulator.runFourZone(st.hourlyCandles, configForTemplate(StrategyPresetTemplate.SELECTED_PARTIAL)).rawLegs
@@ -4000,6 +4526,277 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(liquiditySweepConfig = cand.toConfig(it.liquiditySweepConfig)) }
         runLiquiditySweepSingle(destination)
     }
+
+    // --- 5 EMA Breakout Strategy & Matrix Actions ---
+
+    private var fiveEmaJob: Job? = null
+
+    fun selectFiveEmaSymbol(sym: MarketSymbol) {
+        val defSpread = _uiState.value.mt5Snapshot.liveSpreads[sym.symbol] ?: com.btcusdt.lab.engine.FiveEmaEngine.defaultSpreadFor(sym)
+        val cached = loader.loadFiveEmaResults(sym.symbol)
+        _uiState.update {
+            it.copy(
+                fiveEmaSymbol = sym,
+                fiveEmaConfig = it.fiveEmaConfig.copy(spreadPoints = defSpread),
+                fiveEmaMatrixConfig = it.fiveEmaMatrixConfig.copy(spreadPoints = defSpread),
+                fiveEmaResults = cached,
+                fiveEmaStatus = if (cached.isNotEmpty()) "Restored ${cached.size} ${sym.symbol} 5-EMA presets" else "Selected ${sym.symbol} (Spread $defSpread)"
+            )
+        }
+    }
+
+    fun updateFiveEmaConfig(transform: (com.btcusdt.lab.model.FiveEmaConfig) -> com.btcusdt.lab.model.FiveEmaConfig) {
+        _uiState.update { it.copy(fiveEmaConfig = transform(it.fiveEmaConfig)) }
+    }
+
+    fun updateFiveEmaMatrixConfig(transform: (com.btcusdt.lab.model.FiveEmaMatrixConfig) -> com.btcusdt.lab.model.FiveEmaMatrixConfig) {
+        _uiState.update { it.copy(fiveEmaMatrixConfig = transform(it.fiveEmaMatrixConfig)) }
+    }
+
+    fun resetFiveEmaDefaults() {
+        val sym = _uiState.value.fiveEmaSymbol
+        val defSpread = _uiState.value.mt5Snapshot.liveSpreads[sym.symbol] ?: com.btcusdt.lab.engine.FiveEmaEngine.defaultSpreadFor(sym)
+        _uiState.update {
+            it.copy(
+                fiveEmaConfig = com.btcusdt.lab.model.FiveEmaConfig(spreadPoints = defSpread),
+                fiveEmaMatrixConfig = com.btcusdt.lab.model.FiveEmaMatrixConfig(spreadPoints = defSpread),
+                fiveEmaStatus = "Reset to 5 EMA (5m Short / 15m Buy • 1:5 RR • 5/day)"
+            )
+        }
+    }
+
+    fun cancelFiveEmaRun() {
+        fiveEmaJob?.cancel()
+        com.btcusdt.lab.service.MatrixForegroundService.stop(getApplication())
+        _uiState.update { it.copy(isRunningFiveEma = false, fiveEmaStatus = "Cancelled") }
+    }
+
+    fun runFiveEmaSingle(destination: WorkspaceDestination? = null, restoreActiveStats: Boolean = false) {
+        val sym = _uiState.value.fiveEmaSymbol
+        val cfg = _uiState.value.fiveEmaConfig
+        val effCfg = effectiveFiveEmaConfig(cfg, _uiState.value)
+        fiveEmaJob?.cancel()
+        _uiState.update { it.copy(isRunningFiveEma = true, fiveEmaProgress = 0.2f, fiveEmaStatus = "Running ${sym.symbol} ${cfg.shortTimeframeMinutes}m/${cfg.buyTimeframeMinutes}m EMA${cfg.emaLength}...") }
+        fiveEmaJob = viewModelScope.launch {
+            runCatching {
+                val arch = ensurePackedMinuteWithTail(sym)
+                val hourly = ensureHourlyForSymbol(sym, arch)
+                val legs = withContext(Dispatchers.Default) {
+                    com.btcusdt.lab.engine.FiveEmaEngine.simulateLegs(hourly, arch, effCfg)
+                }
+                val (positions, openCnt) = TradeAccounting.groupPositions(legs)
+                val effPositions = applyAllPositionFilters(
+                    positions, _uiState.value.excludeWeekends, _uiState.value.timezoneMode,
+                    _uiState.value.perfExcludedWeekdays, _uiState.value.perfExcludedHours,
+                    _uiState.value.perfSkipNewsDays, _uiState.value.perfDirectionFilter
+                )
+                val stats = TradeAccounting.computeStats(effPositions, openPositions = openCnt)
+                val rawBasePos = if (effCfg.slCushionR > 0.0 || effCfg.tpTrimR > 0.0 || effCfg.beOverrideMode != "NONE") {
+                    val baseLegs = withContext(Dispatchers.Default) {
+                        com.btcusdt.lab.engine.FiveEmaEngine.simulateLegs(
+                            hourly, arch, effCfg.copy(slCushionR = 0.0, tpTrimR = 0.0, beOverrideMode = "NONE")
+                        )
+                    }
+                    TradeAccounting.groupPositions(baseLegs).first
+                } else emptyList()
+                if (destination != null || restoreActiveStats) {
+                    if (destination != null) {
+                        symbolSwitchJob?.cancel()
+                        liveSyncJob?.cancel()
+                    }
+                    val targetTf = Timeframe.entries.firstOrNull { it.minutes == cfg.shortTimeframeMinutes } ?: Timeframe.M5
+                    val chartBars = withContext(Dispatchers.Default) {
+                        when {
+                            arch != null && arch.size > 0 -> buildDisplayFromPackedTail(arch, targetTf.minutes, maxDisplayBars = 10_000)
+                            hourly.isNotEmpty() -> buildDisplayCandlesFor(hourly, targetTf)
+                            else -> _uiState.value.displayCandles
+                        }
+                    }
+                    val label = "EMA${cfg.emaLength} ${sym.symbol} ${cfg.shortTimeframeMinutes}/${cfg.buyTimeframeMinutes}m ${cfg.rewardRisk}R"
+                    val overlay = ChartScriptAttachment(
+                        id = "five_ema_${sym.symbol}_${cfg.hashCode()}",
+                        name = label,
+                        subtitle = "${stats.closedPositions} trades • PF ${"%.2f".format(stats.profitFactor)}",
+                        kind = "strategy",
+                        pineCode = com.btcusdt.lab.engine.FiveEmaEngine.encodeConfigComment(sym, cfg) + "\n// 5 EMA Breakout ($label)",
+                        visible = true,
+                        showStats = true,
+                        showBoxes = false,
+                        isMatrixPreset = true,
+                        positions = positions,
+                        openLegs = legs.filter { !it.isClosed },
+                        stats = stats
+                    )
+                    val newScripts = _uiState.value.chartScripts
+                        .filterNot { it.id == overlay.id || it.name == overlay.name }
+                        .map { if (it.kind == "strategy") it.copy(visible = false) else it } + overlay
+                    loader.saveChartScriptsState(newScripts)
+                    val layersOn = _uiState.value.layers.copy(showTradeMarkers = true, showRiskRewardBoxes = true, showLabels = true)
+                    loader.saveLayers(layersOn)
+                    withContext(Dispatchers.IO) { loader.saveActivePositionsCache(label, positions) }
+                    _uiState.update {
+                        it.copy(
+                            activeSymbol = sym,
+                            activeTimeframe = targetTf,
+                            displayCandles = if (chartBars.isNotEmpty()) chartBars else it.displayCandles,
+                            layers = layersOn,
+                            isRunningFiveEma = false,
+                            fiveEmaProgress = 1f,
+                            fiveEmaSingleStats = stats,
+                            fiveEmaStatus = "Done: ${stats.closedPositions} trd • Net ${"%.2f".format(stats.reportedNet)} • PF ${"%.2f".format(stats.profitFactor)}",
+                            activeRunLabel = label,
+                            isCustomMatrixApplied = true,
+                            includedZones = setOf("A", "B", "C", "D"),
+                            boxes = emptyList(),
+                            plans = emptyList(),
+                            focusedPosition = null,
+                            allPositions = positions,
+                            openLegs = legs.filter { l -> !l.isClosed },
+                            openPositionsCount = openCnt,
+                            activeSimNativeFiveEma = true,
+                            activeRawFiveEmaPositions = rawBasePos,
+                            brokerEngineDrawdown = null,
+                            stats = stats,
+                            chartScripts = newScripts,
+                            latestNonce = it.latestNonce + 1,
+                            destination = destination ?: it.destination,
+                            snackbarMessage = if (destination != null) "Applied $label (${stats.closedPositions} trades)" else it.snackbarMessage
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isRunningFiveEma = false,
+                            fiveEmaProgress = 1f,
+                            fiveEmaSingleStats = stats,
+                            fiveEmaStatus = "Single Run: ${stats.closedPositions} trd • Net ${"%.2f".format(stats.reportedNet)} • WR ${"%.1f".format(stats.winRate)}% • PF ${"%.2f".format(stats.profitFactor)}"
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                _uiState.update { it.copy(isRunningFiveEma = false, fiveEmaStatus = "Error: ${err.message}") }
+            }
+        }
+    }
+
+    fun runFiveEmaMatrix() {
+        val sym = _uiState.value.fiveEmaSymbol
+        val singleCfg = _uiState.value.fiveEmaConfig
+        val mCfg = _uiState.value.fiveEmaMatrixConfig.copy(
+            useIntrabar1m = true,
+            weekdaysOnly = singleCfg.weekdaysOnly,
+            orderQuantity = singleCfg.orderQuantity,
+            riskPerTrade = singleCfg.riskPerTrade,
+            quantityStep = singleCfg.quantityStep,
+            commissionPercent = singleCfg.commissionPercent,
+            spreadPoints = singleCfg.spreadPoints
+        )
+        fiveEmaJob?.cancel()
+        _uiState.update { it.copy(isRunningFiveEma = true, fiveEmaProgress = 0.05f, fiveEmaStatus = "Preparing ${sym.symbol} 5-EMA Matrix...") }
+        fiveEmaJob = viewModelScope.launch {
+            try {
+                val arch = ensurePackedMinuteForSymbol(sym)
+                val hourly = ensureHourlyForSymbol(sym, arch)
+                com.btcusdt.lab.service.MatrixForegroundService.start(
+                    getApplication(),
+                    "5 EMA Matrix (${sym.symbol})",
+                    "Running ${mCfg.budget} combos..."
+                )
+                val results = try {
+                    withContext(Dispatchers.Default) {
+                        com.btcusdt.lab.engine.FiveEmaEngine.runMatrixSweep(hourly, arch, mCfg) { p, msg ->
+                            com.btcusdt.lab.service.MatrixForegroundService.update(getApplication(), "5 EMA Matrix (${sym.symbol})", msg, p)
+                            _uiState.update { it.copy(fiveEmaProgress = p, fiveEmaStatus = msg) }
+                        }
+                    }
+                } finally {
+                    com.btcusdt.lab.service.MatrixForegroundService.stop(getApplication())
+                }
+                val t0 = android.os.SystemClock.elapsedRealtime()
+                withContext(Dispatchers.IO) {
+                    loader.saveFiveEmaResults(sym.symbol, results)
+                }
+                val saveMs = android.os.SystemClock.elapsedRealtime() - t0
+                val topCand = results.firstOrNull()
+                _uiState.update {
+                    it.copy(
+                        isRunningFiveEma = false,
+                        fiveEmaProgress = 1f,
+                        fiveEmaResults = results,
+                        fiveEmaStatus = "Completed ${results.size} ${sym.symbol} 5-EMA presets (${saveMs}ms save)",
+                        snackbarMessage = "5 EMA Matrix complete (${results.size} presets)",
+                        peakEndSummary = com.btcusdt.lab.model.PeakEndSummary(
+                            title = "5 EMA Matrix Complete",
+                            headlineMetric = topCand?.let { tc ->
+                                "PF ${"%.2f".format(tc.all.pf)} • WR ${"%.1f".format(tc.all.winRate)}%"
+                            } ?: "${results.size} presets tested",
+                            badgeText = "${results.size} ${sym.symbol} PRESETS",
+                            summaryLine = topCand?.let { tc ->
+                                "Top ranked preset '${tc.name}' achieved \$${"%.0f".format(tc.all.pnl)} net across ${tc.all.trades} trades (DD \$${"%.0f".format(tc.all.dd)})."
+                            } ?: "Saved matrix sweep in ${saveMs}ms.",
+                            disciplineNote = "Walk-forward 60/20/20 validation complete — zero post-trade lookahead filters.",
+                            nextActionLabel = "Done",
+                            isPositive = (topCand?.all?.pnl ?: 0.0) >= 0.0
+                        )
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _uiState.update { it.copy(isRunningFiveEma = false, fiveEmaStatus = "Matrix cancelled") }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isRunningFiveEma = false, fiveEmaStatus = "Error: ${e.message}") }
+            }
+        }
+    }
+
+    fun applyFiveEmaCandidate(
+        cand: com.btcusdt.lab.model.FiveEmaCandidateResult,
+        destination: WorkspaceDestination = WorkspaceDestination.MARKET
+    ) {
+        _uiState.update { it.copy(fiveEmaConfig = cand.toConfig(it.fiveEmaConfig)) }
+        runFiveEmaSingle(destination)
+    }
+
+    fun saveFiveEmaCandidate(cand: com.btcusdt.lab.model.FiveEmaCandidateResult) {
+        val sym = _uiState.value.fiveEmaSymbol
+        val cfg = cand.toConfig(_uiState.value.fiveEmaConfig)
+        val id = "five_ema_saved_${sym.symbol}_${cand.name.hashCode()}"
+        val code = "// 5 EMA Breakout (${sym.symbol}): ${cand.name}\n" +
+            "// EMA=${cfg.emaLength}, ShortTF=${cfg.shortTimeframeMinutes}m, BuyTF=${cfg.buyTimeframeMinutes}m, RR=${cfg.rewardRisk}, Expiry=${cfg.pendingExpiry}, DailyMax=${cfg.dailyMaxEntries}"
+        val script = SavedPineScript(
+            id = id,
+            name = "5 EMA ${sym.symbol} ${cand.name}",
+            subtitle = "PF ${"%.2f".format(cand.all.pf)} • WR ${"%.1f".format(cand.all.winRate)}% • ${cand.all.trades} trd",
+            kind = "strategy",
+            code = code,
+            createdAtMs = System.currentTimeMillis()
+        )
+        val updated = _uiState.value.customPineScripts.filterNot { it.id == id } + script
+        loader.saveCustomPineScripts(updated)
+        _uiState.update {
+            it.copy(
+                customPineScripts = updated,
+                snackbarMessage = "Saved '${script.name}' to Scripts"
+            )
+        }
+    }
+
+    fun selectTlNativePreset(preset: String) {}
+    fun runTlNativeAllPresetsMatrix() {}
+    fun applyTlNativePresetOnSymbol(preset: String, sym: MarketSymbol) {}
+    fun silverDefaultSpread(sym: MarketSymbol): Double = 1.0
+    fun runSilverMatrix(syms: List<MarketSymbol>, axes: Map<com.btcusdt.lab.model.SilverAxis, List<String>>, spreads: Map<MarketSymbol, Double>, start: String, end: String, risk: Double, step: Double) {}
+    fun cancelSilverMatrix() {}
+    fun saveSilverPreset(p: com.btcusdt.lab.model.SilverPreset) {}
+    fun openSilverPreset(p: com.btcusdt.lab.model.SilverPreset, dest: WorkspaceDestination, id: String?) {}
+    fun loadSupertrendResearch() {}
+    fun cancelSupertrendMatrix() {}
+    fun runSupertrendMatrix(syms: List<MarketSymbol>, fams: List<com.btcusdt.lab.model.SupertrendFamily>, axes: Map<com.btcusdt.lab.model.SupertrendAxis, List<String>>, cfg: com.btcusdt.lab.model.SupertrendSettings, costs: Map<MarketSymbol, com.btcusdt.lab.model.SupertrendCosts>) {}
+    fun saveSupertrendPreset(r: com.btcusdt.lab.model.SupertrendPreset) {}
+    fun openSupertrendPreset(r: com.btcusdt.lab.model.SupertrendPreset, dest: WorkspaceDestination, id: String?) {}
+    fun runDojiMatrix(syms: List<MarketSymbol>, axes: Map<com.btcusdt.lab.model.DojiAxis, List<String>>) {}
+    fun saveDojiPreset(r: com.btcusdt.lab.model.DojiPreset) {}
+    fun openDojiPreset(r: com.btcusdt.lab.model.DojiPreset, dest: WorkspaceDestination, id: String?) {}
 
     fun saveLiquiditySweepCandidate(cand: com.btcusdt.lab.model.LiquiditySweepCandidateResult) {
         val st = _uiState.value
@@ -4680,6 +5477,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val liveBar = if (!stNow.replayState.active) {
                 metaApiClient.fetchBridgeLiveBar(cfg, liveSymbol.mt5Symbol).getOrNull()
             } else null
+            val liveAlertPx = liveBar?.close ?: snap.quoteBid ?: stNow.lastSyncedPrice
+            val alertsSyncKey = stNow.priceAlerts.joinToString(";") { "${it.id}:${it.symbol}:${it.price}" }
+            if (cfg.useLocalBridge && alertsSyncKey != lastSyncedAlertsKey && stNow.priceAlerts.isNotEmpty()) {
+                val pushRes = metaApiClient.pushPriceAlertsToBridge(cfg, stNow.priceAlerts)
+                if (pushRes.isSuccess) lastSyncedAlertsKey = alertsSyncKey
+            }
+            val triggeredCustom = if (liveAlertPx != null && liveAlertPx > 0.0 && stNow.priceAlerts.isNotEmpty()) {
+                PriceTouchNotifier.checkCustomPriceAlerts(
+                    context = getApplication(),
+                    symbol = liveSymbol.symbol,
+                    currentPrice = liveAlertPx,
+                    alerts = stNow.priceAlerts,
+                    barLow = liveBar?.low,
+                    barHigh = liveBar?.high
+                )
+            } else emptyList()
+            if (liveAlertPx != null && liveAlertPx > 0.0) {
+                PriceTouchNotifier.checkPriceCrosses(
+                    context = getApplication(),
+                    currentPrice = liveAlertPx,
+                    drawings = stNow.userDrawings,
+                    tokyoSnapshot = stNow.tokyoSnapshot
+                )
+            }
+            val remainingCustomAlerts = if (triggeredCustom.isNotEmpty()) {
+                val trigIds = triggeredCustom.map { it.id }.toSet()
+                val next = stNow.priceAlerts.filterNot { it.id in trigIds }
+                loader.savePriceAlerts(liveSymbol.symbol, next)
+                lastSyncedAlertsKey = next.joinToString(";") { "${it.id}:${it.symbol}:${it.price}" }
+                metaApiClient.pushPriceAlertsToBridge(cfg, next)
+                next
+            } else stNow.priceAlerts
+            val minuteRolled = liveBar != null && liveBar.openTimeMs > lastLiveBarMinuteMs
+            if (liveBar != null) lastLiveBarMinuteMs = maxOf(lastLiveBarMinuteMs, liveBar.openTimeMs)
+            val shouldSyncCompleted = !stNow.replayState.active && !stNow.isLiveSyncing && (
+                minuteRolled ||
+                    (snap.account != null && snap.error == null && System.currentTimeMillis() - lastSyncedBridgeTailAtMs >= 20_000L)
+                )
             _uiState.update {
                 val nextDisplay = if (liveBar != null && it.activeSymbol == liveSymbol && !it.replayState.active) {
                     val bucketMs = maxOf(1, it.activeTimeframe.minutes) * 60_000L
@@ -4700,23 +5535,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     mt5AutoStatus = autoSt ?: it.mt5AutoStatus,
                     brokerBasis = updatedBasis,
                     shadowInterventions = resolvedShadows,
+                    priceAlerts = if (triggeredCustom.isNotEmpty()) remainingCustomAlerts else it.priceAlerts,
                     displayCandles = nextDisplay,
                     wsConnected = liveBar != null,
                     wsStatusText = if (liveBar != null) "MT5 live candle" else "MT5 live candle unavailable",
                     lastSyncedPrice = liveBar?.close ?: it.lastSyncedPrice
                 )
             }
+            if (shouldSyncCompleted) {
+                syncDukascopyMarket(liveSymbol, silent = true)
+            }
         }
     }
 
-    fun updateMt5AutoConfig(armed: Boolean? = null, dryRun: Boolean? = null, riskUsd: Double? = null, triggerSync: Boolean = false) {
+    fun updateMt5AutoConfig(
+        armed: Boolean? = null,
+        dryRun: Boolean? = null,
+        riskUsd: Double? = null,
+        triggerSync: Boolean = false,
+        stopToday: Boolean? = null
+    ) {
         val cfg = _uiState.value.mt5Config
         viewModelScope.launch {
-            val res = metaApiClient.updateAutoConfig(cfg, armed, dryRun, riskUsd, triggerSync)
+            val res = metaApiClient.updateAutoConfig(cfg, armed, dryRun, riskUsd, triggerSync, stopToday = stopToday)
             if (res.isSuccess) {
                 if (triggerSync) kotlinx.coroutines.delay(1500L)
                 val autoSt = metaApiClient.fetchAutoStatus(cfg)
-                _uiState.update { it.copy(mt5AutoStatus = autoSt ?: it.mt5AutoStatus) }
+                val snap = metaApiClient.fetchSnapshot(cfg, historyDays = 2)
+                _uiState.update {
+                    it.copy(
+                        mt5AutoStatus = autoSt ?: it.mt5AutoStatus,
+                        mt5Snapshot = if (snap.error == null || snap.account != null) snap else it.mt5Snapshot,
+                        snackbarMessage = when (stopToday) {
+                            true -> "Trading stopped for today (resumes 00:00 IST tomorrow)"
+                            false -> "Trading automation resumed"
+                            else -> if (armed == false) "Trading automation paused" else if (armed == true) "Trading automation armed" else it.snackbarMessage
+                        }
+                    )
+                }
             } else {
                 _uiState.update { it.copy(snackbarMessage = "Auto-Trader update failed: ${res.exceptionOrNull()?.message}") }
             }
@@ -4750,6 +5606,103 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun pushActiveStrategyToAutoTrader(riskUsd: Double, dryRun: Boolean, armed: Boolean) {
         val st = _uiState.value
         val cfg = st.mt5Config
+        val activeFiveEma = st.chartScripts.firstOrNull {
+            it.visible && (it.id.startsWith("five_ema_") || com.btcusdt.lab.engine.FiveEmaEngine.decodeConfigComment(it.pineCode) != null)
+        }
+        if (activeFiveEma != null || st.activeRunLabel.startsWith("5 EMA")) {
+            val decoded = activeFiveEma?.let { com.btcusdt.lab.engine.FiveEmaEngine.decodeConfigComment(it.pineCode) }
+            val emaSym = decoded?.first ?: st.activeSymbol
+            val emaCfg = decoded?.second ?: st.fiveEmaConfig
+            val mt5Sym = when (emaSym) {
+                MarketSymbol.XAUUSD -> "XAUUSD"
+                MarketSymbol.NAS100 -> "NAS100"
+                MarketSymbol.US500 -> "US500"
+                MarketSymbol.XAGUSD -> "XAGUSD"
+                else -> "BTCUSD"
+            }
+            val mergedExclHours = (st.excludedHours + st.perfExcludedHours.flatMap { listOf(it, (it + 1) % 24) }).distinct().sorted()
+            val mergedExclDays = (st.perfExcludedWeekdays + (if (st.excludeWeekends || emaCfg.weekdaysOnly) setOf("Sat", "Sun") else emptySet())).distinct().sorted()
+            val runnerName = st.activeRunLabel.ifBlank { "5 EMA ${emaSym.symbol} ${emaCfg.shortTimeframeMinutes}/${emaCfg.buyTimeframeMinutes}m ${emaCfg.rewardRisk}R" }
+            val specJson = org.json.JSONObject().apply {
+                put("id", "five_ema_live")
+                put("name", runnerName)
+                put("strategyType", "FIVE_EMA")
+                put("symbol", mt5Sym)
+                put("marketSymbol", emaSym.symbol)
+                put("weekdaysOnly", emaCfg.weekdaysOnly || st.excludeWeekends)
+                put("excludedHours", org.json.JSONArray(mergedExclHours))
+                put("excludedWeekdays", org.json.JSONArray(mergedExclDays))
+                put("skipNewsDays", st.perfSkipNewsDays)
+                put("directionFilter", st.perfDirectionFilter)
+                put("inputs", org.json.JSONObject().apply {
+                    put("emaLength", emaCfg.emaLength)
+                    put("shortTimeframeMinutes", emaCfg.shortTimeframeMinutes)
+                    put("buyTimeframeMinutes", emaCfg.buyTimeframeMinutes)
+                    put("longsEnabled", emaCfg.longsEnabled)
+                    put("shortsEnabled", emaCfg.shortsEnabled)
+                    put("rewardRisk", emaCfg.rewardRisk)
+                    put("pendingExpiry", emaCfg.pendingExpiry)
+                    put("dailyMaxEntries", emaCfg.dailyMaxEntries)
+                    put("sessionFilter", emaCfg.sessionFilter)
+                    put("spreadPoints", emaCfg.spreadPoints)
+                    put("minAtrMult", emaCfg.minAtrMult)
+                    put("maxAtrMult", emaCfg.maxAtrMult)
+                    put("minBodyPct", emaCfg.minBodyPct)
+                    put("dailyMaxLosses", emaCfg.dailyMaxLosses)
+                    put("maxSpreadPctOfRisk", emaCfg.maxSpreadPctOfRisk)
+                    put("minEmaGapAtr", emaCfg.minEmaGapAtr)
+                    put("minVolMult", emaCfg.minVolMult)
+                    put("useHtfTrend", emaCfg.useHtfTrend)
+                    put("htfTimeframeMinutes", emaCfg.htfTimeframeMinutes)
+                    put("htfEmaLength", emaCfg.htfEmaLength)
+                    put("moveStopToBreakEven", emaCfg.moveStopToBreakEven)
+                    put("breakEvenTriggerR", emaCfg.breakEvenTriggerR)
+                    put("enableTrailingStop", emaCfg.enableTrailingStop)
+                    put("trailStartR", emaCfg.trailStartR)
+                    put("trailingDistance", emaCfg.trailingDistance)
+                    put("slCushionR", st.perfSlCushionR)
+                    put("tpTrimR", st.perfTpTrimR)
+                    put("beOverrideMode", st.beOverrideMode)
+                    put("beLockTriggerR", st.beLockTriggerR)
+                    put("beLockProfitR", st.beLockProfitR)
+                })
+            }
+            val specsArr = org.json.JSONArray().put(specJson)
+            viewModelScope.launch {
+                val res = metaApiClient.updateAutoConfig(
+                    cfg = cfg,
+                    armed = armed,
+                    dryRun = dryRun,
+                    riskUsd = riskUsd,
+                    triggerSync = true,
+                    strategySpec = specJson,
+                    strategySpecs = specsArr
+                )
+                if (res.isSuccess) {
+                    kotlinx.coroutines.delay(1200L)
+                    val autoSt = metaApiClient.fetchAutoStatus(cfg)
+                    _uiState.update {
+                        it.copy(
+                            mt5AutoStatus = autoSt ?: it.mt5AutoStatus,
+                            snackbarMessage = "Pushed '$runnerName' (FIVE_EMA on $mt5Sym) to MT5 (${if (dryRun) "DRY" else "LIVE"})",
+                            peakEndSummary = com.btcusdt.lab.model.PeakEndSummary(
+                                title = if (dryRun) "Runner Pushed (Dry-Run)" else "Live Strategy Armed",
+                                headlineMetric = "$mt5Sym • Risk \$${"%.0f".format(riskUsd)}",
+                                badgeText = if (dryRun) "DRY-RUN" else "LIVE MT5",
+                                summaryLine = "Runner '$runnerName' synced to MT5 bridge with exact pre-trade trigger rules and BE lock settings.",
+                                disciplineNote = "Strict trigger-close rules enforced — zero mid-bar lookahead or manual override drift.",
+                                nextActionLabel = "Open MT5 Live",
+                                nextDestination = WorkspaceDestination.MT5_LIVE,
+                                isPositive = true
+                            )
+                        )
+                    }
+                } else {
+                    _uiState.update { it.copy(snackbarMessage = "Push failed: ${res.exceptionOrNull()?.message}") }
+                }
+            }
+            return
+        }
         val activeLiqSweep = st.chartScripts.firstOrNull {
             it.visible && (it.id.startsWith("liq_sweep_") || it.id.startsWith("asset_Liquidity-Sweep") || com.btcusdt.lab.engine.LiquiditySweepEngine.decodeConfigComment(it.pineCode) != null)
         }
@@ -5455,7 +6408,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         primaryScriptOverride: ChartScriptAttachment? = null,
         resetZones: Boolean = false
     ) {
-        val visibleStrat = updatedScripts.filter { it.kind == "strategy" && it.visible }
+        val normalizedScripts = if (primaryScriptOverride != null) {
+            updatedScripts.map { if (it.kind == "strategy") it.copy(visible = it.id == primaryScriptOverride.id) else it }
+        } else updatedScripts
+        val visibleStrat = normalizedScripts.filter { it.kind == "strategy" && it.visible }
         val activeStrat = primaryScriptOverride ?: visibleStrat.lastOrNull()
         val combinedPositions = visibleStrat.flatMap { it.positions }.sortedBy { it.exitMs }
         val combinedOpenLegs = visibleStrat.flatMap { it.openLegs }
@@ -5475,6 +6431,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             combinedPositions.any { it.id == f.id && it.entryMs == f.entryMs }
         } == true
 
+        val isNativeFiveEma = visibleStrat.any {
+            com.btcusdt.lab.engine.FiveEmaEngine.decodeConfigComment(it.pineCode) != null
+        }
         val effCombined = applyAllPositionFilters(
             combinedPositions,
             baseState.excludeWeekends,
@@ -5484,9 +6443,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             baseState.perfSkipNewsDays,
             baseState.perfDirectionFilter
         )
-        val anyPerf = baseState.perfExcludedWeekdays.isNotEmpty() || baseState.perfExcludedHours.isNotEmpty() || baseState.perfSkipNewsDays || baseState.perfDirectionFilter != "BOTH"
+        val tunedCombined = if (isNativeFiveEma) effCombined else {
+            val arch = baseState.minuteArchive ?: fundingPipsArchives[baseState.activeSymbol]
+            val prec = TradeAccounting.applyPrecisionTuning(effCombined, baseState.hourlyCandles, baseState.perfSlCushionR, baseState.perfTpTrimR, minuteArchive = arch)
+            TradeAccounting.applyBeOverride(prec, baseState.hourlyCandles, baseState.beOverrideMode, baseState.beLockTriggerR, baseState.beLockProfitR, minuteArchive = arch)
+        }
+        val anyPerf = baseState.perfExcludedWeekdays.isNotEmpty() || baseState.perfExcludedHours.isNotEmpty() || baseState.perfSkipNewsDays || baseState.perfDirectionFilter != "BOTH" || baseState.perfSlCushionR > 0.0 || baseState.perfTpTrimR > 0.0 || baseState.beOverrideMode != "NONE"
         val updatedStats = TradeAccounting.computeStats(
-            allPositions = effCombined,
+            allPositions = tunedCombined,
             includedZones = effectiveZones,
             openPositions = combinedOpenLegs.size,
             brokerEngineDrawdown = if (baseState.excludeWeekends || anyPerf) null else brokerDd
@@ -5502,10 +6466,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             else -> activeStrat?.name ?: baseState.activeRunLabel
         }
 
-        loader.saveChartScriptsState(updatedScripts)
+        val nextLayers = if (primaryScriptOverride != null && visibleStrat.isNotEmpty()) {
+            baseState.layers.copy(showTradeMarkers = true, showRiskRewardBoxes = true, showLabels = true).also {
+                loader.saveLayers(it)
+            }
+        } else {
+            baseState.layers
+        }
+        val compactedScripts = compactInactiveScripts(updatedScripts)
+        loader.saveChartScriptsState(compactedScripts)
         _uiState.update { cur ->
             cur.copy(
-                chartScripts = updatedScripts,
+                layers = nextLayers,
+                chartScripts = compactedScripts,
                 allPositions = combinedPositions,
                 openLegs = combinedOpenLegs,
                 openPositionsCount = combinedOpenLegs.size,
@@ -5515,6 +6488,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 brokerEngineDrawdown = brokerDd,
                 includedZones = effectiveZones,
                 isCustomMatrixApplied = hasMatrixVis,
+                activeSimNativeFiveEma = isNativeFiveEma,
                 activeCustomScriptId = if (visibleStrat.size == 1) activeStrat?.customScriptId else cur.activeCustomScriptId,
                 selectedTemplate = if (visibleStrat.size == 1 && activeStrat?.template != null) activeStrat.template else cur.selectedTemplate,
                 editorConfig = if (visibleStrat.size == 1 && activeStrat?.template != null) configForTemplate(activeStrat.template) else cur.editorConfig,
@@ -5542,7 +6516,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val barsByStep = ensureMatrixBarsByStepSynced()
             var changed = false
             val updatedScripts = st.chartScripts.map { script ->
-                if (script.kind != "strategy") {
+                if (script.kind != "strategy" || !script.visible) {
                     script
                 } else {
                     val mParams = script.matrixParams.ifEmpty {
@@ -5623,7 +6597,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             else -> st.liquiditySweepSymbol
                         }
                         val lsCfg = decoded?.second ?: st.liquiditySweepConfig
-                        val lsArch = ensurePackedMinuteForSymbol(lsSym)
+                        val lsArch = ensurePackedMinuteWithTail(lsSym)
                         val lsHourly = ensureHourlyForSymbol(lsSym, lsArch)
                         val legs = com.btcusdt.lab.engine.LiquiditySweepEngine.simulateLegs(lsHourly, lsArch, lsCfg)
                         val (positions, openCnt) = TradeAccounting.groupPositions(legs)
@@ -5636,6 +6610,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             openLegs = legs.filter { !it.isClosed },
                             stats = stats
                         )
+                    } else if (script.id.startsWith("five_ema_") || script.name.startsWith("5 EMA ") || com.btcusdt.lab.engine.FiveEmaEngine.decodeConfigComment(script.pineCode) != null) {
+                        val decoded = com.btcusdt.lab.engine.FiveEmaEngine.decodeConfigComment(script.pineCode) ?: run {
+                            val m = Regex("(?:5 EMA|EMA\\d+) (\\S+) (\\d+)/(\\d+)m ([0-9.]+)R").find(script.name)
+                            if (m != null) {
+                                val sym = MarketSymbol.entries.firstOrNull { it.symbol == m.groupValues[1] } ?: MarketSymbol.BTCUSDT
+                                val sTf = m.groupValues[2].toIntOrNull() ?: 5
+                                val bTf = m.groupValues[3].toIntOrNull() ?: 15
+                                val rr = m.groupValues[4].toDoubleOrNull() ?: 5.0
+                                val savedCand = st.fiveEmaResults.firstOrNull {
+                                    it.shortTimeframeMinutes == sTf && it.buyTimeframeMinutes == bTf && kotlin.math.abs(it.rewardRisk - rr) < 1e-6 && it.moveStopToBreakEven
+                                } ?: st.fiveEmaResults.firstOrNull {
+                                    it.shortTimeframeMinutes == sTf && it.buyTimeframeMinutes == bTf && kotlin.math.abs(it.rewardRisk - rr) < 1e-6
+                                }
+                                val baseCfg = com.btcusdt.lab.model.FiveEmaConfig(shortTimeframeMinutes = sTf, buyTimeframeMinutes = bTf, rewardRisk = rr)
+                                sym to (savedCand?.toConfig(baseCfg) ?: baseCfg)
+                            } else null
+                        }
+                        if (decoded != null) {
+                            val arch = ensurePackedMinuteWithTail(decoded.first)
+                            val symHourly = ensureHourlyForSymbol(decoded.first, arch)
+                            val effCfg = effectiveFiveEmaConfig(decoded.second, st)
+                            val legs = com.btcusdt.lab.engine.FiveEmaEngine.simulateLegs(symHourly, arch, effCfg)
+                            val (positions, openCnt) = TradeAccounting.groupPositions(legs)
+                            val filteredPos = applyAllPositionFilters(
+                                positions, st.excludeWeekends, st.timezoneMode,
+                                st.perfExcludedWeekdays, st.perfExcludedHours, st.perfSkipNewsDays, st.perfDirectionFilter
+                            )
+                            val stats = TradeAccounting.computeStats(filteredPos, includedZones = setOf("A", "B", "C", "D"), openPositions = openCnt)
+                            val needRawBe = effCfg.slCushionR > 0.0 || effCfg.tpTrimR > 0.0 || effCfg.beOverrideMode != "NONE"
+                            if (needRawBe && script.visible) {
+                                val baseLegs = com.btcusdt.lab.engine.FiveEmaEngine.simulateLegs(
+                                    symHourly, arch, effCfg.copy(slCushionR = 0.0, tpTrimR = 0.0, beOverrideMode = "NONE")
+                                )
+                                val basePos = TradeAccounting.groupPositions(baseLegs).first
+                                _uiState.update { it.copy(activeRawFiveEmaPositions = basePos) }
+                            }
+                            changed = true
+                            val newName = "EMA${decoded.second.emaLength} ${decoded.first.symbol} ${decoded.second.shortTimeframeMinutes}/${decoded.second.buyTimeframeMinutes}m ${decoded.second.rewardRisk}R"
+                            withContext(Dispatchers.IO) { loader.saveActivePositionsCache(newName, positions) }
+                            val rawBaseCfg = decoded.second.copy(slCushionR = 0.0, tpTrimR = 0.0, beOverrideMode = "NONE")
+                            script.copy(
+                                subtitle = "${stats.closedPositions} trades • PF ${"%.2f".format(stats.profitFactor)}",
+                                pineCode = com.btcusdt.lab.engine.FiveEmaEngine.encodeConfigComment(decoded.first, rawBaseCfg) + "\n// 5 EMA Breakout ($newName)",
+                                positions = positions,
+                                openLegs = legs.filter { !it.isClosed },
+                                stats = stats
+                            )
+                        } else script
                     } else {
                         script
                     }
@@ -6032,16 +7054,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         strategyRunMessage = "Running $name via PineTS VM..."
                     )
                 }
+                val hasPineDecl = code.contains("strategy(") || code.contains("indicator(")
+                if (!hasPineDecl) {
+                    _uiState.update {
+                        it.copy(
+                            isRunningStrategy = false,
+                            strategyRunMessage = "Open this preset from its tab (5 EMA / Liq Sweep) to run.",
+                            snackbarMessage = "Open '$name' from its strategy tab to re-run."
+                        )
+                    }
+                    return
+                }
                 val vmCandles = st.displayCandles.ifEmpty { hourly }
                 val stepMin = st.activeTimeframe.minutes.coerceAtLeast(1)
-                val vmResult = pineTsEngine.runScript(
-                    code = code,
-                    candles = vmCandles,
-                    stepMinutes = stepMin,
-                    marketSymbol = st.activeSymbol.symbol,
-                    useMagnifier = st.barMagnifierEnabled
-                ) { p, msg ->
-                    _uiState.update { cur -> cur.copy(strategyRunProgress = p, strategyRunMessage = msg) }
+                val vmResult = try {
+                    pineTsEngine.runScript(
+                        code = code,
+                        candles = vmCandles,
+                        stepMinutes = stepMin,
+                        marketSymbol = st.activeSymbol.symbol,
+                        useMagnifier = st.barMagnifierEnabled
+                    ) { p, msg ->
+                        _uiState.update { cur -> cur.copy(strategyRunProgress = p, strategyRunMessage = msg) }
+                    }
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (err: Exception) {
+                    _uiState.update {
+                        it.copy(
+                            isRunningStrategy = false,
+                            strategyRunMessage = "Error: ${err.message}",
+                            snackbarMessage = "Script error: ${err.message ?: "Failed to run"}"
+                        )
+                    }
+                    return
                 }
                 val (pos, openCnt) = TradeAccounting.groupPositions(vmResult.rawLegs)
                 val stats = TradeAccounting.computeStats(
@@ -6130,6 +7176,76 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
+            suspend fun activateFiveEmaScript(
+                attId: String,
+                emaSym: MarketSymbol,
+                emaCfg: com.btcusdt.lab.model.FiveEmaConfig,
+                nameOverride: String? = null,
+                keepOthersVisible: Boolean = isToggleCombine
+            ) {
+                val label = nameOverride ?: "EMA${emaCfg.emaLength} ${emaSym.symbol} ${emaCfg.shortTimeframeMinutes}/${emaCfg.buyTimeframeMinutes}m ${emaCfg.rewardRisk}R"
+                _uiState.update {
+                    it.copy(
+                        isRunningStrategy = true,
+                        strategyRunProgress = 0.25f,
+                        strategyRunMessage = "Running $label..."
+                    )
+                }
+                val arch = ensurePackedMinuteWithTail(emaSym)
+                val symHourly = ensureHourlyForSymbol(emaSym, arch)
+                val curSt = _uiState.value
+                val effCfg = effectiveFiveEmaConfig(emaCfg, curSt)
+                val legs = withContext(Dispatchers.Default) {
+                    com.btcusdt.lab.engine.FiveEmaEngine.simulateLegs(symHourly, arch, effCfg)
+                }
+                val (pos, openCnt) = TradeAccounting.groupPositions(legs)
+                val filteredPos = applyAllPositionFilters(
+                    pos, curSt.excludeWeekends, curSt.timezoneMode,
+                    curSt.perfExcludedWeekdays, curSt.perfExcludedHours, curSt.perfSkipNewsDays, curSt.perfDirectionFilter
+                )
+                val stats = TradeAccounting.computeStats(filteredPos, includedZones = setOf("A", "B", "C", "D"), openPositions = openCnt)
+                val rawPineCfg = emaCfg.copy(slCushionR = 0.0, tpTrimR = 0.0, beOverrideMode = "NONE")
+                val pine = com.btcusdt.lab.engine.FiveEmaEngine.encodeConfigComment(emaSym, rawPineCfg) + "\n// 5 EMA Breakout ($label)"
+                val rawBase = if (effCfg.slCushionR > 0.0 || effCfg.tpTrimR > 0.0 || effCfg.beOverrideMode != "NONE") {
+                    val bLegs = withContext(Dispatchers.Default) {
+                        com.btcusdt.lab.engine.FiveEmaEngine.simulateLegs(symHourly, arch, effCfg.copy(slCushionR = 0.0, tpTrimR = 0.0, beOverrideMode = "NONE"))
+                    }
+                    TradeAccounting.groupPositions(bLegs).first
+                } else emptyList()
+                val newAtt = ChartScriptAttachment(
+                    id = attId,
+                    name = label,
+                    subtitle = "${stats.closedPositions} trades • PF ${"%.2f".format(stats.profitFactor)}",
+                    kind = "strategy",
+                    pineCode = pine,
+                    visible = true,
+                    showStats = true,
+                    showBoxes = false,
+                    isMatrixPreset = true,
+                    positions = pos,
+                    openLegs = legs.filter { !it.isClosed },
+                    stats = stats
+                )
+                val nextScripts = _uiState.value.chartScripts
+                    .filterNot { it.id == attId }
+                    .map { if (!keepOthersVisible && it.kind == "strategy") it.copy(visible = false) else it } + newAtt
+                withContext(Dispatchers.IO) { loader.saveActivePositionsCache(label, pos) }
+                syncStateFromVisibleScripts(nextScripts, _uiState.value, primaryScriptOverride = newAtt, resetZones = true)
+                _uiState.update {
+                    it.copy(
+                        activeSymbol = emaSym,
+                        fiveEmaSymbol = emaSym,
+                        fiveEmaConfig = effCfg,
+                        activeSimNativeFiveEma = true,
+                        activeRawFiveEmaPositions = rawBase,
+                        isRunningStrategy = false,
+                        strategyRunProgress = 1f,
+                        pinePlots = emptyList(),
+                        strategyRunMessage = "Active: $label (${pos.size} trades)"
+                    )
+                }
+            }
+
             when {
                 rawOption.startsWith("tpl:") -> {
                     val id = rawOption.removePrefix("tpl:")
@@ -6140,8 +7256,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val id = rawOption.removePrefix("chart:")
                     val target = _uiState.value.chartScripts.firstOrNull { it.id == id } ?: return@launch
                     val decodedLs = com.btcusdt.lab.engine.LiquiditySweepEngine.decodeConfigComment(target.pineCode)
+                    val decodedEma = com.btcusdt.lab.engine.FiveEmaEngine.decodeConfigComment(target.pineCode)
                     if (target.template != null) {
                         activateFourZoneTemplate(target.template)
+                    } else if (target.id.startsWith("five_ema_") || decodedEma != null) {
+                        val emaSym = decodedEma?.first ?: _uiState.value.fiveEmaSymbol
+                        val emaCfg = decodedEma?.second ?: _uiState.value.fiveEmaConfig
+                        activateFiveEmaScript(target.id, emaSym, emaCfg, target.name)
                     } else if (target.id.startsWith("liq_sweep_") || decodedLs != null) {
                         val lsSym = decodedLs?.first ?: when {
                             target.id.contains("NAS100") || target.name.contains("NAS100") -> MarketSymbol.NAS100
@@ -6182,8 +7303,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     val attId = existingAtt?.id ?: "custom_${saved.id}"
                     val decodedLs = com.btcusdt.lab.engine.LiquiditySweepEngine.decodeConfigComment(saved.code)
+                    val decodedEma = com.btcusdt.lab.engine.FiveEmaEngine.decodeConfigComment(saved.code)
                     val mParams = NoWickMatrixEngine.parsePresetParamsFromPine(saved.code)
-                    if (decodedLs != null) {
+                    if (decodedEma != null) {
+                        activateFiveEmaScript(attId, decodedEma.first, decodedEma.second, saved.name)
+                    } else if (decodedLs != null) {
                         activateLiquiditySweepScript(attId, decodedLs.first, decodedLs.second)
                     } else if (mParams.isNotEmpty()) {
                         activateMatrixScript(attId, saved.name, saved.code, mParams, saved.id)
@@ -6725,6 +7849,230 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         _uiState.update {
             it.copy(pendingExport = ExportRequest("no-wick-matrix-candidates.csv", "text/csv", sb.toString()))
+        }
+    }
+
+    fun saveCurrentComboStrategy(customName: String? = null) {
+        val st = _uiState.value
+        val activeScript = st.chartScripts.firstOrNull { it.kind == "strategy" && it.visible }
+            ?: st.chartScripts.firstOrNull { it.kind == "strategy" }
+        val baseFiltered = applyAllPositionFilters(
+            st.allPositions, st.excludeWeekends, st.timezoneMode,
+            st.perfExcludedWeekdays, st.perfExcludedHours, st.perfSkipNewsDays, st.perfDirectionFilter
+        )
+        val effApplied = if (st.activeSimNativeFiveEma) baseFiltered else {
+            val precApplied = TradeAccounting.applyPrecisionTuning(baseFiltered, st.hourlyCandles, st.perfSlCushionR, st.perfTpTrimR, minuteArchive = st.minuteArchive)
+            TradeAccounting.applyBeOverride(precApplied, st.hourlyCandles, st.beOverrideMode, st.beLockTriggerR, st.beLockProfitR, minuteArchive = st.minuteArchive)
+        }
+        val tunedStats = TradeAccounting.computeStats(
+            allPositions = effApplied,
+            includedZones = st.includedZones,
+            openPositions = st.openPositionsCount,
+            brokerEngineDrawdown = null
+        )
+        val baseName = activeScript?.name ?: st.activeRunLabel
+        val resolvedName = customName?.trim()?.takeIf { it.isNotBlank() }
+            ?: "$baseName (${st.activeSymbol.displayPair})"
+        val combo = com.btcusdt.lab.model.SavedComboStrategy(
+            id = "combo_${System.currentTimeMillis()}",
+            name = resolvedName,
+            baseScriptId = activeScript?.id.orEmpty(),
+            baseScriptName = baseName,
+            symbol = st.activeSymbol,
+            pineCode = activeScript?.pineCode.orEmpty(),
+            excludedWeekdays = st.perfExcludedWeekdays,
+            excludedHours = st.perfExcludedHours,
+            skipNewsDays = st.perfSkipNewsDays,
+            directionFilter = st.perfDirectionFilter,
+            slCushionR = st.perfSlCushionR,
+            tpTrimR = st.perfTpTrimR,
+            beOverrideMode = st.beOverrideMode,
+            beLockTriggerR = st.beLockTriggerR,
+            beLockProfitR = st.beLockProfitR,
+            includedZones = st.includedZones,
+            excludeWeekends = st.excludeWeekends,
+            netPnl = tunedStats.reportedNet,
+            winRate = tunedStats.winRate,
+            profitFactor = tunedStats.profitFactor,
+            maxDd = tunedStats.closedDrawdown,
+            tradesCount = tunedStats.closedPositions,
+            createdAtMs = System.currentTimeMillis()
+        )
+        val updated = listOf(combo) + st.savedComboStrategies
+        loader.saveComboStrategies(updated)
+        _uiState.update {
+            it.copy(
+                savedComboStrategies = updated,
+                snackbarMessage = "Saved combo '${combo.name}' to Saved Strategies",
+                peakEndSummary = com.btcusdt.lab.model.PeakEndSummary(
+                    title = "Combo Snapshot Saved",
+                    headlineMetric = "${if (combo.netPnl >= 0) "+" else ""}${"%.0f".format(combo.netPnl)} USDT • PF ${"%.2f".format(combo.profitFactor)}",
+                    badgeText = "SAVED COMBO",
+                    summaryLine = "'${combo.name}' saved with ${combo.tradesCount} closed trades (${"%.1f".format(combo.winRate)}% WR, DD \$${"%.0f".format(combo.maxDd)}).",
+                    disciplineNote = "Locked rules, precision tuning & BE behaviour stored together for 1-tap reload.",
+                    nextActionLabel = "Open Saved",
+                    nextDestination = WorkspaceDestination.SAVED_STRATEGIES,
+                    isPositive = combo.netPnl >= 0.0
+                )
+            )
+        }
+    }
+
+    fun applySavedComboStrategy(
+        combo: com.btcusdt.lab.model.SavedComboStrategy,
+        destination: WorkspaceDestination = WorkspaceDestination.STRATEGY_TESTER
+    ) {
+        loader.savePerfTuning(
+            RepoDataLoader.PerfTuningPrefs(
+                excludedWeekdays = combo.excludedWeekdays,
+                excludedHours = combo.excludedHours,
+                skipNewsDays = combo.skipNewsDays,
+                directionFilter = combo.directionFilter,
+                slCushionR = combo.slCushionR,
+                tpTrimR = combo.tpTrimR,
+                beMode = combo.beOverrideMode,
+                beLockTriggerR = combo.beLockTriggerR,
+                beLockProfitR = combo.beLockProfitR
+            )
+        )
+        if (_uiState.value.activeSymbol != combo.symbol) {
+            selectMarketSymbol(combo.symbol, openChartAfter = false)
+        }
+        val layersOn = _uiState.value.layers.copy(showTradeMarkers = true, showRiskRewardBoxes = true, showLabels = true)
+        loader.saveLayers(layersOn)
+        _uiState.update {
+            it.copy(
+                layers = layersOn,
+                perfExcludedWeekdays = combo.excludedWeekdays,
+                perfExcludedHours = combo.excludedHours,
+                perfSkipNewsDays = combo.skipNewsDays,
+                perfDirectionFilter = combo.directionFilter,
+                perfSlCushionR = combo.slCushionR,
+                perfTpTrimR = combo.tpTrimR,
+                beOverrideMode = combo.beOverrideMode,
+                beLockTriggerR = combo.beLockTriggerR,
+                beLockProfitR = combo.beLockProfitR,
+                includedZones = combo.includedZones,
+                excludeWeekends = combo.excludeWeekends,
+                destination = destination,
+                snackbarMessage = "Applied '${combo.name}'"
+            )
+        }
+        val decodedEma = com.btcusdt.lab.engine.FiveEmaEngine.decodeConfigComment(combo.pineCode)
+        val stNow = _uiState.value
+        val matchScript = stNow.chartScripts.firstOrNull {
+            it.id == combo.baseScriptId || it.name == combo.baseScriptName
+        }
+        if (decodedEma != null) {
+            val effComboCfg = decodedEma.second.copy(
+                slCushionR = combo.slCushionR,
+                tpTrimR = combo.tpTrimR,
+                beOverrideMode = combo.beOverrideMode,
+                beLockTriggerR = combo.beLockTriggerR,
+                beLockProfitR = combo.beLockProfitR
+            )
+            _uiState.update {
+                it.copy(fiveEmaSymbol = decodedEma.first, fiveEmaConfig = effComboCfg)
+            }
+            viewModelScope.launch {
+                val arch = ensurePackedMinuteWithTail(decodedEma.first)
+                val symHourly = ensureHourlyForSymbol(decodedEma.first, arch)
+                val legs = withContext(Dispatchers.Default) {
+                    com.btcusdt.lab.engine.FiveEmaEngine.simulateLegs(symHourly, arch, effComboCfg)
+                }
+                val (pos, openCnt) = TradeAccounting.groupPositions(legs)
+                val baseFiltered = applyAllPositionFilters(
+                    pos, combo.excludeWeekends, _uiState.value.timezoneMode,
+                    combo.excludedWeekdays, combo.excludedHours, combo.skipNewsDays, combo.directionFilter
+                )
+                val tunedStats = TradeAccounting.computeStats(baseFiltered, includedZones = combo.includedZones, openPositions = openCnt)
+                val rawBase = if (effComboCfg.slCushionR > 0.0 || effComboCfg.tpTrimR > 0.0 || effComboCfg.beOverrideMode != "NONE") {
+                    val bLegs = withContext(Dispatchers.Default) {
+                        com.btcusdt.lab.engine.FiveEmaEngine.simulateLegs(symHourly, arch, effComboCfg.copy(slCushionR = 0.0, tpTrimR = 0.0, beOverrideMode = "NONE"))
+                    }
+                    TradeAccounting.groupPositions(bLegs).first
+                } else emptyList()
+                val attId = matchScript?.id ?: combo.baseScriptId.ifBlank { "five_ema_${decodedEma.first.symbol}_${effComboCfg.hashCode()}" }
+                val label = combo.baseScriptName.ifBlank { "EMA${effComboCfg.emaLength} ${decodedEma.first.symbol} ${effComboCfg.shortTimeframeMinutes}/${effComboCfg.buyTimeframeMinutes}m ${effComboCfg.rewardRisk}R" }
+                val rawComboCfg = effComboCfg.copy(slCushionR = 0.0, tpTrimR = 0.0, beOverrideMode = "NONE")
+                val overlay = ChartScriptAttachment(
+                    id = attId,
+                    name = label,
+                    subtitle = "${tunedStats.closedPositions} trades • PF ${"%.2f".format(tunedStats.profitFactor)}",
+                    kind = "strategy",
+                    pineCode = com.btcusdt.lab.engine.FiveEmaEngine.encodeConfigComment(decodedEma.first, rawComboCfg) + "\n// 5 EMA Breakout ($label)",
+                    visible = true,
+                    showStats = true,
+                    showBoxes = false,
+                    isMatrixPreset = true,
+                    positions = pos,
+                    openLegs = legs.filter { !it.isClosed },
+                    stats = tunedStats
+                )
+                val newScripts = _uiState.value.chartScripts
+                    .filterNot { it.id == attId || it.name == label }
+                    .map { if (it.kind == "strategy") it.copy(visible = false) else it } + overlay
+                loader.saveChartScriptsState(newScripts)
+                withContext(Dispatchers.IO) { loader.saveActivePositionsCache(label, pos) }
+                val tfTarget = Timeframe.entries.firstOrNull { it.minutes == effComboCfg.shortTimeframeMinutes } ?: _uiState.value.activeTimeframe
+                val chartBars = if (arch != null && arch.size > 0) withContext(Dispatchers.Default) { buildDisplayFromPackedTail(arch, tfTarget.minutes, 10_000) } else _uiState.value.displayCandles
+                _uiState.update { cur ->
+                    cur.copy(
+                        activeSymbol = decodedEma.first,
+                        activeTimeframe = tfTarget,
+                        displayCandles = if (chartBars.isNotEmpty()) chartBars else cur.displayCandles,
+                        hourlyCandles = symHourly,
+                        activeRunLabel = label,
+                        isCustomMatrixApplied = true,
+                        activeSimNativeFiveEma = true,
+                        activeRawFiveEmaPositions = rawBase,
+                        allPositions = pos,
+                        openLegs = legs.filter { !it.isClosed },
+                        openPositionsCount = openCnt,
+                        stats = tunedStats,
+                        chartScripts = newScripts,
+                        latestNonce = cur.latestNonce + 1,
+                        destination = destination
+                    )
+                }
+            }
+            return
+        }
+        if (matchScript != null && !matchScript.visible) {
+            selectScriptForStatsAndChart("chart:${matchScript.id}")
+        }
+        val refreshed = _uiState.value
+        val baseFiltered = applyAllPositionFilters(
+            refreshed.allPositions, combo.excludeWeekends, refreshed.timezoneMode,
+            combo.excludedWeekdays, combo.excludedHours, combo.skipNewsDays, combo.directionFilter
+        )
+        val precApplied = TradeAccounting.applyPrecisionTuning(baseFiltered, refreshed.hourlyCandles, combo.slCushionR, combo.tpTrimR, minuteArchive = refreshed.minuteArchive)
+        val beApplied = TradeAccounting.applyBeOverride(precApplied, refreshed.hourlyCandles, combo.beOverrideMode, combo.beLockTriggerR, combo.beLockProfitR, minuteArchive = refreshed.minuteArchive)
+        val anyPerf = combo.excludedWeekdays.isNotEmpty() || combo.excludedHours.isNotEmpty() || combo.skipNewsDays ||
+            combo.directionFilter != "BOTH" || combo.slCushionR > 0.0 || combo.tpTrimR > 0.0 || combo.beOverrideMode != "NONE"
+        val newStats = TradeAccounting.computeStats(
+            allPositions = beApplied,
+            includedZones = combo.includedZones,
+            openPositions = refreshed.openPositionsCount,
+            brokerEngineDrawdown = if (combo.excludeWeekends || anyPerf) null else refreshed.brokerEngineDrawdown
+        )
+        _uiState.update {
+            it.copy(
+                stats = newStats,
+                destination = destination,
+                snackbarMessage = "Applied '${combo.name}'"
+            )
+        }
+    }
+
+    fun deleteSavedComboStrategy(id: String) {
+        val updated = _uiState.value.savedComboStrategies.filterNot { it.id == id }
+        loader.saveComboStrategies(updated)
+        _uiState.update {
+            it.copy(
+                savedComboStrategies = updated,
+                snackbarMessage = "Deleted saved combo"
+            )
         }
     }
 

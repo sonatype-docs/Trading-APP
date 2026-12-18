@@ -252,6 +252,7 @@ object LiquiditySweepEngine {
                     dayTrades++
                     if (net < -1e-6) dayLosses++
                 }
+                val isBeExit = isSl && breakEvenTriggered && abs(exitP - posEntry) <= 1e-6
                 tradeSeq++
                 val sideTag = if (posDir > 0) "L" else "S"
                 legs.add(
@@ -262,11 +263,11 @@ object LiquiditySweepEngine {
                         size = if (posDir > 0) posQty else -posQty,
                         exitMs = exitMs,
                         exitPrice = exitP,
-                        exitId = if (isSl) "SL" else "TP",
-                        exitComment = if (isSl) "SL" else "TP",
+                        exitId = if (isBeExit) "BE" else if (isSl) "SL" else "TP",
+                        exitComment = if (isBeExit) "BE" else if (isSl) "SL" else "TP",
                         brokerPnl = net,
-                        mfe = if (posDir > 0) max(0.0, posHigh - posEntry) else max(0.0, posEntry - posLow),
-                        mae = if (posDir > 0) max(0.0, posEntry - posLow) else max(0.0, posHigh - posEntry),
+                        mfe = (if (posDir > 0) max(0.0, posHigh - posEntry) else max(0.0, posEntry - posLow)) * posQty,
+                        mae = (if (posDir > 0) max(0.0, posEntry - posLow) else max(0.0, posHigh - posEntry)) * posQty,
                         highWhileOpen = posHigh,
                         lowWhileOpen = posLow,
                         slPrice = posSl,
@@ -284,11 +285,11 @@ object LiquiditySweepEngine {
 
             fun evalSubBar(subMs: Long, so: Double, sh: Double, sl: Double, sc: Double) {
                 if (posDir == 0 && setupPending && entryOrderSubmitted && isStopMode && !setupTarget.isNaN() && !setupTrigger.isNaN()) {
-                    // User Spread Rule:
-                    // LONG:  Entry = setupTrigger + spreadPts, SL = rawSL - spreadPts, TP = rawTP - spreadPts
-                    // SHORT: Entry = setupTrigger - spreadPts, SL = rawSL + spreadPts, TP = rawTP + spreadPts
-                    val effTrigger = if (pendingIsLong) setupTrigger + spreadPts else setupTrigger - spreadPts
-                    val effTp = if (pendingIsLong) setupTarget - spreadPts else setupTarget + spreadPts
+                    // 1x Spread Rule (Bid chart):
+                    // LONG:  Buy at Ask (setupTrigger + spreadPts), exit SL/TP at Bid (rawSL / rawTP)
+                    // SHORT: Sell at Bid (setupTrigger), exit SL/TP at Ask (rawSL + spreadPts / rawTP + spreadPts)
+                    val effTrigger = if (pendingIsLong) setupTrigger + spreadPts else setupTrigger
+                    val effTp = if (pendingIsLong) setupTarget else setupTarget + spreadPts
                     val triggered = if (pendingIsLong) sh >= effTrigger else sl <= effTrigger
                     if (triggered) {
                         val actualEntry = if (pendingIsLong) max(so, effTrigger) else min(so, effTrigger)
@@ -296,7 +297,7 @@ object LiquiditySweepEngine {
                         if (validTarget) {
                             val rawDist = abs(setupTarget - setupTrigger)
                             val actualStop = if (pendingIsLong) {
-                                (setupTrigger - rawDist / rr) - spreadPts
+                                setupTrigger - rawDist / rr
                             } else {
                                 (setupTrigger + rawDist / rr) + spreadPts
                             }
@@ -455,10 +456,10 @@ object LiquiditySweepEngine {
             if (setupPending && !entryOrderSubmitted && !pendingExpired && posDir == 0 && !isStopMode) {
                 if (pendingIsLong && c > setupTrigger + spreadPts) {
                     val actualEntry = c
-                    val effTp = setupTarget - spreadPts
+                    val effTp = setupTarget
                     if (actualEntry < effTp) {
                         val rawDist = abs(setupTarget - setupTrigger)
-                        val plannedStop = (setupTrigger - rawDist / rr) - spreadPts
+                        val plannedStop = setupTrigger - rawDist / rr
                         val qty = calcOrderQty(cfg, actualEntry, plannedStop)
                         if (qty > 0.0) {
                             posDir = 1
@@ -481,7 +482,7 @@ object LiquiditySweepEngine {
                     } else {
                         setupPending = false; setupTarget = Double.NaN; setupTrigger = Double.NaN; setupSignalBar = -1
                     }
-                } else if (!pendingIsLong && c < setupTrigger - spreadPts) {
+                } else if (!pendingIsLong && c < setupTrigger) {
                     val actualEntry = c
                     val effTp = setupTarget + spreadPts
                     if (actualEntry > effTp) {
@@ -713,7 +714,7 @@ object LiquiditySweepEngine {
                 val mid = (lo + hi) ushr 1
                 if (series.openMs[mid] >= sBound) { startIdx = mid; hi = mid - 1 } else lo = mid + 1
             }
-            lo = startIdx; hi = series.size - 1; var endIdx = series.size - 1
+            lo = startIdx; hi = series.size - 1; var endIdx = -1
             while (lo <= hi) {
                 val mid = (lo + hi) ushr 1
                 if (series.openMs[mid] <= eBound) { endIdx = mid; lo = mid + 1 } else hi = mid - 1
@@ -959,7 +960,7 @@ object LiquiditySweepEngine {
             sizingMode = o.optString("sizingMode", "Fixed quantity"),
             orderQuantity = o.optDouble("orderQty", 0.10),
             riskPerTrade = o.optDouble("riskPerTrade", 100.0),
-            quantityStep = o.optDouble("qtyStep", 1.0),
+            quantityStep = o.optDouble("qtyStep", 0.001),
             moveStopToBreakEven = o.optBoolean("moveBe", false),
             breakEvenTriggerR = o.optDouble("beR", 1.0),
             enableTrailingStop = o.optBoolean("enTrail", false),

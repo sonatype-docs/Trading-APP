@@ -13,6 +13,13 @@ val keystoreProps = Properties().apply {
 android {
     namespace = "com.btcusdt.lab"
     compileSdk = 36
+    ndkVersion = "29.0.14206865"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
 
     defaultConfig {
         applicationId = "com.aistudio.btcusdtlab.kxmzqr"
@@ -90,6 +97,9 @@ val copyRepoAssets by tasks.registering(Copy::class) {
     dependsOn(verifyFundingPipsAssets)
     into(file("build/generated/repoAssets"))
 
+    from(rootProject.file("reports/supertrend-mobile-shortlist.json")) {
+        into("data")
+    }
     from(rootProject.file("local-data/fundingpips-sim1-m1/packed")) {
         include("*.fpm1.gz", "manifest.json")
         into("data/mt5")

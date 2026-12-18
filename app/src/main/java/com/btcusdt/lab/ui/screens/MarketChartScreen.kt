@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,6 +52,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -302,6 +305,7 @@ fun MarketChartScreen(
     var manualMaxPrice by remember { mutableDoubleStateOf(65_000.0) }
     var initializedSize by remember { mutableIntStateOf(0) }
     var prevFirstCandleMs by remember { mutableLongStateOf(0L) }
+    var prevLastCandleMs by remember { mutableLongStateOf(0L) }
     var prevViewportTf by remember { mutableStateOf<Timeframe?>(null) }
     var prevViewportSym by remember { mutableStateOf<MarketSymbol?>(null) }
     var nowSecMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -379,22 +383,41 @@ fun MarketChartScreen(
     val mt5SnapshotRef = rememberUpdatedState(state.mt5Snapshot)
     val mt5ConfigRef = rememberUpdatedState(state.mt5Config)
 
-    val ema20 = remember(candles) { StrategySimulator.computeEmaSeries(candles, 20) }
-    val ema50 = remember(candles) { StrategySimulator.computeEmaSeries(candles, 50) }
-    val ema200 = remember(candles) { StrategySimulator.computeEmaSeries(candles, 200) }
+    val activeEmaLen = remember(state.chartScripts) {
+        state.chartScripts.firstOrNull { it.kind == "strategy" && it.visible }?.let { cs ->
+            com.btcusdt.lab.engine.FiveEmaEngine.decodeConfigComment(cs.pineCode)?.second?.emaLength
+                ?: Regex("""\bEMA\s*(\d+)\b|^\s*(\d+)\s*EMA\b""", RegexOption.IGNORE_CASE)
+                    .find(cs.name)
+                    ?.let { m -> (m.groupValues[1].ifEmpty { m.groupValues[2] }).toIntOrNull() }
+        }
+    }
+    val scriptEma = remember(candles, candles.size, candles.lastOrNull()?.close, state.activeTimeframe, state.activeSymbol, activeEmaLen) {
+        if (activeEmaLen != null) StrategySimulator.computeEmaSeries(candles, activeEmaLen) else DoubleArray(0)
+    }
+    val ema20 = remember(candles, state.activeTimeframe, state.activeSymbol, activeEmaLen) {
+        if (activeEmaLen == null) StrategySimulator.computeEmaSeries(candles, 20) else DoubleArray(0)
+    }
+    val ema50 = remember(candles, state.activeTimeframe, state.activeSymbol, activeEmaLen) {
+        if (activeEmaLen == null) StrategySimulator.computeEmaSeries(candles, 50) else DoubleArray(0)
+    }
+    val ema200 = remember(candles, state.activeTimeframe, state.activeSymbol, activeEmaLen) {
+        if (activeEmaLen == null) StrategySimulator.computeEmaSeries(candles, 200) else DoubleArray(0)
+    }
     val atrSeries = remember(candles, state.layers.atrLength, state.layers.showAtr) {
         if (!state.layers.showAtr || candles.isEmpty()) DoubleArray(0)
         else computeWilderAtrSeries(candles, state.layers.atrLength.coerceIn(1, 200))
     }
 
-    LaunchedEffect(candles.size, candles.firstOrNull()?.openTimeMs, state.activeTimeframe, state.activeSymbol) {
+    LaunchedEffect(candles.size, candles.firstOrNull()?.openTimeMs, candles.lastOrNull()?.openTimeMs, state.activeTimeframe, state.activeSymbol) {
         if (candles.isNotEmpty()) {
             val firstMs = candles.first().openTimeMs
+            val lastMs = candles.last().openTimeMs
             val contextChanged = prevViewportTf != state.activeTimeframe || prevViewportSym != state.activeSymbol
             if (initializedSize == 0 || contextChanged) {
                 prevViewportTf = state.activeTimeframe
                 prevViewportSym = state.activeSymbol
                 prevFirstCandleMs = firstMs
+                prevLastCandleMs = lastMs
                 initializedSize = candles.size
                 val (minB, maxB) = chartZoomBounds(candles.size)
                 visibleBars = 90f.coerceIn(minB, maxB)
@@ -409,9 +432,24 @@ fun MarketChartScreen(
                     rightBarFloat += prepended.toFloat()
                 }
                 prevFirstCandleMs = firstMs
+                prevLastCandleMs = lastMs
+                initializedSize = candles.size
+            } else if (!state.replayState.active && lastMs > prevLastCandleMs) {
+                val atRightEdge = rightBarFloat >= initializedSize - 3f
+                val delta = candles.size - initializedSize
+                if (atRightEdge) {
+                    if (firstMs > prevFirstCandleMs && delta == 0) {
+                        rightBarFloat = candles.size.toFloat() + 6f
+                    } else if (delta > 0) {
+                        rightBarFloat = (rightBarFloat + delta.toFloat()).coerceIn(visibleBars * 0.85f, candles.size + 100f)
+                    }
+                }
+                prevFirstCandleMs = firstMs
+                prevLastCandleMs = lastMs
                 initializedSize = candles.size
             } else if (abs(candles.size - initializedSize) > 150) {
                 prevFirstCandleMs = firstMs
+                prevLastCandleMs = lastMs
                 initializedSize = candles.size
             }
         }
@@ -695,23 +733,27 @@ fun MarketChartScreen(
                     val mt5LiveOk = state.mt5Snapshot.account != null && state.mt5Snapshot.error == null
                     val macOnline = autoSt != null && mt5LiveOk && hbAgeSec <= 90L
                     val hbHealthy = macOnline && autoSt?.lastError.isNullOrBlank()
+                    val istTodayStr = remember { java.time.Instant.now().atZone(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate().toString() }
+                    val isStoppedToday = autoSt?.pauseUntilIstDate == istTodayStr || state.mt5Snapshot.eaHud?.eaStoppedToday == true
+                    val isPausedAny = autoSt?.armed == false || isStoppedToday || state.mt5Snapshot.eaHud?.eaPaused == true
                     val newsActive = autoSt?.newsBlackoutActive == true
                     val hbColor = when {
                         autoSt == null -> lab.bearish
                         !hbHealthy -> lab.bearish
                         newsActive -> lab.tokyoPurple
-                        !autoSt.armed -> lab.warningAmber
+                        isPausedAny -> lab.warningAmber
                         else -> lab.bullish
                     }
                     val hbLabel = when {
                         autoSt == null -> "OFF"
                         !mt5LiveOk || !autoSt.lastError.isNullOrBlank() || hbAgeSec > 90L -> "ERR"
                         newsActive -> "NEWS"
-                        !autoSt.armed -> "PAUSED"
+                        autoSt.armed == false || state.mt5Snapshot.eaHud?.eaPaused == true -> "PAUSED"
+                        isStoppedToday -> "STOP DAY"
                         autoSt.parkedOrders.isNotEmpty() -> "WATCH ${autoSt.parkedOrders.size}P"
                         else -> "WATCH"
                     }
-                    val pulseAlpha = if (hbHealthy && autoSt?.armed == true) {
+                    val pulseAlpha = if (hbHealthy && !isPausedAny) {
                         val inf = rememberInfiniteTransition(label = "hb_pulse")
                         inf.animateFloat(
                             initialValue = 0.35f,
@@ -786,32 +828,32 @@ fun MarketChartScreen(
                     Spacer(Modifier.width(5.dp))
 
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
+                        shape = RoundedCornerShape(10.dp),
                         color = lab.panelElevated,
-                        border = BorderStroke(1.dp, lab.subtleBorder),
+                        border = BorderStroke(1.dp, lab.cardBorderSubtle),
                         modifier = Modifier
-                            .size(29.dp)
+                            .size(40.dp)
                             .clickable(onClick = onSyncLive)
                             .testTag("sync_live_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             if (state.isLiveSyncing) {
-                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = headerAccent)
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = headerAccent)
                             } else {
-                                Icon(Icons.Default.Refresh, contentDescription = "Sync live market data", tint = headerAccent, modifier = Modifier.size(15.dp))
+                                Icon(Icons.Default.Refresh, contentDescription = "Sync live market data", tint = headerAccent, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
 
-                    Spacer(Modifier.width(5.dp))
+                    Spacer(Modifier.width(4.dp))
 
                     // Fullscreen Mode (#expand)
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
+                        shape = RoundedCornerShape(10.dp),
                         color = lab.panelElevated,
-                        border = BorderStroke(1.dp, lab.subtleBorder),
+                        border = BorderStroke(1.dp, lab.cardBorderSubtle),
                         modifier = Modifier
-                            .size(29.dp)
+                            .size(40.dp)
                             .clickable(onClick = onToggleFullscreen)
                             .testTag("expand_fullscreen_button")
                     ) {
@@ -820,7 +862,7 @@ fun MarketChartScreen(
                                 imageVector = Icons.Default.Fullscreen,
                                 contentDescription = "Fullscreen chart",
                                 tint = headerAccent,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -1920,8 +1962,8 @@ fun MarketChartScreen(
                 }
 
                 // 6. Vela EMA 20 / 50 / 200 Trend Lines + Built-In Technical Indicator Overlays
-                if (layers.showEmas) {
-                    drawEmaLines(ema20, ema50, ema200, firstVis, lastVis, ::xForIndex, ::yForPrice, plotH)
+                if (layers.showEmas || activeEmaLen != null) {
+                    drawEmaLines(scriptEma, ema20, ema50, ema200, firstVis, lastVis, ::xForIndex, ::yForPrice, plotH)
                 }
 
                 val ind = state.computedIndicators
@@ -1948,6 +1990,19 @@ fun MarketChartScreen(
                         }
                     }
                     if (indCfg.showVwap) drawPriceSeriesLine(ind.vwap, Color(0xFFFFD54F), 1.8f)
+                    if (indCfg.showSma) drawPriceSeriesLine(ind.sma, Color(0xFFF472B6), 1.7f)
+                    if (indCfg.showCustomEmas && ind.customEmas.isNotEmpty()) {
+                        val emaColors = listOf(
+                            Color(0xFF38BDF8), // cyan-blue
+                            Color(0xFFF59E0B), // amber
+                            Color(0xFFA78BFA), // purple
+                            Color(0xFF34D399), // emerald
+                            Color(0xFFFB7185)  // rose
+                        )
+                        ind.customEmas.entries.sortedBy { it.key }.forEachIndexed { idx, (_, series) ->
+                            drawPriceSeriesLine(series, emaColors[idx % emaColors.size], 1.7f)
+                        }
+                    }
                     if (indCfg.showBollinger) {
                         drawPriceSeriesLine(ind.bbUpper, lab.accentCyan.copy(alpha = 0.78f), 1.2f)
                         drawPriceSeriesLine(ind.bbMid, lab.accentCyan.copy(alpha = 0.55f), 1.1f, dashed = true)
@@ -2174,8 +2229,11 @@ fun MarketChartScreen(
                             else -> true
                         }
                         if (!posZoneVisible) continue
-                        val xEntry = xForTime(pos.entryMs).coerceIn(0f, plotW)
-                        val xExit = xForTime(pos.exitMs).coerceIn(0f, plotW)
+                        val rawXEntry = xForTime(pos.entryMs)
+                        val rawXExit = xForTime(pos.exitMs)
+                        if (rawXEntry > plotW || rawXExit < 0f) continue
+                        val xEntry = rawXEntry.coerceIn(0f, plotW)
+                        val xExit = rawXExit.coerceIn(0f, plotW)
                         val yEntry = yForPrice(pos.entryPrice).coerceIn(0f, plotH)
                         val yExit = yForPrice(pos.exitPrice).coerceIn(0f, plotH)
 
@@ -2376,6 +2434,57 @@ fun MarketChartScreen(
                                     borderColor = tradeCol
                                 )
                             }
+                        }
+                    }
+
+                    // Draw any open unclosed strategy legs (entry -> latest bar) so live positions always show on chart
+                    if (candles.isNotEmpty() && state.openLegs.isNotEmpty()) {
+                        val tailMs = candles.last().openTimeMs + barStepMs * 3L
+                        for (openLeg in state.openLegs) {
+                            if (openLeg.id in planRrDrawnIds) continue
+                            val rawXEntry = xForTime(openLeg.entryMs)
+                            val rawXEnd = xForTime(tailMs)
+                            if (rawXEntry > plotW || rawXEnd < 0f) continue
+                            val xEntry = rawXEntry.coerceIn(0f, plotW)
+                            val xBoxEnd = max(rawXEnd.coerceAtMost(plotW), xEntry + max(barW * 2.2f, 10.dp.toPx())).coerceAtMost(plotW)
+                            val yEntry = yForPrice(openLeg.entryPrice).coerceIn(0f, plotH)
+                            val isBuySide = openLeg.size >= 0.0
+                            val entryCol = if (isBuySide) buyEntryCol else sellEntryCol
+                            val showOpenBox = (layers.showRiskRewardBoxes || state.isCustomMatrixApplied) && xBoxEnd > xEntry + 1f
+                            if (showOpenBox) {
+                                openLeg.slPrice?.takeIf { it > 0.0 }?.let { slLvl ->
+                                    val yStop = yForPrice(slLvl).coerceIn(0f, plotH)
+                                    val slTop = min(yEntry, yStop)
+                                    val slH = abs(yStop - yEntry).coerceAtLeast(2f)
+                                    drawRect(darkSlFill, Offset(xEntry, slTop), Size(xBoxEnd - xEntry, slH))
+                                    drawRect(slStroke.copy(alpha = 0.85f), Offset(xEntry, slTop), Size(xBoxEnd - xEntry, slH), style = Stroke(width = 1.4f))
+                                    drawLine(slStroke, Offset(xEntry, yStop), Offset(xBoxEnd, yStop), strokeWidth = 1.6f, pathEffect = dashEffect)
+                                }
+                                openLeg.tpPrice?.takeIf { it > 0.0 }?.let { tpLvl ->
+                                    val yTarget = yForPrice(tpLvl).coerceIn(0f, plotH)
+                                    val tpTop = min(yEntry, yTarget)
+                                    val tpH = abs(yTarget - yEntry).coerceAtLeast(2f)
+                                    drawRect(darkTpFill, Offset(xEntry, tpTop), Size(xBoxEnd - xEntry, tpH))
+                                    drawRect(tpStroke.copy(alpha = 0.85f), Offset(xEntry, tpTop), Size(xBoxEnd - xEntry, tpH), style = Stroke(width = 1.4f))
+                                    drawLine(tpStroke, Offset(xEntry, yTarget), Offset(xBoxEnd, yTarget), strokeWidth = 1.6f, pathEffect = dashEffect)
+                                }
+                                drawLine(entryCol, Offset(xEntry, yEntry), Offset(xBoxEnd, yEntry), strokeWidth = 2.2f)
+                            }
+                            val triHalf = 6.5.dp.toPx()
+                            val triPath = Path().apply {
+                                if (isBuySide) {
+                                    moveTo(xEntry, yEntry - triHalf)
+                                    lineTo(xEntry - triHalf * 0.85f, yEntry + triHalf * 0.75f)
+                                    lineTo(xEntry + triHalf * 0.85f, yEntry + triHalf * 0.75f)
+                                } else {
+                                    moveTo(xEntry, yEntry + triHalf)
+                                    lineTo(xEntry - triHalf * 0.85f, yEntry - triHalf * 0.75f)
+                                    lineTo(xEntry + triHalf * 0.85f, yEntry - triHalf * 0.75f)
+                                }
+                                close()
+                            }
+                            drawPath(triPath, color = entryCol)
+                            drawPath(triPath, color = Color.White, style = Stroke(width = 1.4f))
                         }
                     }
                 }
@@ -2704,13 +2813,13 @@ fun MarketChartScreen(
                                 val isVis = script.visible
                                 val isIndicator = script.kind == "indicator"
                                 val activeBorder = when {
-                                    !isVis -> lab.subtleBorder.copy(alpha = 0.35f)
-                                    script.isMatrixPreset -> lab.bullish.copy(alpha = 0.65f)
-                                    isIndicator -> lab.subtleBorder.copy(alpha = 0.65f)
-                                    else -> lab.accentCyan.copy(alpha = 0.65f)
+                                    !isVis -> lab.cardBorderSubtle
+                                    script.isMatrixPreset -> lab.bullish.copy(alpha = 0.28f)
+                                    isIndicator -> lab.cardBorderSubtle
+                                    else -> lab.accentCyan.copy(alpha = 0.28f)
                                 }
                                 Surface(
-                                    shape = RoundedCornerShape(6.dp),
+                                    shape = RoundedCornerShape(8.dp),
                                     color = if (isVis) lab.panelBg.copy(alpha = 0.88f) else lab.chartBg.copy(alpha = 0.56f),
                                     border = BorderStroke(1.dp, activeBorder),
                                     modifier = Modifier.testTag("chart_script_row_${script.id}")
@@ -2760,7 +2869,7 @@ fun MarketChartScreen(
                                             Box(
                                                 contentAlignment = Alignment.Center,
                                                 modifier = Modifier
-                                                    .size(24.dp)
+                                                    .size(36.dp)
                                                     .clickable { onToggleScriptVisibility(script.id) }
                                                     .testTag("chart_script_eye_${script.id}")
                                             ) {
@@ -2768,7 +2877,7 @@ fun MarketChartScreen(
                                                     imageVector = if (isVis) Icons.Default.Visibility else Icons.Default.VisibilityOff,
                                                     contentDescription = "Toggle ${script.name} visibility",
                                                     tint = if (isVis) lab.accentCyan else lab.textMuted,
-                                                    modifier = Modifier.size(14.dp)
+                                                    modifier = Modifier.size(16.dp)
                                                 )
                                             }
                                             // Stats badge toggle
@@ -2776,7 +2885,7 @@ fun MarketChartScreen(
                                                 Box(
                                                     contentAlignment = Alignment.Center,
                                                     modifier = Modifier
-                                                        .size(24.dp)
+                                                        .size(36.dp)
                                                         .clickable { onToggleScriptStats(script.id) }
                                                         .testTag("chart_script_stats_${script.id}")
                                                 ) {
@@ -2784,7 +2893,7 @@ fun MarketChartScreen(
                                                         imageVector = Icons.Default.BarChart,
                                                         contentDescription = "Toggle ${script.name} stats",
                                                         tint = if (script.showStats && isVis) lab.warningAmber else lab.textMuted,
-                                                        modifier = Modifier.size(14.dp)
+                                                        modifier = Modifier.size(16.dp)
                                                     )
                                                 }
                                             }
@@ -2792,7 +2901,7 @@ fun MarketChartScreen(
                                             Box(
                                                 contentAlignment = Alignment.Center,
                                                 modifier = Modifier
-                                                    .size(24.dp)
+                                                    .size(36.dp)
                                                     .clickable { onOpenScriptSettings(script.id) }
                                                     .testTag("chart_script_settings_${script.id}")
                                             ) {
@@ -2800,14 +2909,14 @@ fun MarketChartScreen(
                                                     imageVector = Icons.Default.Settings,
                                                     contentDescription = "Settings for ${script.name}",
                                                     tint = if (isVis) lab.textPrimary else lab.textMuted,
-                                                    modifier = Modifier.size(14.dp)
+                                                    modifier = Modifier.size(16.dp)
                                                 )
                                             }
                                             // X icon: removes the script completely from chart
                                             Box(
                                                 contentAlignment = Alignment.Center,
                                                 modifier = Modifier
-                                                    .size(24.dp)
+                                                    .size(36.dp)
                                                     .clickable { onRemoveChartScript(script.id) }
                                                     .testTag("chart_script_remove_${script.id}")
                                             ) {
@@ -2815,7 +2924,7 @@ fun MarketChartScreen(
                                                     imageVector = Icons.Default.Close,
                                                     contentDescription = "Remove ${script.name} from chart",
                                                     tint = lab.bearish.copy(alpha = if (isVis) 0.9f else 0.65f),
-                                                    modifier = Modifier.size(14.dp)
+                                                    modifier = Modifier.size(16.dp)
                                                 )
                                             }
                                         }
@@ -2965,65 +3074,96 @@ fun MarketChartScreen(
                         border = BorderStroke(1.dp, if (pos.reportedPnl >= 0) lab.bullish else lab.bearish)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back to Trades",
-                                tint = lab.accentCyan,
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(16.dp)
+                                    .size(36.dp)
                                     .clickable { onBackToTrades() }
-                            )
-                            Spacer(Modifier.width(6.dp))
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back to Trades",
+                                    tint = lab.accentCyan,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(4.dp))
                             Text(
                                 text = titleLabel,
                                 fontFamily = MonoFont,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 color = if (pos.reportedPnl >= 0) lab.bullish else lab.bearish,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
                             if (sortedForStep.size > 1) {
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "◀",
-                                    fontFamily = MonoFont,
-                                    fontSize = 12.sp,
-                                    color = lab.accentCyan,
+                                Spacer(Modifier.width(4.dp))
+                                Box(
+                                    contentAlignment = Alignment.Center,
                                     modifier = Modifier
+                                        .size(36.dp)
                                         .clickable { onStepFocusedTrade(-1) }
-                                        .padding(horizontal = 4.dp)
-                                )
+                                ) {
+                                    Text(
+                                        text = "◀",
+                                        fontFamily = MonoFont,
+                                        fontSize = 12.sp,
+                                        color = lab.accentCyan
+                                    )
+                                }
                                 Text(
                                     text = "${stepIdx + 1}/${sortedForStep.size}",
                                     fontFamily = MonoFont,
-                                    fontSize = 9.5.sp,
+                                    fontSize = 11.sp,
                                     color = lab.textSecondary
                                 )
-                                Text(
-                                    text = "▶",
-                                    fontFamily = MonoFont,
-                                    fontSize = 12.sp,
-                                    color = lab.accentCyan,
+                                Box(
+                                    contentAlignment = Alignment.Center,
                                     modifier = Modifier
+                                        .size(36.dp)
                                         .clickable { onStepFocusedTrade(1) }
-                                        .padding(horizontal = 4.dp)
-                                )
+                                ) {
+                                    Text(
+                                        text = "▶",
+                                        fontFamily = MonoFont,
+                                        fontSize = 12.sp,
+                                        color = lab.accentCyan
+                                    )
+                                }
                             }
                             Spacer(Modifier.width(4.dp))
-                            Icon(
-                                Icons.Default.Close,
-                                contentDescription = "Clear focused trade",
-                                tint = lab.textSecondary,
-                                modifier = Modifier.size(16.dp).clickable { onClearFocusedTrade() }
-                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clickable { onClearFocusedTrade() }
+                            ) {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = "Clear focused trade",
+                                    tint = lab.textSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                 }
+            }
+
+            // 3b. Extreme-Right Super-Compact 2-Column Live Rules & Day-Stats HUD (flush beside 64dp price axis, below Scripts row)
+            if (!state.isChartFullscreen) {
+                LiveRulesHudOverlay(
+                    state = state,
+                    candles = candles,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 56.dp, end = 65.dp)
+                )
             }
 
             // 4. Left-Edge Collapsible Vela Drawing Toolbar + Slim Expand Handle
@@ -3989,7 +4129,7 @@ fun MarketChartScreen(
                 }
                 Spacer(Modifier.height(14.dp))
                 Text("Vela Indicators & Drawings", style = MaterialTheme.typography.labelMedium, color = lab.textMuted)
-                LayerToggleRow("EMA 20 / 50 / 200 Trend Lines", Color(0xFF2962FF), l.showEmas) { v -> onUpdateLayers { it.copy(showEmas = v) } }
+                LayerToggleRow("EMA 3 / 20 / 50 / 200 Lines", Color(0xFF38BDF8), l.showEmas) { v -> onUpdateLayers { it.copy(showEmas = v) } }
                 LayerToggleRow("ATR (${l.atrLength}) Always-On Readout", lab.accentCyan, l.showAtr) { v -> onUpdateLayers { it.copy(showAtr = v) } }
                 if (l.showAtr) {
                     var atrDraft by remember(l.atrLength) { mutableStateOf(l.atrLength.toString()) }
@@ -4488,4 +4628,273 @@ private fun computeWilderAtrSeries(candles: List<Candle>, len: Int): DoubleArray
         out[i] = prevAtr
     }
     return out
+}
+
+@Composable
+private fun LiveRulesHudOverlay(
+    state: LabUiState,
+    candles: List<Candle>,
+    modifier: Modifier = Modifier
+) {
+    val lab = LocalLabColors.current
+    var hudExpanded by rememberSaveable { mutableStateOf(true) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(1000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+    val activeFiveEmaCfg = remember(state.chartScripts, state.fiveEmaConfig) {
+        state.chartScripts.firstOrNull { it.kind == "strategy" && it.visible }?.let {
+            com.btcusdt.lab.engine.FiveEmaEngine.decodeConfigComment(it.pineCode)?.second
+        } ?: state.fiveEmaConfig
+    }
+    val hud = remember(
+        candles.size,
+        candles.lastOrNull()?.close,
+        candles.lastOrNull()?.openTimeMs,
+        state.live5mCandles.lastOrNull()?.close,
+        state.live30mCandles.lastOrNull()?.close,
+        state.activeTimeframe,
+        activeFiveEmaCfg,
+        state.mt5Snapshot,
+        state.perfSlCushionR,
+        state.beLockTriggerR,
+        state.beLockProfitR,
+        nowMs
+    ) {
+        com.btcusdt.lab.engine.FiveEmaEngine.evaluateLiveRuleHud(
+            displayCandles = candles,
+            chartTfMinutes = state.activeTimeframe.minutes,
+            cfg = activeFiveEmaCfg,
+            snapshot = state.mt5Snapshot,
+            slCushionR = state.perfSlCushionR.takeIf { it > 0.0 } ?: 0.05,
+            beLockTrigR = state.beLockTriggerR.takeIf { it > 0.0 } ?: 2.0,
+            beLockProfitR = state.beLockProfitR.takeIf { it > 0.0 } ?: 1.50,
+            nowMs = nowMs,
+            candles5m = state.live5mCandles,
+            candles30m = state.live30mCandles
+        )
+    }
+
+    val totalDayNet = hud.realizedNetToday + hud.floatPnlToday
+    val netCol = if (totalDayNet >= 0.0) lab.bullish else lab.bearish
+    val winCol = when (hud.windowState) {
+        "ACTIVE" -> lab.bullish
+        "DAILY_CAP", "WEEKEND_SKIP" -> lab.bearish
+        else -> lab.warningAmber
+    }
+    val decided = hud.winsToday + hud.lossesToday
+    val wrPct = if (decided > 0) (hud.winsToday * 100.0) / decided else 0.0
+    val shortTimer = "%02d:%02d".format(hud.sSecsLeft / 60, hud.sSecsLeft % 60)
+    val buyTimer = "%02d:%02d".format(hud.bSecsLeft / 60, hud.bSecsLeft % 60)
+    val balStr = state.mt5Snapshot.account?.let { "\$${it.balance.toInt()}" } ?: "—"
+    val eqStr = state.mt5Snapshot.account?.let { "\$${it.equity.toInt()}" } ?: "—"
+    val liveRiskUsd = state.mt5AutoStatus?.runners?.firstOrNull { it.enabled }?.riskUsd
+        ?: state.mt5AutoStatus?.riskUsd
+        ?: activeFiveEmaCfg.riskPerTrade
+
+    fun badgeColor(ok: Boolean, waitFallback: Boolean = false) = when {
+        ok -> lab.bullish
+        waitFallback -> lab.warningAmber
+        else -> lab.bearish
+    }
+
+    val tightStyle = androidx.compose.ui.text.TextStyle(
+        fontFamily = MonoFont,
+        fontSize = 7.6.sp,
+        lineHeight = 9.sp,
+        platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+    )
+
+    @Composable
+    fun HudRow2(col1: String, col1Col: Color, col2: String, col2Col: Color) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(col1, style = tightStyle, color = col1Col, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(4.dp))
+            Text(col2, style = tightStyle.copy(fontWeight = FontWeight.SemiBold), color = col2Col, maxLines = 1)
+        }
+    }
+
+    val waitSummary = when {
+        hud.windowState == "PAUSED" || hud.eaPaused -> "PAUSED: EA + Mac Halted" to lab.warningAmber
+        hud.windowState == "STOPPED_TODAY" || hud.eaStoppedToday -> "STOPPED TODAY (00:00 IST)" to lab.warningAmber
+        hud.windowState == "WEEKEND_SKIP" -> "WAIT: Mon IST (Wknd)" to lab.bearish
+        hud.windowState == "DAILY_CAP" -> "WAIT: Next Day Cap (${hud.entriesToday}/${hud.maxEntries})" to lab.bearish
+        hud.posSummary != "NONE" -> "OPEN: ${"%+.2f".format(hud.posFloatR)}R ${hud.posSummary.take(14)}" to netCol
+        hud.orderSummary != "NONE" -> "FILL: ${hud.orderSummary.removePrefix("ARMED ").take(17)}" to lab.warningAmber
+        hud.sLiveNoTouch -> "WAIT: 5m S close ($shortTimer)" to lab.warningAmber
+        hud.bLiveNoTouch -> "WAIT: 30m B close ($buyTimer)" to lab.warningAmber
+        !hud.sNoTouch && !hud.bNoTouch -> "WAIT: 5m>EMA / 30m<EMA ($shortTimer)" to lab.textSecondary
+        hud.sNoTouch && (!hud.sAtrOk || !hud.sBodyOk) ->
+            "WAIT: 5mS ${if (!hud.sAtrOk) "ATR" else "Body"} ($shortTimer)" to lab.bearish
+        hud.bNoTouch && (!hud.bAtrOk || !hud.bBodyOk) ->
+            "WAIT: 30mB ${if (!hud.bAtrOk) "ATR" else "Body"} ($buyTimer)" to lab.bearish
+        else -> "ARMING: 5m:$shortTimer 30m:$buyTimer" to lab.accentCyan
+    }
+    val liveEmaRunner = if (hud.fromLiveEa) {
+        state.mt5AutoStatus?.runners?.firstOrNull { it.enabled && it.strategyType == "FIVE_EMA" }
+    } else null
+    val effMinAtr = liveEmaRunner?.minAtrMult ?: activeFiveEmaCfg.minAtrMult
+    val effMaxAtr = liveEmaRunner?.maxAtrMult ?: activeFiveEmaCfg.maxAtrMult
+    val effMinBody = liveEmaRunner?.minBodyPct ?: activeFiveEmaCfg.minBodyPct
+    val effMaxSpread = liveEmaRunner?.spreadPoints?.takeIf { it > 0.0 } ?: activeFiveEmaCfg.spreadPoints
+    val minAtrStr = if (effMinAtr > 0.0) "%.1f".format(effMinAtr) else "0"
+    val maxAtrStr = if (effMaxAtr > 0.0) "${"%.1f".format(effMaxAtr)}x" else "∞"
+    val minBodyInt = (effMinBody * 100.0).toInt()
+    val maxSpreadPtsCfg = effMaxSpread.coerceAtLeast(1.0)
+    val dayCapOk = hud.entriesToday < hud.maxEntries
+    val lossCapOk = hud.lossesToday < hud.maxLosses
+    val gapOk = hud.sNoTouch || hud.bNoTouch
+    val atrAnyOk = hud.sAtrOk || hud.bAtrOk
+    val bodyAnyOk = hud.sBodyOk || hud.bBodyOk
+    val liveArmedOk = hud.sLiveNoTouch || hud.bLiveNoTouch
+    val spreadOk = hud.liveSpreadPts <= maxSpreadPtsCfg * 1.5
+
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = lab.panelBg.copy(alpha = 0.92f),
+        border = BorderStroke(1.dp, lab.cardBorderSubtle),
+        modifier = modifier
+            .widthIn(max = 208.dp)
+            .clickable { hudExpanded = !hudExpanded }
+            .testTag("chart_live_rules_hud")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            // 1. Compact Header + Wait Status
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(winCol)
+                )
+                Text(
+                    text = if (hudExpanded) "111·${hud.windowState.take(6)} 5m:$shortTimer 30m:$buyTimer"
+                    else "${hud.entriesToday}/${hud.maxEntries}T ${hud.winsToday}W/${hud.lossesToday}L ${fmtUsd(totalDayNet)} $shortTimer",
+                    style = tightStyle.copy(fontSize = 8.sp, fontWeight = FontWeight.SemiBold),
+                    color = if (hudExpanded) lab.accentCyan else netCol,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Icon(
+                    imageVector = if (hudExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                    contentDescription = "Toggle Rules HUD",
+                    tint = lab.accentCyan,
+                    modifier = Modifier.size(11.dp)
+                )
+            }
+
+            if (hudExpanded) {
+                // Waiting For banner up top
+                Text(
+                    text = waitSummary.first,
+                    style = tightStyle.copy(fontSize = 7.6.sp, fontWeight = FontWeight.SemiBold),
+                    color = waitSummary.second,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(waitSummary.second.copy(alpha = 0.12f), RoundedCornerShape(3.dp))
+                        .padding(horizontal = 4.dp, vertical = 1.5.dp)
+                )
+
+                // SECTION 1: 2-Column Rules Table (Col 1 = Parameter (min-max range), Col 2 = Satisfied/Not)
+                HudRow2("PARAMETER (RANGE)", lab.accentCyan, "SATISFIED?", lab.accentCyan)
+                HudRow2(
+                    "Entries (0–${hud.maxEntries}/d)",
+                    lab.textMuted,
+                    "${if (dayCapOk) "✓" else "✗"} ${hud.entriesToday}/${hud.maxEntries}",
+                    badgeColor(dayCapOk)
+                )
+                HudRow2(
+                    "Losses (0–${hud.maxLosses}/d)",
+                    lab.textMuted,
+                    "${if (lossCapOk) "✓" else "✗"} ${hud.lossesToday}/${hud.maxLosses}",
+                    badgeColor(lossCapOk)
+                )
+                HudRow2(
+                    "EMA Gap (>0S|<0B)",
+                    lab.textMuted,
+                    "${if (gapOk) "✓" else "⏳"} ${"%+.0f".format(hud.sGapPts)}|${"%+.0f".format(hud.bGapPts)}",
+                    badgeColor(gapOk, true)
+                )
+                HudRow2(
+                    "ATR ($minAtrStr–$maxAtrStr)",
+                    lab.textMuted,
+                    "${if (atrAnyOk) "✓" else "✗"} ${"%.1f".format(hud.sAtrMult)}|${"%.1f".format(hud.bAtrMult)}x",
+                    badgeColor(atrAnyOk)
+                )
+                HudRow2(
+                    "Body ($minBodyInt–100%)",
+                    lab.textMuted,
+                    "${if (bodyAnyOk) "✓" else "✗"} ${"%.0f".format(hud.sBodyPct)}|${"%.0f".format(hud.bBodyPct)}%",
+                    badgeColor(bodyAnyOk)
+                )
+                HudRow2(
+                    "Live Bar (NoTouch)",
+                    lab.textMuted,
+                    "${if (liveArmedOk) "⏳" else "·"} ${if (hud.sLiveNoTouch) "5S" else if (hud.bLiveNoTouch) "30B" else "NONE"}",
+                    if (liveArmedOk) lab.warningAmber else lab.textMuted
+                )
+                HudRow2(
+                    "Spread (0–${maxSpreadPtsCfg.toInt()}pt)",
+                    lab.textMuted,
+                    "${if (spreadOk) "✓" else "✗"} ${"%.0f".format(hud.liveSpreadPts)}pt",
+                    badgeColor(spreadOk)
+                )
+
+                HorizontalDivider(color = lab.cardBorderSubtle)
+
+                // SECTION 2 (Below Section 1): Today IST Stats & Live Execution
+                HudRow2(
+                    "TODAY IST (W/L/B)",
+                    lab.accentCyan,
+                    "${hud.winsToday}/${hud.lossesToday}/${hud.beToday} (${if (decided > 0) "${"%.0f".format(wrPct)}%" else "—"})",
+                    if (wrPct >= 40) lab.bullish else lab.textPrimary
+                )
+                HudRow2(
+                    "Net P&L (Open)",
+                    lab.textMuted,
+                    "${fmtUsd(totalDayNet)} (Op ${hud.openToday})",
+                    netCol
+                )
+                HudRow2(
+                    "PF / Avg Trade",
+                    lab.textMuted,
+                    "${if (decided > 0) "%.1f".format(hud.dayPf) else "—"} / ${if (decided > 0) "${if (hud.dayAvgPnl >= 0) "+" else "-"}\$${kotlin.math.abs(hud.dayAvgPnl).toInt()}" else "—"}",
+                    if (hud.dayPf >= 1.0) lab.bullish else lab.textSecondary
+                )
+                HudRow2(
+                    "Bal / Eq (Strk)",
+                    lab.textMuted,
+                    "$balStr/$eqStr (S${if (hud.dayStreak > 0) "+${hud.dayStreak}" else hud.dayStreak})",
+                    if ((state.mt5Snapshot.account?.equity ?: 0.0) >= (state.mt5Snapshot.account?.balance ?: 0.0)) lab.bullish else lab.bearish
+                )
+                val bePolicyTag = when (state.beOverrideMode) {
+                    "PROFIT_LOCK" -> "Lk+${"%.1f".format(hud.lockProfitR)}@${"%.1f".format(hud.lockTrigR)}"
+                    "NO_BE" -> "NoBE"
+                    else -> "BE${activeFiveEmaCfg.breakEvenTriggerR}R"
+                }
+                HudRow2(
+                    "Exec / Policy",
+                    lab.textMuted,
+                    "R\$${liveRiskUsd.toInt()}·$bePolicyTag",
+                    lab.accentCyan
+                )
+            }
+        }
+    }
 }

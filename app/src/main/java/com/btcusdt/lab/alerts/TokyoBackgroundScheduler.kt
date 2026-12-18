@@ -512,11 +512,24 @@ object TokyoBackgroundScheduler {
             val archived = loader.loadCachedCandles("1h")
             val merged = loader.mergeCandles(archived, h1).takeLast(5_000)
             loader.saveCandlesBinary("1h", merged)
-            val lastPrice = m1.lastOrNull()?.close ?: merged.lastOrNull()?.close
+            val lastCandle = m1.lastOrNull()
+            val lastPrice = lastCandle?.close ?: merged.lastOrNull()?.close
             if (lastPrice != null) {
                 val drawings = loader.loadUserDrawings("BTCUSDT")
                 val snap = loader.loadTokyoSnapshot()
                 PriceTouchNotifier.checkPriceCrosses(appCtx, lastPrice, drawings, snap)
+                val customAlerts = loader.loadPriceAlerts("BTCUSDT")
+                if (customAlerts.isNotEmpty()) {
+                    val trig = PriceTouchNotifier.checkCustomPriceAlerts(
+                        appCtx, "BTCUSDT", lastPrice, customAlerts, lastCandle?.low, lastCandle?.high
+                    )
+                    if (trig.isNotEmpty()) {
+                        val trigIds = trig.map { it.id }.toSet()
+                        val remaining = customAlerts.filterNot { it.id in trigIds }
+                        loader.savePriceAlerts("BTCUSDT", remaining)
+                        runCatching { MetaApiClient().pushPriceAlertsToBridge(loader.loadMt5Config(), remaining) }
+                    }
+                }
             }
         }
         checkNoWickPossibilityBg(appCtx, loader)
@@ -727,11 +740,24 @@ class BackgroundCandleSyncJob : JobService() {
                     val archived = loader.loadCachedCandles("1h")
                     val merged = loader.mergeCandles(archived, h1).takeLast(5_000)
                     loader.saveCandlesBinary("1h", merged)
-                    val lastPrice = m1.lastOrNull()?.close ?: merged.lastOrNull()?.close
+                    val lastCandle = m1.lastOrNull()
+                    val lastPrice = lastCandle?.close ?: merged.lastOrNull()?.close
                     if (lastPrice != null) {
                         val drawings = loader.loadUserDrawings("BTCUSDT")
                         val snap = loader.loadTokyoSnapshot()
                         PriceTouchNotifier.checkPriceCrosses(applicationContext, lastPrice, drawings, snap)
+                        val customAlerts = loader.loadPriceAlerts("BTCUSDT")
+                        if (customAlerts.isNotEmpty()) {
+                            val trig = PriceTouchNotifier.checkCustomPriceAlerts(
+                                applicationContext, "BTCUSDT", lastPrice, customAlerts, lastCandle?.low, lastCandle?.high
+                            )
+                            if (trig.isNotEmpty()) {
+                                val trigIds = trig.map { it.id }.toSet()
+                                val remaining = customAlerts.filterNot { it.id in trigIds }
+                                loader.savePriceAlerts("BTCUSDT", remaining)
+                                runCatching { MetaApiClient().pushPriceAlertsToBridge(loader.loadMt5Config(), remaining) }
+                            }
+                        }
                     }
                 }
                 TokyoBackgroundScheduler.checkNoWickPossibilityBg(applicationContext, loader)

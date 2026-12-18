@@ -178,6 +178,7 @@ internal fun DrawScope.drawVelaWatermarkAndLogo(
 }
 
 internal fun DrawScope.drawEmaLines(
+    ema3: DoubleArray,
     ema20: DoubleArray,
     ema50: DoubleArray,
     ema200: DoubleArray,
@@ -206,6 +207,7 @@ internal fun DrawScope.drawEmaLines(
         }
         if (started) drawPath(path, color = color, style = Stroke(width = strokeWidth))
     }
+    plotArr(ema3, Color(0xFF38BDF8), 1.8f)
     plotArr(ema20, Color(0xFF2962FF), 1.6f)
     plotArr(ema50, Color(0xFFFF9800), 1.6f)
     plotArr(ema200, Color(0xFFAB47BC), 2.2f)
@@ -544,11 +546,13 @@ internal fun VelaDrawingToolbar(
                 ThemeMode.LIGHT -> Icons.Default.LightMode
                 ThemeMode.DARK_NAVY -> Icons.Default.DarkMode
                 ThemeMode.PURE_AMOLED -> Icons.Default.Contrast
+                ThemeMode.CATPPUCCIN_MOCHA -> Icons.Default.DarkMode
             }
             val themeTint = when (themeMode) {
                 ThemeMode.LIGHT -> Color(0xFFF59E0B)
                 ThemeMode.DARK_NAVY -> lab.accentCyan
                 ThemeMode.PURE_AMOLED -> Color(0xFF00F0FF)
+                ThemeMode.CATPPUCCIN_MOCHA -> Color(0xFFCBA6F7)
             }
             ToolButton(themeIcon, "Switch Theme", false, tintOverride = themeTint) { onToggleTheme() }
         }

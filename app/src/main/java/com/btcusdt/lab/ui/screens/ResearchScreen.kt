@@ -101,7 +101,7 @@ fun ResearchScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
-                    .padding(horizontal = 6.dp),
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onOpenDrawer, modifier = Modifier.size(48.dp)) {
@@ -128,7 +128,7 @@ fun ResearchScreen(
         ) {
             item {
                 DisclaimerBanner(
-                    text = "Interactive Kotlin four-zone laboratory (fixed $100 risk, same-bar BE rules, TradeAccounting conventions). Independent research — not TradingView-verified."
+                    text = "Kotlin 4-zone lab ($100 fixed risk, same-bar BE). Independent engine."
                 )
             }
 
@@ -142,7 +142,7 @@ fun ResearchScreen(
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Global Execution Rules", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
                         Text("Entry / Stop Buffer (points)", style = MaterialTheme.typography.labelSmall, color = lab.textMuted)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                             listOf(0.0, 10.0, 20.0, 30.0, 40.0).forEach { b ->
                                 SelectablePill(
                                     label = "${b.toInt()}pt",
@@ -153,8 +153,8 @@ fun ResearchScreen(
                         }
                         Text("Overnight Carry Exit Policy", style = MaterialTheme.typography.labelSmall, color = lab.textMuted)
                         FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             CarryPolicy.entries.forEach { cp ->
                                 SelectablePill(
@@ -209,7 +209,7 @@ fun ResearchScreen(
                         ) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null)
                             Spacer(Modifier.width(5.dp))
-                            Text("Run Variant", fontWeight = FontWeight.Bold)
+                            Text("Run Variant", fontWeight = FontWeight.SemiBold)
                         }
                         OutlinedButton(
                             onClick = onRunHeatmap,
@@ -287,7 +287,7 @@ fun ResearchScreen(
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.ShowChart, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(5.dp))
-                                Text("Open Variant on Market", fontWeight = FontWeight.Bold)
+                                Text("Open Variant on Market", fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -342,7 +342,7 @@ internal fun ZoneConfigAccordion(
         colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
         border = BorderStroke(1.dp, if (zone.enabled) accent.copy(alpha = 0.55f) else lab.subtleBorder)
     ) {
-        Column(modifier = Modifier.padding(11.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -354,14 +354,14 @@ internal fun ZoneConfigAccordion(
                     Text(
                         "Zone ${zone.zone} (${if (zone.isBuy) "BUY" else "SELL"})  •  ${zone.entryRatio}/${zone.stopRatio}/${zone.targetRatio}",
                         fontFamily = MonoFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
                         color = if (zone.enabled) accent else lab.textMuted
                     )
                     Text(
                         "BE ${if (zone.breakEvenR == 0.0) "Off" else "${zone.breakEvenR}R"} • Partial ${zone.partialPercent}% @ ${zone.partialR}R • MaxGap ${if (zone.maxGapPct == 0.0) "Off" else "${zone.maxGapPct}%"}",
                         fontFamily = MonoFont,
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         color = lab.textSecondary
                     )
                 }
@@ -376,7 +376,7 @@ internal fun ZoneConfigAccordion(
                 Column(modifier = Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     HorizontalDivider(color = lab.subtleBorder)
                     Text("Break-Even Trigger (R)", style = MaterialTheme.typography.labelSmall, color = lab.textMuted)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                         listOf(0.0, 1.0, 1.5, 2.0, 2.5).forEach { r ->
                             SelectablePill(
                                 label = if (r == 0.0) "Off" else "${r}R",
@@ -387,7 +387,7 @@ internal fun ZoneConfigAccordion(
                         }
                     }
                     Text("Partial Take-Profit (% at 1R)", style = MaterialTheme.typography.labelSmall, color = lab.textMuted)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                         listOf(0, 25, 50, 75).forEach { pct ->
                             SelectablePill(
                                 label = if (pct == 0) "Off" else "$pct%",
@@ -398,7 +398,7 @@ internal fun ZoneConfigAccordion(
                         }
                     }
                     Text("Pre-Trade Wide-Gap Filter (Skip if Gap > X%)", style = MaterialTheme.typography.labelSmall, color = lab.textMuted)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                         listOf(0.0, 1.0, 1.5, 2.0).forEach { g ->
                             SelectablePill(
                                 label = if (g == 0.0) "No Cap" else "<= ${g}%",
@@ -425,7 +425,7 @@ private fun StabilityHeatmapCard(hm: HeatmapData) {
         colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
         border = BorderStroke(1.dp, lab.subtleBorder)
     ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("2-Parameter Stability Heatmap", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
             Text("${hm.yParamName} (rows) × ${hm.xParamName} (columns) — Recent 2.5Y sweep", style = MaterialTheme.typography.labelSmall, color = lab.textSecondary)
             Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
@@ -434,14 +434,14 @@ private fun StabilityHeatmapCard(hm: HeatmapData) {
                         Box(modifier = Modifier.width(46.dp))
                         hm.xLabels.forEach { xl ->
                             Box(modifier = Modifier.width(66.dp), contentAlignment = Alignment.Center) {
-                                Text(xl, fontFamily = MonoFont, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = lab.textMuted)
+                                Text(xl, fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.textMuted)
                             }
                         }
                     }
                     hm.yLabels.forEach { yl ->
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(modifier = Modifier.width(46.dp)) {
-                                Text(yl, fontFamily = MonoFont, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = lab.textMuted)
+                                Text(yl, fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.textMuted)
                             }
                             hm.xLabels.forEach { xl ->
                                 val cell = hm.cells.firstOrNull { it.xLabel == xl && it.yLabel == yl }
@@ -454,20 +454,20 @@ private fun StabilityHeatmapCard(hm: HeatmapData) {
                                     modifier = Modifier.width(66.dp)
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 5.dp),
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
                                         Text(
                                             "${if (net >= 0) "+" else ""}${"%.0f".format(net)}",
                                             fontFamily = MonoFont,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
                                             color = lab.textPrimary
                                         )
                                         Text(
                                             "PF ${fmtRatio(cell?.profitFactor ?: 0.0)}",
                                             fontFamily = MonoFont,
-                                            fontSize = 8.5.sp,
+                                            fontSize = 11.sp,
                                             color = lab.textSecondary
                                         )
                                     }

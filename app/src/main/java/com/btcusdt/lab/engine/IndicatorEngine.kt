@@ -15,9 +15,18 @@ data class IndicatorSettings(
     val showAtrBands: Boolean = false,
     val showRsi: Boolean = false,
     val showMacd: Boolean = false,
-    val showStochastic: Boolean = false
+    val showStochastic: Boolean = false,
+    val showCustomEmas: Boolean = false,
+    val customEmaLengths: List<Int> = listOf(5, 20, 50, 200),
+    val showSma: Boolean = false,
+    val smaLength: Int = 20,
+    val bbLength: Int = 20,
+    val bbMult: Double = 2.0,
+    val rsiLength: Int = 14,
+    val supertrendPeriod: Int = 10,
+    val supertrendMult: Double = 3.0
 ) {
-    fun anyEnabled(): Boolean = showVwap || showBollinger || showSupertrend || showAtrBands || showRsi || showMacd || showStochastic
+    fun anyEnabled(): Boolean = showVwap || showBollinger || showSupertrend || showAtrBands || showRsi || showMacd || showStochastic || showCustomEmas || showSma
 }
 
 data class ComputedIndicators(
@@ -34,30 +43,35 @@ data class ComputedIndicators(
     val macdSignal: DoubleArray = DoubleArray(0),
     val macdHist: DoubleArray = DoubleArray(0),
     val stochK: DoubleArray = DoubleArray(0),
-    val stochD: DoubleArray = DoubleArray(0)
+    val stochD: DoubleArray = DoubleArray(0),
+    val customEmas: Map<Int, DoubleArray> = emptyMap(),
+    val sma: DoubleArray = DoubleArray(0)
 )
 
 /**
  * Vectorized TradingView-compatible Technical Indicator Suite:
- * Overlays: VWAP (UTC daily anchored), Bollinger Bands (20, 2.0), Supertrend (10, 3.0), ATR Bands (14, 1.5).
- * Oscillator Sub-Panes: RSI (14), MACD (12, 26, 9), Stochastic (14, 3, 3).
+ * Overlays: Custom EMAs, SMA, VWAP (UTC daily anchored), Bollinger Bands, Supertrend, ATR Bands.
+ * Oscillator Sub-Panes: RSI, MACD (12, 26, 9), Stochastic (14, 3, 3).
  */
 object IndicatorEngine {
 
     fun computeAll(candles: List<Candle>, settings: IndicatorSettings): ComputedIndicators {
         if (candles.isEmpty()) return ComputedIndicators()
-        val n = candles.size
         val needsAtr = settings.showSupertrend || settings.showAtrBands
-        val atr10 = if (settings.showSupertrend) computeAtr(candles, 10) else DoubleArray(0)
+        val atrSt = if (settings.showSupertrend) computeAtr(candles, settings.supertrendPeriod.coerceAtLeast(2)) else DoubleArray(0)
         val atr14 = if (settings.showAtrBands) computeAtr(candles, 14) else DoubleArray(0)
 
         val vwap = if (settings.showVwap) computeVwap(candles) else DoubleArray(0)
-        val (bbU, bbM, bbL) = if (settings.showBollinger) computeBollinger(candles, 20, 2.0) else Triple(DoubleArray(0), DoubleArray(0), DoubleArray(0))
-        val (st, stBull) = if (settings.showSupertrend) computeSupertrend(candles, atr10, 3.0) else Pair(DoubleArray(0), BooleanArray(0))
+        val (bbU, bbM, bbL) = if (settings.showBollinger) computeBollinger(candles, settings.bbLength.coerceAtLeast(2), settings.bbMult.coerceAtLeast(0.5)) else Triple(DoubleArray(0), DoubleArray(0), DoubleArray(0))
+        val (st, stBull) = if (settings.showSupertrend) computeSupertrend(candles, atrSt, settings.supertrendMult.coerceAtLeast(0.5)) else Pair(DoubleArray(0), BooleanArray(0))
         val (atrU, atrL) = if (settings.showAtrBands && needsAtr) computeAtrBands(candles, atr14, 1.5) else Pair(DoubleArray(0), DoubleArray(0))
-        val rsi = if (settings.showRsi) computeRsi(candles, 14) else DoubleArray(0)
+        val rsi = if (settings.showRsi) computeRsi(candles, settings.rsiLength.coerceAtLeast(2)) else DoubleArray(0)
         val (mLine, mSig, mHist) = if (settings.showMacd) computeMacd(candles, 12, 26, 9) else Triple(DoubleArray(0), DoubleArray(0), DoubleArray(0))
         val (sK, sD) = if (settings.showStochastic) computeStochastic(candles, 14, 3, 3) else Pair(DoubleArray(0), DoubleArray(0))
+        val customEmas = if (settings.showCustomEmas) {
+            settings.customEmaLengths.distinct().filter { it >= 2 }.associateWith { computeEma(candles, it) }
+        } else emptyMap()
+        val sma = if (settings.showSma) computeSma(candles, settings.smaLength.coerceAtLeast(2)) else DoubleArray(0)
 
         return ComputedIndicators(
             vwap = vwap,
@@ -73,8 +87,34 @@ object IndicatorEngine {
             macdSignal = mSig,
             macdHist = mHist,
             stochK = sK,
-            stochD = sD
+            stochD = sD,
+            customEmas = customEmas,
+            sma = sma
         )
+    }
+
+    private fun computeEma(candles: List<Candle>, period: Int): DoubleArray {
+        val out = DoubleArray(candles.size)
+        if (candles.isEmpty()) return out
+        val k = 2.0 / (period + 1.0)
+        var ema = candles[0].close
+        out[0] = ema
+        for (i in 1 until candles.size) {
+            ema = candles[i].close * k + ema * (1.0 - k)
+            out[i] = ema
+        }
+        return out
+    }
+
+    private fun computeSma(candles: List<Candle>, period: Int): DoubleArray {
+        val out = DoubleArray(candles.size) { Double.NaN }
+        var sum = 0.0
+        for (i in candles.indices) {
+            sum += candles[i].close
+            if (i >= period) sum -= candles[i - period].close
+            if (i >= period - 1) out[i] = sum / period
+        }
+        return out
     }
 
     private fun computeVwap(candles: List<Candle>): DoubleArray {

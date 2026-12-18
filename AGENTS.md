@@ -49,3 +49,9 @@ Preview locally. Publish only when requested in this local project. Preserve ori
 The user-selected active preset is now strategies/Tokyo-London-Four-Zone-Partial.pine, derived from P05. A takes 50% at 1R with exact lot-rounded remainder at original target; B BE is 1R; A/C/D BE remains 1.5R. The previous P05 source/run is preserved. research-pine.mjs generates research variants. four-zone-native.js supports the pinned selected source body plus the original P05. Keep native-versus-regular Pine parity tests when changing partial handling. Separate OCA groups protect partial and runner exits, and partial quantity plus runner quantity must equal original quantity exactly.
 
 User reporting rules live in dist/trade-accounting.mjs. Each pure BE leg reports zero P&L and is excluded from win rate. Group partials by original ID plus entry timestamp. Partial TP plus BE retains partial profits and counts one win, as explicitly confirmed by the user. Decisive partial+SL positions use combined net sign. Time exits are excluded from WR but retain their P&L. Neutral outcomes are skipped without breaking decisive streaks. Preserve brokerPnl and display actual broker cash net separately. All comparisons must use the same accounting convention. Previously generated optimizer/comparison artifacts retain legacy conventions until regenerated.
+
+## Unslop UI & Copy Standard
+- Write crisp, concrete UI copy. Strip AI-isms, filler adjectives (`seamless`, `robust`, `comprehensive`, `holistic`, `pivotal`, `paramount`, `cutting-edge`, `state-of-the-art`), hedging stacks, and multi-sentence card subtitles.
+- Keep technical terms, numbers, symbols, and error messages exact.
+- Pattern for status/descriptions: `[concrete observation]. [why or implication]. [what to do next].`
+- Avoid redundant disclaimer banners and verbose empty-state paragraphs; prefer one-line actionable text.

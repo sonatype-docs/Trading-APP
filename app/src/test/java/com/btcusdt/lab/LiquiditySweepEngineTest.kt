@@ -114,18 +114,18 @@ class LiquiditySweepEngineTest {
     }
 
     @Test
-    fun `short spread shifts entry minus spread and expands SL and raises TP by spread`() {
+    fun `short spread sells at bid and exits SL and TP at ask`() {
         val t0 = 1_700_000_000_000L
         val step = 15 * 60_000L
         // Bar 0: [10000, 10200]
         // Bar 1: sweeps high 10300 (>10200), low 10100 (>10000), closes inside (10150) -> raw Short @ 10100, raw TP = 10000, raw SL = 10200
-        // With spread=30: effTrigger = 10100 - 30 = 10070, effTP = 10000 + 30 = 10030, effSL = 10200 + 30 = 10230
-        // Bar 2: low hits 10050 <= 10070 -> fills Short @ 10070
+        // With 1x spread=30: effTrigger = 10100, effTP = 10000 + 30 = 10030, effSL = 10200 + 30 = 10230
+        // Bar 2: low hits 10050 <= 10100 -> fills Short @ 10100
         // Bar 3: low hits 10025 <= 10030 -> hits shifted TP @ 10030
         val bars = LiquiditySweepEngine.BarSeries(
             openMs = longArrayOf(t0, t0 + step, t0 + 2 * step, t0 + 3 * step, t0 + 4 * step),
-            open = doubleArrayOf(10100.0, 10120.0, 10090.0, 10060.0, 10040.0),
-            high = doubleArrayOf(10200.0, 10300.0, 10100.0, 10080.0, 10050.0),
+            open = doubleArrayOf(10100.0, 10120.0, 10110.0, 10060.0, 10040.0),
+            high = doubleArrayOf(10200.0, 10300.0, 10120.0, 10080.0, 10050.0),
             low = doubleArrayOf(10000.0, 10100.0, 10050.0, 10025.0, 10010.0),
             close = doubleArrayOf(10120.0, 10150.0, 10060.0, 10030.0, 10020.0)
         )
@@ -139,7 +139,7 @@ class LiquiditySweepEngineTest {
         )
         val legs = LiquiditySweepEngine.simulateOnSeries(bars, null, null, cfg)
         assertEquals(1, legs.size)
-        assertEquals(10070.0, legs[0].entryPrice, 1e-6)
+        assertEquals(10100.0, legs[0].entryPrice, 1e-6)
         assertEquals(10230.0, legs[0].slPrice ?: 0.0, 1e-6)
         assertEquals(10030.0, legs[0].tpPrice ?: 0.0, 1e-6)
         assertEquals("TP", legs[0].exitId)

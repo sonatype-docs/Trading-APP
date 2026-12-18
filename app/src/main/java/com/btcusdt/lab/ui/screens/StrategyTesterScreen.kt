@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
@@ -117,16 +118,21 @@ import com.btcusdt.lab.ui.components.fmtPct
 import com.btcusdt.lab.ui.components.fmtPrice
 import com.btcusdt.lab.ui.components.fmtRatio
 import com.btcusdt.lab.ui.components.fmtUsd
+import androidx.compose.foundation.layout.defaultMinSize
+import com.btcusdt.lab.ui.components.LabPrimaryButton
+import com.btcusdt.lab.ui.theme.LabSpacing
 import com.btcusdt.lab.ui.theme.LocalLabColors
 import com.btcusdt.lab.ui.theme.MonoFont
 
 private enum class TesterTab(val title: String) {
     OVERVIEW("Overview"),
     PERFORMANCE("Performance"),
+    BE_ANALYSER("BE Analyser"),
     ZONES("Zones"),
     HOUR_BUCKETS("Hour Buckets"),
     CALENDAR("Calendar"),
     TRADES("Trades"),
+    NATIVE_PRESETS("Presets 36×3"),
     PINE_EDITOR("Pine Editor")
 }
 
@@ -138,6 +144,8 @@ fun StrategyTesterScreen(
     onSetZones: (Set<String>) -> Unit,
     onToggleExcludeWeekends: () -> Unit = {},
     onUpdatePerfTuning: (Set<String>, Set<Int>, Boolean, String) -> Unit = { _, _, _, _ -> },
+    onUpdatePerfPrecision: (Double, Double) -> Unit = { _, _ -> },
+    onUpdateBeOverride: (String, Double, Double) -> Unit = { _, _, _ -> },
     onFocusTrade: (AccountedPosition) -> Unit,
     onFitAllTrades: () -> Unit = {},
     onExportCsv: () -> Unit,
@@ -165,7 +173,11 @@ fun StrategyTesterScreen(
     onSelectScriptDropdown: (String) -> Unit = {},
     onPushToAutoTrader: (riskUsd: Double, dryRun: Boolean, armed: Boolean) -> Unit = { _, _, _ -> },
     onSelectSymbol: (MarketSymbol) -> Unit = {},
-    onGeneratePineWithAi: (String) -> Unit = {}
+    onGeneratePineWithAi: (String) -> Unit = {},
+    onSelectTlNativePreset: (String) -> Unit = {},
+    onRunTlNativeMatrix: () -> Unit = {},
+    onApplyTlNativeRow: (String, MarketSymbol) -> Unit = { _, _ -> },
+    onSaveComboStrategy: (String?) -> Unit = {}
 ) {
     val lab = LocalLabColors.current
     val pagerState = rememberPagerState(initialPage = TesterTab.OVERVIEW.ordinal) { TesterTab.entries.size }
@@ -176,6 +188,49 @@ fun StrategyTesterScreen(
     var showPushDialog by remember { mutableStateOf(false) }
     var pushRiskText by remember { mutableStateOf("7.5") }
     var pushDryRun by remember { mutableStateOf(true) }
+    var showSaveComboDialog by remember { mutableStateOf(false) }
+    var comboNameInput by remember { mutableStateOf("") }
+
+    if (showSaveComboDialog) {
+        AlertDialog(
+            onDismissRequest = { showSaveComboDialog = false },
+            containerColor = lab.panelElevated,
+            title = { Text("Save Preset + Fine-Tuning Combo", color = lab.accentCyan, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Saves ${state.activeRunLabel} (${state.activeSymbol.displayPair}) with Weekdays, 2H IST, Precision (SL +${state.perfSlCushionR}R / TP -${state.perfTpTrimR}R), BE Mode (${state.beOverrideMode}), and Zones.",
+                        fontSize = 11.sp,
+                        color = lab.textSecondary
+                    )
+                    OutlinedTextField(
+                        value = comboNameInput,
+                        onValueChange = { comboNameInput = it },
+                        label = { Text("Combo Name (optional)") },
+                        placeholder = { Text("${state.activeRunLabel} (${state.activeSymbol.displayPair})") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSaveComboDialog = false
+                        onSaveComboStrategy(comboNameInput.ifBlank { null })
+                        comboNameInput = ""
+                    }
+                ) {
+                    Text("Save Combo")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveComboDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 
     if (showPushDialog) {
         val activeZonesText = state.includedZones.sorted().joinToString(", ").ifBlank { "None" }
@@ -202,7 +257,7 @@ fun StrategyTesterScreen(
                     Text(
                         "\$${"%.2f".format(parsedR)} on \$5K MT5 → \$${"%.2f".format(parsedR * 10)} on \$100K (10x copier)",
                         fontFamily = MonoFont,
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         color = lab.accentCyan
                     )
                     Row(
@@ -211,8 +266,8 @@ fun StrategyTesterScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Dry-Run Mode", style = MaterialTheme.typography.bodySmall, color = lab.textPrimary, fontWeight = FontWeight.Bold)
-                            Text(if (pushDryRun) "Paper alerts only (recommended)" else "LIVE MT5 orders!", fontSize = 10.sp, color = if (pushDryRun) lab.warningAmber else lab.bearish)
+                            Text("Dry-Run Mode", style = MaterialTheme.typography.bodySmall, color = lab.textPrimary, fontWeight = FontWeight.SemiBold)
+                            Text(if (pushDryRun) "Paper alerts only (recommended)" else "LIVE MT5 orders!", fontSize = 11.sp, color = if (pushDryRun) lab.warningAmber else lab.bearish)
                         }
                         Switch(checked = pushDryRun, onCheckedChange = { pushDryRun = it })
                     }
@@ -229,7 +284,7 @@ fun StrategyTesterScreen(
                         containerColor = if (pushDryRun) lab.warningAmber else lab.bullish,
                         contentColor = Color.Black
                     )
-                ) { Text(if (pushDryRun) "Push Dry-Run" else "Push & Arm LIVE", fontWeight = FontWeight.Bold) }
+                ) { Text(if (pushDryRun) "Push Dry-Run" else "Push & Arm LIVE", fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
                 TextButton(onClick = { showPushDialog = false }) { Text("Cancel", color = lab.textSecondary) }
@@ -248,7 +303,7 @@ fun StrategyTesterScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp)
-                    .padding(horizontal = 6.dp),
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onOpenDrawer, modifier = Modifier.size(48.dp)) {
@@ -259,10 +314,10 @@ fun StrategyTesterScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { showScriptMenu = true }
-                            .padding(vertical = 2.dp)
+                            .padding(vertical = 4.dp)
                             .testTag("strategy_script_dropdown_trigger")
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Strategy Tester", style = MaterialTheme.typography.titleMedium, color = lab.textPrimary)
                             if (state.wsConnected) {
                                 Surface(
@@ -272,11 +327,11 @@ fun StrategyTesterScreen(
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
                                     ) {
                                         Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(lab.bullish))
-                                        Text("LIVE", fontFamily = MonoFont, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = lab.bullish)
+                                        Text("LIVE", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.bullish)
                                     }
                                 }
                             }
@@ -308,16 +363,16 @@ fun StrategyTesterScreen(
                         Text(
                             "Tap name: Individual • ☑: Combine ($activeStratCount active)",
                             fontFamily = MonoFont,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = lab.accentCyan,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                         )
                         HorizontalDivider(color = lab.subtleBorder)
                         Text(
                             "Built-in Strategies",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = lab.textMuted,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                         )
@@ -326,10 +381,10 @@ fun StrategyTesterScreen(
                             val isCur = isCombinedChecked || (!state.isCustomMatrixApplied && state.activeCustomScriptId == null && state.selectedTemplate == tmpl && activeStratCount <= 1)
                             DropdownMenuItem(
                                 text = {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(tmpl.title, color = if (isCur) lab.accentCyan else lab.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                            Text(tmpl.subtitle, color = lab.textSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(tmpl.title, color = if (isCur) lab.accentCyan else lab.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                            Text(tmpl.subtitle, color = lab.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                         Checkbox(
                                             checked = isCur,
@@ -351,8 +406,8 @@ fun StrategyTesterScreen(
                             HorizontalDivider(color = lab.subtleBorder)
                             Text(
                                 "Bundled .pine Scripts",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 color = lab.textMuted,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                             )
@@ -361,8 +416,8 @@ fun StrategyTesterScreen(
                                 DropdownMenuItem(
                                     text = {
                                         Column {
-                                            Text(asset.title, color = if (isCurAsset) lab.accentCyan else lab.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text("${asset.fileName} • ${asset.version} • ${asset.lineCount} lines", color = lab.textSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(asset.title, color = if (isCurAsset) lab.accentCyan else lab.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("${asset.fileName} • ${asset.version} • ${asset.lineCount} lines", color = lab.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     },
                                     onClick = {
@@ -377,8 +432,8 @@ fun StrategyTesterScreen(
                             HorizontalDivider(color = lab.subtleBorder)
                             Text(
                                 "Applied & Saved Scripts",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 color = lab.textMuted,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                             )
@@ -386,11 +441,11 @@ fun StrategyTesterScreen(
                                 val isCur = cs.visible
                                 DropdownMenuItem(
                                     text = {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             Column(modifier = Modifier.weight(1f)) {
-                                                Text(cs.name, color = if (isCur) lab.bullish else lab.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(cs.name, color = if (isCur) lab.bullish else lab.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 val subStats = cs.stats?.let { "${fmtUsd(it.reportedNet)} • ${it.closedPositions} trd" } ?: cs.subtitle
-                                                Text(subStats, color = lab.textSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(subStats, color = lab.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                             Checkbox(
                                                 checked = isCur,
@@ -412,10 +467,10 @@ fun StrategyTesterScreen(
                                 val isCur = state.activeCustomScriptId == saved.id || state.activeRunLabel == saved.name
                                 DropdownMenuItem(
                                     text = {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             Column(modifier = Modifier.weight(1f)) {
-                                                Text(saved.name, color = if (isCur) lab.bullish else lab.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text(saved.subtitle, color = lab.textSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(saved.name, color = if (isCur) lab.bullish else lab.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(saved.subtitle, color = lab.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                             Checkbox(
                                                 checked = isCur,
@@ -440,23 +495,25 @@ fun StrategyTesterScreen(
                         color = lab.accentCyan.copy(alpha = 0.14f),
                         border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.45f)),
                         modifier = Modifier
-                            .padding(end = 6.dp)
+                            .padding(end = 8.dp)
                             .clickable { showSymbolMenu = true }
                             .testTag("strategy_symbol_dropdown")
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
                                 when (state.activeSymbol) {
                                     MarketSymbol.XAUUSD -> "XAU"
                                     MarketSymbol.NAS100 -> "NAS"
-                                    else -> "BTC"
+                                    MarketSymbol.US500 -> "S&P"
+                                    MarketSymbol.BTCUSDT -> "BTC"
+                                    MarketSymbol.XAGUSD -> "XAG"
                                 },
                                 fontFamily = MonoFont,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 color = lab.accentCyan
                             )
                             Icon(
@@ -479,8 +536,8 @@ fun StrategyTesterScreen(
                                     Text(
                                         "${sym.badgeIcon} ${sym.displayPair} (${sym.sourceLabel})",
                                         fontFamily = MonoFont,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
                                         color = if (isSel) lab.accentCyan else lab.textPrimary
                                     )
                                 },
@@ -503,16 +560,24 @@ fun StrategyTesterScreen(
                     Text(
                         "Push Live",
                         fontFamily = MonoFont,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = lab.bullish,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
+                }
+                IconButton(
+                    onClick = { showSaveComboDialog = true },
+                    modifier = Modifier
+                        .size(LabSpacing.minTap)
+                        .testTag("save_combo_header_button")
+                ) {
+                    Icon(Icons.Default.Bookmark, contentDescription = "Save Combo Strategy", tint = lab.accentCyan)
                 }
                 IconButton(
                     onClick = onExportCsv,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(LabSpacing.minTap)
                         .testTag("export_trades_csv_button")
                 ) {
                     Icon(Icons.Default.Download, contentDescription = "Export Trades CSV", tint = lab.accentCyan)
@@ -544,20 +609,56 @@ fun StrategyTesterScreen(
         }
         HorizontalDivider(color = lab.subtleBorder)
 
-        val tunedPositions = remember(
+        val tunedPositions by androidx.compose.runtime.produceState(
+            initialValue = TradeAccounting.filterByPerfTuning(
+                positions = state.allPositions,
+                excludedWeekdays = state.perfExcludedWeekdays,
+                excludedHours = state.perfExcludedHours,
+                skipNewsDays = state.perfSkipNewsDays,
+                directionFilter = state.perfDirectionFilter
+            ),
             state.allPositions,
+            state.hourlyCandles,
+            state.minuteArchive?.lastMs,
+            state.activeSimNativeFiveEma,
             state.perfExcludedWeekdays,
             state.perfExcludedHours,
             state.perfSkipNewsDays,
-            state.perfDirectionFilter
+            state.perfDirectionFilter,
+            state.perfSlCushionR,
+            state.perfTpTrimR,
+            state.beOverrideMode,
+            state.beLockTriggerR,
+            state.beLockProfitR
         ) {
-            TradeAccounting.filterByPerfTuning(
+            val perfFiltered = TradeAccounting.filterByPerfTuning(
                 positions = state.allPositions,
                 excludedWeekdays = state.perfExcludedWeekdays,
                 excludedHours = state.perfExcludedHours,
                 skipNewsDays = state.perfSkipNewsDays,
                 directionFilter = state.perfDirectionFilter
             )
+            value = if (state.activeSimNativeFiveEma || (state.perfSlCushionR <= 0.0 && state.perfTpTrimR <= 0.0 && state.beOverrideMode == "NONE")) {
+                perfFiltered
+            } else {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    val precApplied = TradeAccounting.applyPrecisionTuning(
+                        positions = perfFiltered,
+                        candles = state.hourlyCandles,
+                        slCushionR = state.perfSlCushionR,
+                        tpTrimR = state.perfTpTrimR,
+                        minuteArchive = state.minuteArchive
+                    )
+                    TradeAccounting.applyBeOverride(
+                        positions = precApplied,
+                        candles = state.hourlyCandles,
+                        mode = state.beOverrideMode,
+                        lockTriggerR = state.beLockTriggerR,
+                        lockProfitR = state.beLockProfitR,
+                        minuteArchive = state.minuteArchive
+                    )
+                }
+            }
         }
         val tunedState = remember(state, tunedPositions) {
             if (tunedPositions === state.allPositions) {
@@ -582,8 +683,17 @@ fun StrategyTesterScreen(
                 .fillMaxWidth()
         ) { page ->
             when (TesterTab.entries[page]) {
-                TesterTab.OVERVIEW -> OverviewTab(tunedState, onToggleZone, onSetZones, onToggleExcludeWeekends)
-                TesterTab.PERFORMANCE -> PerformanceTab(state, onFocusTrade, onUpdatePerfTuning)
+                TesterTab.OVERVIEW -> OverviewTab(
+                    state = tunedState,
+                    onToggleZone = onToggleZone,
+                    onSetZones = onSetZones,
+                    onToggleExcludeWeekends = onToggleExcludeWeekends,
+                    onSaveComboStrategy = onSaveComboStrategy,
+                    onUpdatePerfPrecision = onUpdatePerfPrecision,
+                    onUpdateBeOverride = onUpdateBeOverride
+                )
+                TesterTab.PERFORMANCE -> PerformanceTab(tunedState, onFocusTrade, onUpdatePerfTuning, onUpdatePerfPrecision)
+                TesterTab.BE_ANALYSER -> BeAnalyserTab(state, onUpdateBeOverride)
                 TesterTab.ZONES -> ZonesTab(tunedState, onToggleZone)
                 TesterTab.HOUR_BUCKETS -> HourBucketsTab(
                     state = tunedState,
@@ -594,6 +704,12 @@ fun StrategyTesterScreen(
                 )
                 TesterTab.CALENDAR -> CalendarMatrixTab(tunedState)
                 TesterTab.TRADES -> TradesTab(tunedState, onFocusTrade, onFitAllTrades, onExportCsv, onToggleTimezone)
+                TesterTab.NATIVE_PRESETS -> NativePresetsTab(
+                    state = state,
+                    onSelectTlNativePreset = onSelectTlNativePreset,
+                    onRunTlNativeMatrix = onRunTlNativeMatrix,
+                    onApplyTlNativeRow = onApplyTlNativeRow
+                )
                 TesterTab.PINE_EDITOR -> PineEditorTab(
                     state = state,
                     onSelectTemplate = onSelectTemplate,
@@ -617,28 +733,229 @@ fun StrategyTesterScreen(
                 )
             }
         }
+        HorizontalDivider(color = lab.cardBorderSubtle)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(lab.panelBg)
+                .padding(horizontal = LabSpacing.lg, vertical = LabSpacing.sm),
+            horizontalArrangement = Arrangement.spacedBy(LabSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            LabPrimaryButton(
+                text = "Push Live",
+                onClick = { showPushDialog = true },
+                containerColor = lab.bullish,
+                modifier = Modifier.weight(1.2f)
+            )
+            OutlinedButton(
+                onClick = { showSaveComboDialog = true },
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, lab.cardBorderSubtle),
+                modifier = Modifier.weight(1f).defaultMinSize(minHeight = LabSpacing.minTap)
+            ) {
+                Icon(Icons.Default.Bookmark, contentDescription = null, tint = lab.accentCyan, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(LabSpacing.xs))
+                Text("Save", style = MaterialTheme.typography.labelLarge, color = lab.accentCyan)
+            }
+            OutlinedButton(
+                onClick = onExportCsv,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, lab.cardBorderSubtle),
+                modifier = Modifier.weight(0.9f).defaultMinSize(minHeight = LabSpacing.minTap)
+            ) {
+                Icon(Icons.Default.Download, contentDescription = null, tint = lab.textBody, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(LabSpacing.xs))
+                Text("CSV", style = MaterialTheme.typography.labelLarge, color = lab.textBody)
+            }
+        }
     }
 }
 
+@Composable
+private fun NativePresetsTab(
+    state: LabUiState,
+    onSelectTlNativePreset: (String) -> Unit,
+    onRunTlNativeMatrix: () -> Unit,
+    onApplyTlNativeRow: (String, MarketSymbol) -> Unit
+) {
+    val lab = LocalLabColors.current
+    var showPresetMenu by remember { mutableStateOf(false) }
+    var symMatrixFilter by remember { mutableStateOf("ALL") }
+    val resolved = remember(state.tlNativePreset, state.activeSymbol) {
+        com.btcusdt.lab.engine.TlFibNativeEngine.resolvePreset(state.tlNativePreset, state.activeSymbol.symbol)
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        item {
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.55f))
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("TL Fib Native • Preset & Ticker Matrix", style = MaterialTheme.typography.titleSmall, color = lab.accentCyan)
+                    Text(
+                        "Active: ${state.activeSymbol.symbol} → ${resolved.resolvedPreset} (Trend ${if (resolved.trendFilter) "EMA ${resolved.trendEmaLen}" else "OFF"} • Days ${resolved.daysPattern})",
+                        fontFamily = MonoFont,
+                        fontSize = 11.sp,
+                        color = lab.textSecondary
+                    )
+                    Text(
+                        "Zones: A(${resolved.aOn}: ${resolved.aEntry}/${resolved.aStop}/${resolved.aTarget}) • B(${resolved.bOn}: ${resolved.bEntry}/${resolved.bStop}/${resolved.bTarget}) • C(${resolved.cOn}: ${resolved.cEntry}/${resolved.cStop}/${resolved.cTarget})",
+                        fontFamily = MonoFont,
+                        fontSize = 11.sp,
+                        color = lab.textMuted
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            OutlinedButton(onClick = { showPresetMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                                Text(state.tlNativePreset, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            DropdownMenu(expanded = showPresetMenu, onDismissRequest = { showPresetMenu = false }) {
+                                com.btcusdt.lab.engine.TlFibNativeEngine.RESEARCH_PRESETS.forEach { presetOpt ->
+                                    DropdownMenuItem(
+                                        text = { Text(presetOpt, fontSize = 13.sp) },
+                                        onClick = {
+                                            showPresetMenu = false
+                                            onSelectTlNativePreset(presetOpt)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        Button(
+                            onClick = onRunTlNativeMatrix,
+                            enabled = !state.isRunningTlNativeMatrix,
+                            colors = ButtonDefaults.buttonColors(containerColor = lab.accentCyan, contentColor = lab.chartBg)
+                        ) {
+                            Text(if (state.isRunningTlNativeMatrix) "Scanning…" else "Scan All 36×3", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    if (state.isRunningTlNativeMatrix) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        }
+
+        if (state.tlNativeMatrixRows.isNotEmpty()) {
+            item {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("ALL", "BTCUSDT", "XAUUSD", "NAS100").forEach { fSym ->
+                        SelectablePill(
+                            label = if (fSym == "ALL") "All Tickers (${state.tlNativeMatrixRows.size})" else fSym.removeSuffix("USDT"),
+                            selected = symMatrixFilter == fSym,
+                            onClick = { symMatrixFilter = fSym }
+                        )
+                    }
+                }
+            }
+            val rows = state.tlNativeMatrixRows.filter { symMatrixFilter == "ALL" || it.symbol == symMatrixFilter }
+            items(rows, key = { "${it.symbol}_${it.preset}" }) { row ->
+                val symEnum = when (row.symbol) {
+                    "XAUUSD" -> MarketSymbol.XAUUSD
+                    "NAS100" -> MarketSymbol.NAS100
+                    else -> MarketSymbol.BTCUSDT
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = lab.panelElevated,
+                    border = BorderStroke(1.dp, if (row.netPnl > 0) lab.bullish.copy(alpha = 0.35f) else lab.subtleBorder),
+                    modifier = Modifier.fillMaxWidth().clickable { onApplyTlNativeRow(row.preset, symEnum) }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("${row.symbol.removeSuffix("USDT")} • ${row.preset}", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${row.trades}T • WR ${fmtPct(row.winRate, 1)} • PF ${fmtRatio(row.profitFactor)} • DD ${fmtUsd(-row.maxDrawdown)}", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
+                        }
+                        Text(fmtUsd(row.netPnl), fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (row.netPnl >= 0) lab.bullish else lab.bearish)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OverviewTab(
     state: LabUiState,
     onToggleZone: (String) -> Unit,
     onSetZones: (Set<String>) -> Unit,
-    onToggleExcludeWeekends: () -> Unit
+    onToggleExcludeWeekends: () -> Unit,
+    onSaveComboStrategy: (String?) -> Unit = {},
+    onUpdatePerfPrecision: (Double, Double) -> Unit = { _, _ -> },
+    onUpdateBeOverride: (String, Double, Double) -> Unit = { _, _, _ -> }
 ) {
     val lab = LocalLabColors.current
     val stats = state.stats ?: return
+    var showSaveComboDialog by remember { mutableStateOf(false) }
+    var comboNameInput by remember { mutableStateOf("") }
+
+    if (showSaveComboDialog) {
+        AlertDialog(
+            onDismissRequest = { showSaveComboDialog = false },
+            containerColor = lab.panelElevated,
+            title = { Text("Save Preset + Fine-Tuning Combo", color = lab.accentCyan, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Saves ${state.activeRunLabel} (${state.activeSymbol.displayPair}) with Weekdays, 2H IST, Precision (SL +${state.perfSlCushionR}R / TP -${state.perfTpTrimR}R), BE Mode (${state.beOverrideMode}), and Zones.",
+                        fontSize = 11.sp,
+                        color = lab.textSecondary
+                    )
+                    OutlinedTextField(
+                        value = comboNameInput,
+                        onValueChange = { comboNameInput = it },
+                        label = { Text("Combo Name (optional)") },
+                        placeholder = { Text("${state.activeRunLabel} (${state.activeSymbol.displayPair})") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSaveComboDialog = false
+                        onSaveComboStrategy(comboNameInput.ifBlank { null })
+                        comboNameInput = ""
+                    }
+                ) {
+                    Text("Save Combo")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveComboDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        item {
-            DisclaimerBanner(
-                text = "Reporting convention: BE portions = $0, partial TP+BE = 1 win, WR excludes pure BE & timed exits (${stats.wins}/${stats.decisiveCount}). Broker Cash Net shown separately. Independent engine — not TradingView-verified."
-            )
+        val nativeRun = state.chartScripts.lastOrNull {
+            it.visible && (it.id.startsWith("silver_chart_") || it.id.startsWith("st_chart_"))
+        }?.stats
+        if (nativeRun != null && nativeRun.closedPositions != stats.closedPositions) {
+            item {
+                DisclaimerBanner(
+                    text = "Strategy filters show ${stats.closedPositions} of ${nativeRun.closedPositions} preset trades. The matrix shows the full preset before Strategy filters."
+                )
+            }
         }
 
         // Feature #8: Rolling 30D / 90D Edge Decay Early-Warning Badge
@@ -663,7 +980,7 @@ private fun OverviewTab(
                     colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
                     border = BorderStroke(1.dp, edgeCol.copy(alpha = 0.45f))
                 ) {
-                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth().clickable { expandEdge = !expandEdge },
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -672,12 +989,12 @@ private fun OverviewTab(
                             Text(
                                 "Edge Health: ${edgeReport.summary}",
                                 fontFamily = MonoFont,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 color = edgeCol,
                                 modifier = Modifier.weight(1f)
                             )
-                            Text(if (expandEdge) "Hide" else "30D/90D", fontSize = 10.sp, color = lab.accentCyan)
+                            Text(if (expandEdge) "Hide" else "30D/90D", fontSize = 11.sp, color = lab.accentCyan)
                         }
                         if (expandEdge) {
                             MetricKeyValueRow("30D (${edgeReport.rolling30dTrades}T)", "WR ${fmtPct(edgeReport.rolling30dWr)} • PF ${fmtRatio(edgeReport.rolling30dPf)}")
@@ -689,53 +1006,7 @@ private fun OverviewTab(
             }
         }
 
-        // Feature #8: Rolling 30D / 90D Edge Decay Early-Warning Badge
-        if (state.allPositions.isNotEmpty()) {
-            item {
-                val edge = remember(state.allPositions, state.includedZones, state.activeRunLabel) {
-                    TradeAccounting.computeEdgeDecayReport(
-                        strategyName = state.activeRunLabel.ifBlank { "Active Strategy" },
-                        positions = state.allPositions,
-                        includedZones = state.includedZones
-                    )
-                }
-                var showEdgeTable by remember { mutableStateOf(false) }
-                val edgeCol = when (edge.status) {
-                    com.btcusdt.lab.model.EdgeHealthStatus.HEALTHY -> lab.bullish
-                    com.btcusdt.lab.model.EdgeHealthStatus.WATCH -> lab.warningAmber
-                    com.btcusdt.lab.model.EdgeHealthStatus.DECAY_WARNING -> lab.bearish
-                    com.btcusdt.lab.model.EdgeHealthStatus.INSUFFICIENT_DATA -> lab.textSecondary
-                }
-                Card(
-                    shape = RoundedCornerShape(10.dp),
-                    colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
-                    border = BorderStroke(1.dp, edgeCol.copy(alpha = 0.55f))
-                ) {
-                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { showEdgeTable = !showEdgeTable },
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                "Edge Health: ${edge.summary}",
-                                fontFamily = MonoFont,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = edgeCol,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(if (showEdgeTable) "Hide" else "30D/90D", fontSize = 10.sp, color = lab.accentCyan)
-                        }
-                        if (showEdgeTable) {
-                            MetricKeyValueRow("30D (${edge.rolling30dTrades}T)", "WR ${fmtPct(edge.rolling30dWr)} • PF ${fmtRatio(edge.rolling30dPf)}")
-                            MetricKeyValueRow("90D (${edge.rolling90dTrades}T)", "WR ${fmtPct(edge.rolling90dWr)} • PF ${fmtRatio(edge.rolling90dPf)}")
-                            MetricKeyValueRow("5Y Baseline", "WR ${fmtPct(edge.baseline5yWr)} • PF ${fmtRatio(edge.baseline5yPf)}")
-                        }
-                    }
-                }
-            }
-        }
+        // Feature #8: Rolling 30D / 90D Edge Decay Early-Warning Badge (single instance)
 
         if (state.isRunningStrategy) {
             item {
@@ -746,7 +1017,7 @@ private fun OverviewTab(
                 ) {
                     Column(
                         modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -763,7 +1034,7 @@ private fun OverviewTab(
                                 "${(state.strategyRunProgress * 100).toInt()}%",
                                 fontFamily = MonoFont,
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = lab.accentCyan
                             )
                         }
@@ -789,7 +1060,7 @@ private fun OverviewTab(
                     colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
                     border = BorderStroke(1.dp, lab.subtleBorder)
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -810,7 +1081,7 @@ private fun OverviewTab(
                                     color = lab.accentCyan,
                                     modifier = Modifier
                                         .clickable { onSetZones(setOf("A", "B", "C", "D")) }
-                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                        .padding(horizontal = 4.dp, vertical = 4.dp)
                                         .testTag("zone_filter_all")
                                 )
                                 Text(
@@ -820,7 +1091,7 @@ private fun OverviewTab(
                                     color = lab.textSecondary,
                                     modifier = Modifier
                                         .clickable { onSetZones(emptySet()) }
-                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                        .padding(horizontal = 4.dp, vertical = 4.dp)
                                         .testTag("zone_filter_none")
                                 )
                             }
@@ -828,7 +1099,7 @@ private fun OverviewTab(
                         Spacer(Modifier.height(6.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             listOf("A", "B", "C", "D").forEach { z ->
                                 val isBuy = z == "A" || z == "B"
@@ -850,42 +1121,76 @@ private fun OverviewTab(
                     color = lab.panelElevated,
                     border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.4f))
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "Selected Script Scope",
-                                fontSize = 10.sp,
-                                color = lab.textMuted,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                state.activeRunLabel,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = lab.accentCyan,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Selected Script Scope",
+                                    fontSize = 11.sp,
+                                    color = lab.textMuted,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    state.activeRunLabel,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = lab.accentCyan,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SelectablePill(
+                                    label = "Save Combo",
+                                    selected = true,
+                                    onClick = { showSaveComboDialog = true },
+                                    accentColor = lab.accentCyan
+                                )
+                            }
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SelectablePill(
-                                label = if (state.excludeWeekends) "No Sat/Sun: ON" else "No Sat/Sun: OFF",
-                                selected = state.excludeWeekends,
-                                onClick = onToggleExcludeWeekends,
-                                accentColor = lab.warningAmber
-                            )
-                            Text(
-                                "${stats.closedPositions} trades",
-                                fontFamily = MonoFont,
-                                fontSize = 11.sp,
-                                color = lab.bullish,
-                                fontWeight = FontWeight.Bold
-                            )
+                        val hasPrecision = state.perfSlCushionR > 0.0 || state.perfTpTrimR > 0.0
+                        val hasBeOverride = state.beOverrideMode != "NONE"
+                        if (hasPrecision || hasBeOverride) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (state.perfSlCushionR > 0.0) {
+                                    SelectablePill(
+                                        label = "SL +${"%.2f".format(state.perfSlCushionR)}R ✕",
+                                        selected = true,
+                                        accentColor = lab.accentCyan,
+                                        onClick = { onUpdatePerfPrecision(0.0, state.perfTpTrimR) }
+                                    )
+                                }
+                                if (state.perfTpTrimR > 0.0) {
+                                    SelectablePill(
+                                        label = "TP -${"%.2f".format(state.perfTpTrimR)}R ✕",
+                                        selected = true,
+                                        accentColor = lab.warningAmber,
+                                        onClick = { onUpdatePerfPrecision(state.perfSlCushionR, 0.0) }
+                                    )
+                                }
+                                if (hasBeOverride) {
+                                    val beLbl = if (state.beOverrideMode == "PROFIT_LOCK") {
+                                        "Lock +${"%.2f".format(state.beLockProfitR)}R@${"%.1f".format(state.beLockTriggerR)}R ✕"
+                                    } else "No-BE ✕"
+                                    SelectablePill(
+                                        label = beLbl,
+                                        selected = true,
+                                        accentColor = if (state.beOverrideMode == "PROFIT_LOCK") lab.bullish else lab.warningAmber,
+                                        onClick = { onUpdateBeOverride("NONE", state.beLockTriggerR, state.beLockProfitR) }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -964,7 +1269,7 @@ private fun OverviewTab(
                     colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
                     border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.35f))
                 ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -975,7 +1280,7 @@ private fun OverviewTab(
                                 Text(
                                     "Bal ${fmtUsd(acc.balance, false)} • Eq ${fmtUsd(acc.equity, false)}",
                                     fontFamily = MonoFont,
-                                    fontSize = 10.sp,
+                                    fontSize = 11.sp,
                                     color = lab.textSecondary
                                 )
                             }
@@ -1059,14 +1364,14 @@ private fun OverviewTab(
                 colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
                 border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.45f))
             ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Prop-Firm Compliance (IST)", style = MaterialTheme.typography.titleSmall, color = lab.accentCyan)
-                        Text("\$100K Acct", fontFamily = MonoFont, fontSize = 10.sp, color = lab.textMuted)
+                        Text("\$100K Acct", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
                     }
                     MetricKeyValueRow(
                         "Worst Single Day",
@@ -1079,14 +1384,14 @@ private fun OverviewTab(
                         fmtPct(adv.bestDayPctOfTotal, 1) + if (adv.bestDayPctOfTotal > 35.0) " (High)" else " (OK)",
                         if (adv.bestDayPctOfTotal > 35.0) lab.warningAmber else lab.bullish
                     )
-                    HorizontalDivider(color = lab.subtleBorder, modifier = Modifier.padding(vertical = 2.dp))
+                    HorizontalDivider(color = lab.subtleBorder, modifier = Modifier.padding(vertical = 4.dp))
                     Text("Target Pass Estimator (Realtime)", style = MaterialTheme.typography.labelMedium, color = lab.textPrimary, fontWeight = FontWeight.SemiBold)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             OutlinedTextField(
                                 value = phase1PctText,
                                 onValueChange = { phase1PctText = it },
-                                label = { Text("Phase 1 Target %", fontSize = 10.sp) },
+                                label = { Text("Phase 1 Target %", fontSize = 11.sp) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.fillMaxWidth()
@@ -1095,7 +1400,7 @@ private fun OverviewTab(
                                 text = if (estDays1.isFinite()) "~${"%.1f".format(estDays1)} days (${fmtUsd(capital * p1Pct / 100.0, false)})" else "N/A (net ≤ 0)",
                                 fontFamily = MonoFont,
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = if (estDays1.isFinite()) lab.bullish else lab.bearish
                             )
                         }
@@ -1103,7 +1408,7 @@ private fun OverviewTab(
                             OutlinedTextField(
                                 value = phase2PctText,
                                 onValueChange = { phase2PctText = it },
-                                label = { Text("Phase 2 Target %", fontSize = 10.sp) },
+                                label = { Text("Phase 2 Target %", fontSize = 11.sp) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.fillMaxWidth()
@@ -1112,7 +1417,7 @@ private fun OverviewTab(
                                 text = if (estDays2.isFinite()) "~${"%.1f".format(estDays2)} days (${fmtUsd(capital * p2Pct / 100.0, false)})" else "N/A (net ≤ 0)",
                                 fontFamily = MonoFont,
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = if (estDays2.isFinite()) lab.accentCyan else lab.bearish
                             )
                         }
@@ -1127,10 +1432,11 @@ private fun OverviewTab(
 private fun PerformanceTab(
     state: LabUiState,
     onFocusTrade: (AccountedPosition) -> Unit = {},
-    onUpdatePerfTuning: (Set<String>, Set<Int>, Boolean, String) -> Unit = { _, _, _, _ -> }
+    onUpdatePerfTuning: (Set<String>, Set<Int>, Boolean, String) -> Unit = { _, _, _, _ -> },
+    onUpdatePerfPrecision: (Double, Double) -> Unit = { _, _ -> }
 ) {
     val lab = LocalLabColors.current
-    val stats = state.stats ?: return
+    if (state.stats == null) return
     var showDefinitions by remember { mutableStateOf(false) }
     var slHairR by remember { mutableStateOf(0.10) }
     var tpHairR by remember { mutableStateOf(0.15) }
@@ -1142,8 +1448,8 @@ private fun PerformanceTab(
             containerColor = lab.panelElevated,
             titleContentColor = lab.textPrimary,
             textContentColor = lab.textSecondary,
-            title = { Text(title, fontWeight = FontWeight.Bold, fontSize = 15.sp) },
-            text = { Text(body, fontSize = 12.sp, lineHeight = 17.sp) },
+            title = { Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp) },
+            text = { Text(body, fontSize = 13.sp, lineHeight = 17.sp) },
             confirmButton = {
                 TextButton(onClick = { infoDialog = null }) {
                     Text("Got it", color = lab.accentCyan, fontWeight = FontWeight.SemiBold)
@@ -1152,7 +1458,12 @@ private fun PerformanceTab(
         )
     }
 
-    val basePositions = remember(state.allPositions, state.includedZones, state.excludeWeekends, state.timezoneMode) {
+    val basePositions = remember(
+        state.allPositions,
+        state.includedZones,
+        state.excludeWeekends,
+        state.timezoneMode
+    ) {
         val z = state.allPositions.filter { it.zone in state.includedZones }
         if (!state.excludeWeekends) z else {
             val off = if (state.timezoneMode == TimezoneMode.IST) 19_800_000L else 0L
@@ -1178,15 +1489,39 @@ private fun PerformanceTab(
     ) {
         TradeAccounting.filterByPerfTuning(basePositions, excludedDaysSet, excludedHoursSet, skipNewsDays, dirFilter)
     }
-
-    val hairStats = remember(whatIfPositions, state.includedZones, state.hourlyCandles, slHairR, tpHairR) {
-        TradeAccounting.computeHairMissStats(
-            positions = whatIfPositions,
-            candles = state.hourlyCandles,
+    val stats = remember(whatIfPositions, state.includedZones, state.openPositionsCount) {
+        TradeAccounting.computeStats(
+            allPositions = whatIfPositions,
             includedZones = state.includedZones,
+            openPositions = state.openPositionsCount,
+            brokerEngineDrawdown = null
+        )
+    }
+
+    val hairStats by androidx.compose.runtime.produceState(
+        initialValue = com.btcusdt.lab.model.HairMissStats(
+            totalDecisiveLosses = stats.losses,
+            totalDecisiveWins = stats.wins,
             slHairThresholdR = slHairR,
             tpHairThresholdR = tpHairR
-        )
+        ),
+        whatIfPositions,
+        state.includedZones,
+        state.hourlyCandles,
+        state.minuteArchive?.lastMs,
+        slHairR,
+        tpHairR
+    ) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            TradeAccounting.computeHairMissStats(
+                positions = whatIfPositions,
+                candles = state.hourlyCandles,
+                includedZones = state.includedZones,
+                slHairThresholdR = slHairR,
+                tpHairThresholdR = tpHairR,
+                minuteArchive = state.minuteArchive
+            )
+        }
     }
 
     LazyColumn(
@@ -1241,7 +1576,7 @@ private fun PerformanceTab(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Strategy Tuner & Live What-If", style = MaterialTheme.typography.titleSmall, color = lab.accentCyan)
-                            Text("Tap days, 2h IST windows, or side to test improvements live", fontSize = 10.sp, color = lab.textSecondary)
+                            Text("Tap days, 2h IST windows, or side to test improvements live", fontSize = 11.sp, color = lab.textSecondary)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             TextButton(
@@ -1255,7 +1590,7 @@ private fun PerformanceTab(
                                 },
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                             ) {
-                                Text("Drop Weak", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = lab.bullish)
+                                Text("Drop Weak", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.bullish)
                             }
                             if (anyWhatIf) {
                                 TextButton(
@@ -1264,7 +1599,7 @@ private fun PerformanceTab(
                                     },
                                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                                 ) {
-                                    Text("Reset", fontSize = 10.5.sp, color = lab.textMuted)
+                                    Text("Reset", fontSize = 11.sp, color = lab.textMuted)
                                 }
                             }
                         }
@@ -1273,35 +1608,35 @@ private fun PerformanceTab(
                     // 1. Plain-English Tuning Advice (based on actual PF drag, Hair-Miss, MFE/MAE)
                     val tpHairPct = hairStats.missedTpByHairPct
                     val slHairPct = hairStats.stoppedByHairPct
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (weakHours.isNotEmpty()) {
                             Text(
                                 "• Weakest IST hours (PF < ${fmtRatio(overallPf * 0.85)}): ${weakHours.sorted().joinToString { "${it}-${it + 2}h" }}",
-                                fontSize = 10.sp, color = lab.warningAmber
+                                fontSize = 11.sp, color = lab.warningAmber
                             )
                         }
                         if (weakDays.isNotEmpty()) {
                             Text(
                                 "• Below-avg weekdays: ${weakDays.joinToString(", ")}",
-                                fontSize = 10.sp, color = lab.warningAmber
+                                fontSize = 11.sp, color = lab.warningAmber
                             )
                         }
                         if (slHairPct >= 10.0) {
                             Text(
                                 "• ${fmtPct(slHairPct, 0)} of losses clipped SL by <${slHairR}R — consider slightly wider SL / lower RR or higher BE trigger.",
-                                fontSize = 10.sp, color = lab.accentCyan
+                                fontSize = 11.sp, color = lab.accentCyan
                             )
                         } else if (tpHairPct >= 10.0) {
                             Text(
                                 "• ${fmtPct(tpHairPct, 0)} of losses missed TP by <${tpHairR}R — moving BE earlier or taking partial TP can lock those wins.",
-                                fontSize = 10.sp, color = lab.accentCyan
+                                fontSize = 11.sp, color = lab.accentCyan
                             )
                         }
                     }
 
                     // 2. Interactive Weekday Filter Pills
-                    Text("WEEKDAYS (TAP TO EXCLUDE)", fontFamily = MonoFont, fontSize = 9.sp, color = lab.textMuted)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("WEEKDAYS (TAP TO EXCLUDE)", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         adv.dayOfWeekMatrix.forEach { d ->
                             val isExcl = d.day in excludedDaysSet
                             val isWeak = d.day in weakDays
@@ -1319,8 +1654,8 @@ private fun PerformanceTab(
 
                     // 3. Interactive 2H IST Hour Window Pills
                     if (hourBuckets.isNotEmpty()) {
-                        Text("2H IST WINDOWS (TAP TO EXCLUDE)", fontFamily = MonoFont, fontSize = 9.sp, color = lab.textMuted)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("2H IST WINDOWS (TAP TO EXCLUDE)", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             hourBuckets.forEach { hb ->
                                 val isExcl = hb.startHour in excludedHoursSet
                                 val isWeak = hb.startHour in weakHours
@@ -1338,7 +1673,7 @@ private fun PerformanceTab(
                     }
 
                     // 4. Direction & Macro News Controls
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SelectablePill(
                             label = "Both (${fmtRatio(overallPf)})",
                             selected = dirFilter == "BOTH",
@@ -1372,23 +1707,23 @@ private fun PerformanceTab(
                         color = lab.panelBg,
                         border = BorderStroke(1.dp, if (anyWhatIf) lab.bullish.copy(alpha = 0.5f) else lab.subtleBorder)
                     ) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("METRIC", fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.textMuted, modifier = Modifier.weight(1.1f))
-                                Text("CURRENT", fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.textMuted, modifier = Modifier.weight(1f))
-                                Text(if (anyWhatIf) "TUNED" else "PREVIEW", fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.accentCyan, modifier = Modifier.weight(1f))
+                                Text("METRIC", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted, modifier = Modifier.weight(1.1f))
+                                Text("CURRENT", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted, modifier = Modifier.weight(1f))
+                                Text(if (anyWhatIf) "TUNED" else "PREVIEW", fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan, modifier = Modifier.weight(1f))
                             }
                             HorizontalDivider(color = lab.subtleBorder)
                             @Composable
                             fun cmpRow(lbl: String, cur: String, nxt: String, improved: Boolean) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(lbl, fontSize = 10.5.sp, color = lab.textSecondary, modifier = Modifier.weight(1.1f))
-                                    Text(cur, fontFamily = MonoFont, fontSize = 10.5.sp, color = lab.textPrimary, modifier = Modifier.weight(1f))
+                                    Text(lbl, fontSize = 11.sp, color = lab.textSecondary, modifier = Modifier.weight(1.1f))
+                                    Text(cur, fontFamily = MonoFont, fontSize = 11.sp, color = lab.textPrimary, modifier = Modifier.weight(1f))
                                     Text(
                                         nxt,
                                         fontFamily = MonoFont,
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = if (!anyWhatIf) lab.textMuted else if (improved) lab.bullish else lab.bearish,
                                         modifier = Modifier.weight(1f)
                                     )
@@ -1454,36 +1789,62 @@ private fun PerformanceTab(
 
         // Feature #6: Unified Precision Tuning (Hair-Miss Audit & SL/TP Cushion Simulator)
         item {
-            val curWins = stats.wins
-            val curLosses = stats.losses
-            val curDecisive = (curWins + curLosses).coerceAtLeast(1)
+            val slPreviewPos by androidx.compose.runtime.produceState(
+                initialValue = whatIfPositions,
+                whatIfPositions, state.hourlyCandles, state.minuteArchive?.lastMs, slHairR, state.activeSimNativeFiveEma
+            ) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    val rawSl = TradeAccounting.applyPrecisionTuning(
+                        positions = whatIfPositions,
+                        candles = state.hourlyCandles,
+                        slCushionR = slHairR,
+                        tpTrimR = 0.0,
+                        minuteArchive = state.minuteArchive
+                    )
+                    if (state.activeSimNativeFiveEma && slHairR > 0.0) {
+                        // Fixed-dollar risk strategies reduce position lot size by 1/(1 + slHairR) when widening SL
+                        val lotScale = 1.0 / (1.0 + slHairR)
+                        rawSl.map { p ->
+                            if (p.isWin) p.copy(reportedPnl = p.reportedPnl * lotScale, brokerPnl = p.brokerPnl * lotScale)
+                            else if (p.isLoss) p.copy(reportedPnl = p.reportedPnl * lotScale, brokerPnl = p.brokerPnl * lotScale)
+                            else p
+                        }
+                    } else rawSl
+                }
+            }
+            val tpPreviewPos by androidx.compose.runtime.produceState(
+                initialValue = whatIfPositions,
+                whatIfPositions, state.hourlyCandles, state.minuteArchive?.lastMs, tpHairR
+            ) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    TradeAccounting.applyPrecisionTuning(
+                        positions = whatIfPositions,
+                        candles = state.hourlyCandles,
+                        slCushionR = 0.0,
+                        tpTrimR = tpHairR,
+                        minuteArchive = state.minuteArchive
+                    )
+                }
+            }
+            val slProjStats = remember(slPreviewPos, state.includedZones) {
+                TradeAccounting.computeStats(slPreviewPos, includedZones = state.includedZones)
+            }
+            val tpProjStats = remember(tpPreviewPos, state.includedZones) {
+                TradeAccounting.computeStats(tpPreviewPos, includedZones = state.includedZones)
+            }
             val curWr = stats.winRate
-            val curGrossWin = stats.grossProfit
-            val curGrossLoss = stats.grossLoss
-            val avgWin = if (curWins > 0) curGrossWin / curWins else 0.0
-            val avgLoss = if (curLosses > 0) curGrossLoss / curLosses else 0.0
-
-            // Project SL +slHairR (same lot size: saved trades flip to wins, remaining losses cost 1 + slHairR)
-            val slSaved = hairStats.stoppedByHairThenTpCount.coerceAtMost(curLosses)
-            val slProjWins = curWins + slSaved
-            val slProjLosses = (curLosses - slSaved).coerceAtLeast(0)
-            val slProjGrossWin = curGrossWin + slSaved * avgWin
-            val slProjGrossLoss = slProjLosses * avgLoss * (1.0 + slHairR)
-            val slProjNet = slProjGrossWin - slProjGrossLoss
-            val slProjWr = (slProjWins * 100.0) / curDecisive
-            val slProjPf = if (slProjGrossLoss > 0.0) slProjGrossWin / slProjGrossLoss else 99.0
-
-            // Project TP -tpHairR (missed-TP trades flip to wins; existing wins scale down slightly by tpHairR)
-            val tpSaved = hairStats.missedTpByHairCount.coerceAtMost(curLosses)
-            val avgWinR = if (avgLoss > 0.0) avgWin / avgLoss else 1.5
-            val tpScale = ((avgWinR - tpHairR) / avgWinR).coerceIn(0.25, 1.0)
-            val tpProjWins = curWins + tpSaved
-            val tpProjLosses = (curLosses - tpSaved).coerceAtLeast(0)
-            val tpProjGrossWin = (curGrossWin * tpScale) + (tpSaved * avgWin * tpScale)
-            val tpProjGrossLoss = tpProjLosses * avgLoss
-            val tpProjNet = tpProjGrossWin - tpProjGrossLoss
-            val tpProjWr = (tpProjWins * 100.0) / curDecisive
-            val tpProjPf = if (tpProjGrossLoss > 0.0) tpProjGrossWin / tpProjGrossLoss else 99.0
+            val slSaved = (slProjStats.wins - stats.wins).coerceAtLeast(0)
+            val slProjNet = slProjStats.reportedNet
+            val slProjWr = slProjStats.winRate
+            val slProjPf = slProjStats.profitFactor
+            val tpSaved = (tpProjStats.wins - stats.wins).coerceAtLeast(0)
+            val tpProjNet = tpProjStats.reportedNet
+            val tpProjWr = tpProjStats.winRate
+            val tpProjPf = tpProjStats.profitFactor
+            val slProjLosses = slProjStats.losses
+            val tpProjLosses = tpProjStats.losses
+            val avgWin = if (stats.wins > 0) stats.grossProfit / stats.wins else 0.0
+            val avgLoss = if (stats.losses > 0) stats.grossLoss / stats.losses else 0.0
 
             Card(
                 shape = RoundedCornerShape(12.dp),
@@ -1500,7 +1861,7 @@ private fun PerformanceTab(
                             Text("Precision Tuning (Hair-Miss Audit)", style = MaterialTheme.typography.titleSmall, color = lab.accentCyan)
                             Text(
                                 "Test SL cushion (+R) & TP trim (-R) impact on Win Rate, PF & Net P&L",
-                                fontSize = 10.sp, color = lab.textSecondary
+                                fontSize = 11.sp, color = lab.textSecondary
                             )
                         }
                         IconButton(
@@ -1516,17 +1877,17 @@ private fun PerformanceTab(
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("SL +:", fontSize = 10.sp, color = lab.textSecondary, fontWeight = FontWeight.SemiBold)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("SL +:", fontSize = 11.sp, color = lab.textSecondary, fontWeight = FontWeight.SemiBold)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             listOf(0.05, 0.10, 0.15, 0.20, 0.25).forEach { r ->
                                 SelectablePill(label = "+${r}R", selected = slHairR == r, onClick = { slHairR = r })
                             }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("TP -:", fontSize = 10.sp, color = lab.textSecondary, fontWeight = FontWeight.SemiBold)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("TP -:", fontSize = 11.sp, color = lab.textSecondary, fontWeight = FontWeight.SemiBold)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             listOf(0.10, 0.15, 0.20, 0.25).forEach { r ->
                                 SelectablePill(label = "-${r}R", selected = tpHairR == r, onClick = { tpHairR = r })
                             }
@@ -1550,23 +1911,23 @@ private fun PerformanceTab(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
                             .background(lab.panelBg.copy(alpha = 0.7f))
-                            .padding(10.dp),
+                            .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("METRIC", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = lab.textMuted, modifier = Modifier.weight(1.1f))
-                            Text("CURRENT", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = lab.textMuted, modifier = Modifier.weight(0.9f))
-                            Text("SL +${slHairR}R", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = lab.accentCyan, modifier = Modifier.weight(0.95f))
-                            Text("TP -${tpHairR}R", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = lab.warningAmber, modifier = Modifier.weight(0.95f))
+                            Text("METRIC", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.textMuted, modifier = Modifier.weight(1.1f))
+                            Text("CURRENT", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.textMuted, modifier = Modifier.weight(0.9f))
+                            Text("SL +${slHairR}R", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.accentCyan, modifier = Modifier.weight(0.95f))
+                            Text("TP -${tpHairR}R", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.warningAmber, modifier = Modifier.weight(0.95f))
                         }
                         HorizontalDivider(color = lab.subtleBorder)
                         @Composable
                         fun HairImpactRow(label: String, cur: String, slV: String, slCol: Color, tpV: String, tpCol: Color) {
-                            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(label, fontSize = 10.5.sp, color = lab.textSecondary, modifier = Modifier.weight(1.1f))
-                                Text(cur, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = lab.textPrimary, modifier = Modifier.weight(0.9f))
-                                Text(slV, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = slCol, modifier = Modifier.weight(0.95f))
-                                Text(tpV, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = tpCol, modifier = Modifier.weight(0.95f))
+                            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(label, fontSize = 11.sp, color = lab.textSecondary, modifier = Modifier.weight(1.1f))
+                                Text(cur, fontSize = 11.sp, fontWeight = FontWeight.Normal, color = lab.textPrimary, modifier = Modifier.weight(0.9f))
+                                Text(slV, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = slCol, modifier = Modifier.weight(0.95f))
+                                Text(tpV, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = tpCol, modifier = Modifier.weight(0.95f))
                             }
                         }
                         HairImpactRow(
@@ -1595,10 +1956,61 @@ private fun PerformanceTab(
                         )
                     }
 
+                    // Apply Precision Settings to Live Strategy Stats
+                    val slActive = state.perfSlCushionR > 0.0
+                    val tpActive = state.perfTpTrimR > 0.0
+                    if (slActive || tpActive) {
+                        val appliedTags = buildList {
+                            if (slActive) add("SL +${"%.2f".format(state.perfSlCushionR)}R")
+                            if (tpActive) add("TP -${"%.2f".format(state.perfTpTrimR)}R")
+                        }.joinToString(" • ")
+                        Text(
+                            "Active on Strategy Stats: $appliedTags (Net ${fmtUsd(stats.reportedNet, false)} • WR ${fmtPct(stats.winRate, 2)} • PF ${fmtRatio(stats.profitFactor)} • DD ${fmtUsd(-stats.closedDrawdown, false)})",
+                            fontFamily = MonoFont,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = lab.bullish
+                        )
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SelectablePill(
+                            label = if (state.perfSlCushionR == slHairR) "SL +${slHairR}R Active" else "Apply SL +${slHairR}R",
+                            selected = state.perfSlCushionR == slHairR,
+                            accentColor = lab.accentCyan,
+                            onClick = {
+                                val nextSl = if (state.perfSlCushionR == slHairR) 0.0 else slHairR
+                                onUpdatePerfPrecision(nextSl, state.perfTpTrimR)
+                            }
+                        )
+                        SelectablePill(
+                            label = if (state.perfTpTrimR == tpHairR) "TP -${tpHairR}R Active" else "Apply TP -${tpHairR}R",
+                            selected = state.perfTpTrimR == tpHairR,
+                            accentColor = lab.warningAmber,
+                            onClick = {
+                                val nextTp = if (state.perfTpTrimR == tpHairR) 0.0 else tpHairR
+                                onUpdatePerfPrecision(state.perfSlCushionR, nextTp)
+                            }
+                        )
+                        SelectablePill(
+                            label = "Apply Both",
+                            selected = state.perfSlCushionR == slHairR && state.perfTpTrimR == tpHairR,
+                            accentColor = lab.bullish,
+                            onClick = { onUpdatePerfPrecision(slHairR, tpHairR) }
+                        )
+                        if (slActive || tpActive) {
+                            SelectablePill(
+                                label = "Reset Precision",
+                                selected = false,
+                                accentColor = lab.bearish,
+                                onClick = { onUpdatePerfPrecision(0.0, 0.0) }
+                            )
+                        }
+                    }
+
                     if (hairStats.exampleStoppedByHairIds.isNotEmpty() || hairStats.exampleMissedTpIds.isNotEmpty()) {
                         val posById = remember(whatIfPositions) { whatIfPositions.associateBy { it.id } }
-                        Text("Tap a sample trade to inspect on Chart:", fontSize = 10.sp, color = lab.textMuted)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Tap a sample trade to inspect on Chart:", fontSize = 11.sp, color = lab.textMuted)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             hairStats.exampleStoppedByHairIds.take(4).forEach { tid ->
                                 posById[tid]?.let { p ->
                                     SelectablePill(label = "Hair SL: ${p.zone} #${tid.takeLast(4)}", selected = false, onClick = { onFocusTrade(p) })
@@ -1667,7 +2079,7 @@ private fun PerformanceTab(
                 infoBody: String
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1686,7 +2098,7 @@ private fun PerformanceTab(
                             modifier = Modifier.size(14.dp)
                         )
                     }
-                    Text(value, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = valueColor)
+                    Text(value, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = valueColor)
                 }
             }
 
@@ -1702,7 +2114,7 @@ private fun PerformanceTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Statistical Robustness & Monte Carlo (1,000x)", style = MaterialTheme.typography.titleSmall, color = lab.tokyoPurple)
-                        Text("Tap (i) for guide", fontSize = 9.5.sp, color = lab.textMuted)
+                        Text("Tap (i) for guide", fontSize = 11.sp, color = lab.textMuted)
                     }
                     Spacer(Modifier.height(2.dp))
                     InfoStatRow(
@@ -1755,7 +2167,7 @@ private fun PerformanceTab(
                 colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
                 border = BorderStroke(1.dp, lab.subtleBorder)
             ) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         TableText("Day", 42, lab.textMuted, true)
                         TableText("Trd", 36, lab.textMuted, true)
@@ -1767,7 +2179,7 @@ private fun PerformanceTab(
                     adv.dayOfWeekMatrix.forEach { d ->
                         val col = if (d.net >= 0) lab.bullish else lab.bearish
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             TableText(d.day, 42, lab.textPrimary, true)
@@ -1793,10 +2205,10 @@ private fun PerformanceTab(
                 Row(
                     modifier = Modifier
                         .horizontalScroll(rememberScrollState())
-                        .padding(10.dp)
+                        .padding(12.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             TableText("Session", 136, lab.textMuted, true)
                             TableText("Trd", 40, lab.textMuted, true)
                             TableText("W/L", 54, lab.textMuted, true)
@@ -1807,7 +2219,7 @@ private fun PerformanceTab(
                         HorizontalDivider(color = lab.subtleBorder)
                         adv.sessionBreakdown.forEach { s ->
                             val col = if (s.net >= 0) lab.bullish else lab.bearish
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 2.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(vertical = 4.dp)) {
                                 TableText(s.session, 136, lab.textPrimary, true)
                                 TableText(s.trades.toString(), 40, lab.textSecondary)
                                 TableText("${s.wins}/${s.losses}", 54, lab.textSecondary)
@@ -1840,12 +2252,32 @@ private fun PerformanceTab(
             }
         }
 
-        // Yearly Breakdown
+        // Yearly Breakdown (collapsed by default)
         item {
-            SectionHeader("Yearly Breakdown (UTC)", "Closed positions by exit year")
-        }
-        items(stats.yearlyRows, key = { it.key }) { yr ->
-            PeriodBreakdownCard(yr)
+            var expandYearly by rememberSaveable { mutableStateOf(false) }
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                border = BorderStroke(1.dp, lab.subtleBorder)
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { expandYearly = !expandYearly },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Yearly Breakdown (${stats.yearlyRows.size} Years UTC)", style = MaterialTheme.typography.titleSmall, color = lab.accentCyan)
+                        Text(if (expandYearly) "Hide ▲" else "Show ▼", fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
+                    }
+                    if (expandYearly) {
+                        stats.yearlyRows.forEach { yr ->
+                            PeriodBreakdownCard(yr)
+                        }
+                    }
+                }
+            }
         }
 
         // Complete 60-Month UTC Table
@@ -1862,10 +2294,10 @@ private fun PerformanceTab(
                 Row(
                     modifier = Modifier
                         .horizontalScroll(rememberScrollState())
-                        .padding(10.dp)
+                        .padding(12.dp)
                 ) {
                     Column {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             TableText("Month", 68, lab.textMuted, true)
                             TableText("Trd", 36, lab.textMuted, true)
                             TableText("Net P&L", 82, lab.textMuted, true)
@@ -1882,8 +2314,8 @@ private fun PerformanceTab(
                                 else -> lab.textMuted
                             }
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.padding(vertical = 3.dp)
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.padding(vertical = 4.dp)
                             ) {
                                 TableText(row.key, 68, lab.textPrimary, true)
                                 TableText(row.trades.toString(), 36, lab.textSecondary)
@@ -1912,7 +2344,7 @@ private fun PerformanceTab(
                     colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
                     border = BorderStroke(1.dp, lab.warningAmber.copy(alpha = 0.45f))
                 ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Economic Calendar: News Days vs Clean Days", style = MaterialTheme.typography.titleSmall, color = lab.warningAmber)
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Surface(
@@ -1922,9 +2354,9 @@ private fun PerformanceTab(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Column(modifier = Modifier.padding(8.dp)) {
-                                    Text("FOMC / CPI / NFP", fontSize = 10.sp, color = lab.textMuted)
-                                    Text(fmtUsd(macro.newsNet), fontFamily = MonoFont, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = if (macro.newsNet >= 0) lab.bullish else lab.bearish)
-                                    Text("${macro.newsTrades} trd • WR ${fmtPct(macro.newsWinRate, 1)} • PF ${fmtRatio(macro.newsPf)}", fontSize = 9.5.sp, color = lab.textSecondary)
+                                    Text("FOMC / CPI / NFP", fontSize = 11.sp, color = lab.textMuted)
+                                    Text(fmtUsd(macro.newsNet), fontFamily = MonoFont, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = if (macro.newsNet >= 0) lab.bullish else lab.bearish)
+                                    Text("${macro.newsTrades} trd • WR ${fmtPct(macro.newsWinRate, 1)} • PF ${fmtRatio(macro.newsPf)}", fontSize = 11.sp, color = lab.textSecondary)
                                 }
                             }
                             Surface(
@@ -1934,9 +2366,9 @@ private fun PerformanceTab(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Column(modifier = Modifier.padding(8.dp)) {
-                                    Text("Clean Non-Event Days", fontSize = 10.sp, color = lab.textMuted)
-                                    Text(fmtUsd(macro.cleanNet), fontFamily = MonoFont, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = if (macro.cleanNet >= 0) lab.bullish else lab.bearish)
-                                    Text("${macro.cleanTrades} trd • WR ${fmtPct(macro.cleanWinRate, 1)} • PF ${fmtRatio(macro.cleanPf)}", fontSize = 9.5.sp, color = lab.textSecondary)
+                                    Text("Clean Non-Event Days", fontSize = 11.sp, color = lab.textMuted)
+                                    Text(fmtUsd(macro.cleanNet), fontFamily = MonoFont, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = if (macro.cleanNet >= 0) lab.bullish else lab.bearish)
+                                    Text("${macro.cleanTrades} trd • WR ${fmtPct(macro.cleanWinRate, 1)} • PF ${fmtRatio(macro.cleanPf)}", fontSize = 11.sp, color = lab.textSecondary)
                                 }
                             }
                         }
@@ -1976,6 +2408,7 @@ private fun PerformanceTab(
     }
 }
 
+
 @Composable
 private fun PeriodBreakdownCard(row: com.btcusdt.lab.model.PeriodRow) {
     val lab = LocalLabColors.current
@@ -1987,7 +2420,7 @@ private fun PeriodBreakdownCard(row: com.btcusdt.lab.model.PeriodRow) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
@@ -1995,13 +2428,13 @@ private fun PeriodBreakdownCard(row: com.btcusdt.lab.model.PeriodRow) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(row.key, fontFamily = MonoFont, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = lab.textPrimary)
+                Text(row.key, fontFamily = MonoFont, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = lab.textPrimary)
                 Spacer(Modifier.width(8.dp))
                 Text(
                     fmtUsd(row.reportedNet),
                     fontFamily = MonoFont,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
                     maxLines = 1,
                     softWrap = false,
                     color = if (row.reportedNet >= 0) lab.bullish else lab.bearish
@@ -2026,7 +2459,7 @@ private fun ZonesTab(
 
     LazyColumn(
         contentPadding = PaddingValues(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         item {
@@ -2060,7 +2493,7 @@ private fun ZonesTab(
                                 Text(
                                     "ZONE ${zb.zone} • ${zb.side}",
                                     fontFamily = MonoFont,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
                                     fontSize = 11.sp,
                                     color = accent,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -2068,13 +2501,13 @@ private fun ZonesTab(
                             }
                             if (!included) {
                                 Spacer(Modifier.width(8.dp))
-                                Text("EXCLUDED", fontFamily = MonoFont, fontSize = 10.sp, color = lab.textMuted)
+                                Text("EXCLUDED", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
                             }
                         }
                         Text(
                             fmtUsd(zb.reportedNet),
                             fontFamily = MonoFont,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             fontSize = 15.sp,
                             color = if (zb.reportedNet >= 0) lab.bullish else lab.bearish
                         )
@@ -2138,9 +2571,9 @@ private fun TradesTab(
                 .fillMaxWidth()
                 .background(lab.panelBg)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("ALL", "A", "B", "C", "D").forEach { z ->
                     SelectablePill(
                         label = if (z == "ALL") "All Zones" else "Z$z",
@@ -2176,7 +2609,7 @@ private fun TradesTab(
                         if (tableMode) "Cards View" else "17-Col Table",
                         fontFamily = MonoFont,
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         color = lab.tokyoPurple,
                         maxLines = 1,
                         softWrap = false,
@@ -2231,8 +2664,8 @@ private fun TradesTab(
                         .fillMaxWidth()
                         .horizontalScroll(hScroll)
                         .background(lab.panelBg)
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     TableText("#", 42, lab.textSecondary, bold = true)
                     TableText("Order", 84, lab.textSecondary, bold = true)
@@ -2269,8 +2702,8 @@ private fun TradesTab(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(hScroll)
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             TableText(rowNum.toString(), 42, lab.textSecondary)
@@ -2293,7 +2726,7 @@ private fun TradesTab(
                                 text = "Focus ↗",
                                 fontFamily = MonoFont,
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = lab.accentCyan,
                                 modifier = Modifier
                                     .width(58.dp)
@@ -2311,7 +2744,7 @@ private fun TradesTab(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             OutlinedButton(onClick = { if (safePage > 0) page = safePage - 1 }, enabled = safePage > 0) { Text("← Prev") }
-                            Text("Page ${safePage + 1} / $totalPages", fontFamily = MonoFont, fontSize = 12.sp, color = lab.textSecondary)
+                            Text("Page ${safePage + 1} / $totalPages", fontFamily = MonoFont, fontSize = 13.sp, color = lab.textSecondary)
                             OutlinedButton(onClick = { if (safePage < totalPages - 1) page = safePage + 1 }, enabled = safePage < totalPages - 1) { Text("Next →") }
                         }
                     }
@@ -2319,112 +2752,91 @@ private fun TradesTab(
             }
 
         } else {
+        val groupedByDate = remember(pageItems, state.timezoneMode) {
+            pageItems.groupBy { RepoDataLoader.formatTimestamp(it.entryMs, state.timezoneMode).take(10) }
+                .entries.toList()
+        }
+        var expandedDate by rememberSaveable { mutableStateOf<String?>(groupedByDate.firstOrNull()?.key) }
 
         LazyColumn(
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.weight(1f)
         ) {
-            items(pageItems, key = { "${it.id}_${it.entryMs}" }) { pos ->
-                val key = "${pos.id}_${pos.entryMs}"
-                val isExpanded = expandedId == key
-                val pnlCol = when {
-                    pos.reportedPnl > 0.0 -> lab.bullish
-                    pos.reportedPnl < 0.0 -> lab.bearish
-                    else -> lab.warningAmber
-                }
+            items(groupedByDate, key = { it.key }) { (dateStr, dayTrades) ->
+                val dayPnl = dayTrades.sumOf { it.reportedPnl }
+                val dayW = dayTrades.count { it.isWin }
+                val dayL = dayTrades.count { it.isLoss }
+                val dayBe = dayTrades.count { !it.isWin && !it.isLoss }
+                val isDayOpen = expandedDate == dateStr
+                val dayCol = if (dayPnl > 0.0) lab.bullish else if (dayPnl < 0.0) lab.bearish else lab.warningAmber
                 Card(
                     shape = RoundedCornerShape(10.dp),
-                    colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
-                    border = BorderStroke(1.dp, if (isExpanded) lab.accentCyan else lab.subtleBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { expandedId = if (isExpanded) null else key }
+                    colors = CardDefaults.cardColors(containerColor = lab.panelBg),
+                    border = BorderStroke(1.dp, if (isDayOpen) lab.accentCyan.copy(alpha = 0.6f) else lab.subtleBorder),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(11.dp)) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { expandedDate = if (isDayOpen) null else dateStr },
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = (if (pos.side == "BUY") lab.bullish else lab.bearish).copy(alpha = 0.18f)
-                                ) {
-                                    Text(
-                                        "${pos.zone} ${pos.side}",
-                                        fontFamily = MonoFont,
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (pos.side == "BUY") lab.bullish else lab.bearish,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    pos.outcome.label,
-                                    fontFamily = MonoFont,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = pnlCol
-                                )
-                                if (pos.legs.size > 1) {
-                                    Spacer(Modifier.width(5.dp))
-                                    Text("(${pos.legs.size} legs)", fontFamily = MonoFont, fontSize = 10.sp, color = lab.accentCyan)
-                                }
+                            Column {
+                                Text(dateStr, fontFamily = MonoFont, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = lab.textPrimary)
+                                Text("${dayTrades.size} trades • ${dayW}W/${dayL}L/${dayBe}BE", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
                             }
-                            Text(
-                                fmtUsd(pos.reportedPnl),
-                                fontFamily = MonoFont,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                                color = pnlCol
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(fmtUsd(dayPnl), fontFamily = MonoFont, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = dayCol)
+                                Text(if (isDayOpen) "▲" else "▼", fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
+                            }
                         }
-                        Spacer(Modifier.height(4.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                RepoDataLoader.formatTimestamp(pos.entryMs, state.timezoneMode),
-                                fontFamily = MonoFont,
-                                fontSize = 10.sp,
-                                color = lab.textSecondary,
-                                maxLines = 1
-                            )
-                            Text(
-                                "${fmtPrice(pos.entryPrice)} → ${fmtPrice(pos.exitPrice)}",
-                                fontFamily = MonoFont,
-                                fontSize = 10.5.sp,
-                                color = lab.textPrimary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-
-                        AnimatedVisibility(visible = isExpanded) {
-                            Column(modifier = Modifier.padding(top = 8.dp)) {
-                                HorizontalDivider(color = lab.subtleBorder)
-                                Spacer(Modifier.height(6.dp))
-                                MetricKeyValueRow("Order ID", pos.id)
-                                MetricKeyValueRow("Exit Time", RepoDataLoader.formatTimestamp(pos.exitMs, state.timezoneMode))
-                                MetricKeyValueRow("Broker Cash P&L", fmtUsd(pos.brokerPnl))
-                                MetricKeyValueRow("Original Size", "%.5f BTC".format(pos.originalSize))
-                                MetricKeyValueRow("MFE / MAE", "${fmtUsd(pos.mfe, false)} / ${fmtUsd(pos.mae, false)}")
-                                MetricKeyValueRow("Hold Duration", "${pos.durationMinutes} min  •  ${pos.rawComment}")
-                                Spacer(Modifier.height(8.dp))
-                                OutlinedButton(
-                                    onClick = { onFocusTrade(pos) },
+                        if (isDayOpen) {
+                            dayTrades.forEach { pos ->
+                                val key = "${pos.id}_${pos.entryMs}"
+                                val isExpanded = expandedId == key
+                                val pnlCol = when {
+                                    pos.reportedPnl > 0.0 -> lab.bullish
+                                    pos.reportedPnl < 0.0 -> lab.bearish
+                                    else -> lab.warningAmber
+                                }
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .testTag("view_trade_on_chart_${pos.id}")
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(lab.panelElevated)
+                                        .clickable { expandedId = if (isExpanded) null else key }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.AutoMirrored.Filled.ShowChart, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("View on Chart (Keep Timeframe)")
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "${pos.zone} ${pos.side} • ${pos.outcome.label}",
+                                            fontFamily = MonoFont,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = lab.textPrimary
+                                        )
+                                        Text(
+                                            "${RepoDataLoader.formatTimestamp(pos.entryMs, state.timezoneMode).drop(11)} → ${RepoDataLoader.formatTimestamp(pos.exitMs, state.timezoneMode).drop(11)}",
+                                            fontFamily = MonoFont,
+                                            fontSize = 11.sp,
+                                            color = lab.textMuted
+                                        )
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(fmtUsd(pos.reportedPnl), fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = pnlCol)
+                                        Text(
+                                            "Chart",
+                                            fontFamily = MonoFont,
+                                            fontSize = 11.sp,
+                                            color = lab.accentCyan,
+                                            modifier = Modifier.clickable { onFocusTrade(pos) }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2437,14 +2849,14 @@ private fun TradesTab(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(onClick = { if (safePage > 0) page = safePage - 1 }, enabled = safePage > 0) {
                         Text("← Prev")
                     }
-                    Text("Page ${safePage + 1} / $totalPages", fontFamily = MonoFont, fontSize = 12.sp, color = lab.textSecondary)
+                    Text("Page ${safePage + 1} / $totalPages", fontFamily = MonoFont, fontSize = 13.sp, color = lab.textSecondary)
                     OutlinedButton(onClick = { if (safePage < totalPages - 1) page = safePage + 1 }, enabled = safePage < totalPages - 1) {
                         Text("Next →")
                     }
@@ -2492,7 +2904,7 @@ private fun PineEditorTab(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(14.dp),
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         SectionHeader("Pine Scripts & Strategy Settings", "Independent strategies and indicators with configurable parameters & backtest range")
@@ -2565,7 +2977,7 @@ private fun PineEditorTab(
                             HorizontalDivider(color = lab.subtleBorder)
                             val grouped = state.parsedPineInputs.groupBy { it.group }
                             grouped.forEach { (grp, items) ->
-                                Text(grp, style = MaterialTheme.typography.labelMedium, color = lab.accentCyan, fontWeight = FontWeight.Bold)
+                                Text(grp, style = MaterialTheme.typography.labelMedium, color = lab.accentCyan, fontWeight = FontWeight.SemiBold)
                                 items.forEach { inp ->
                                     val curVal = state.pineInputValues[inp.variable] ?: inp.value
                                     when {
@@ -2585,7 +2997,7 @@ private fun PineEditorTab(
                                         !inp.options.isNullOrEmpty() -> {
                                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 Text(inp.title, style = MaterialTheme.typography.labelSmall, color = lab.textSecondary)
-                                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                                     inp.options.forEach { opt ->
                                                         SelectablePill(
                                                             label = opt,
@@ -2613,7 +3025,7 @@ private fun PineEditorTab(
                                 colors = ButtonDefaults.buttonColors(containerColor = lab.accentCyan, contentColor = Color.Black),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Apply Inputs to Pine Script", fontWeight = FontWeight.Bold)
+                                Text("Apply Inputs to Pine Script", fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -2626,7 +3038,7 @@ private fun PineEditorTab(
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             val showDrawings = state.layers.showTradeMarkers
             OutlinedButton(
@@ -2639,7 +3051,7 @@ private fun PineEditorTab(
                     modifier = Modifier.size(15.dp)
                 )
                 Spacer(Modifier.width(4.dp))
-                Text(if (showDrawings) "Hide trade drawings" else "Show trade drawings", fontSize = 11.5.sp)
+                Text(if (showDrawings) "Hide trade drawings" else "Show trade drawings", fontSize = 11.sp)
             }
             OutlinedButton(
                 onClick = { showAddScriptModal = true },
@@ -2647,7 +3059,7 @@ private fun PineEditorTab(
             ) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Add Pine script", fontSize = 11.5.sp)
+                Text("Add Pine script", fontSize = 11.sp)
             }
             OutlinedButton(
                 onClick = {
@@ -2664,7 +3076,7 @@ private fun PineEditorTab(
                 Spacer(Modifier.width(4.dp))
                 Text(
                     if (enabledTemplateIds.size == StrategyPresetTemplate.entries.size) "Select single" else "Select all for matrix",
-                    fontSize = 11.5.sp
+                    fontSize = 11.sp
                 )
             }
             Button(
@@ -2685,8 +3097,8 @@ private fun PineEditorTab(
                 val count = enabledTemplateIds.size
                 Text(
                     if (count > 1) "Run Matrix ($count)" else "Run enabled",
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
         }
@@ -2712,7 +3124,7 @@ private fun PineEditorTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
                                     text = tmpl.title,
                                     style = MaterialTheme.typography.titleSmall,
@@ -2728,10 +3140,10 @@ private fun PineEditorTab(
                                     ) {
                                         Text(
                                             "Active",
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = lab.accentCyan,
-                                            fontWeight = FontWeight.Bold
+                                            fontWeight = FontWeight.SemiBold
                                         )
                                     }
                                 }
@@ -2801,8 +3213,8 @@ private fun PineEditorTab(
                     "Saved Custom & Matrix Preset Scripts (${state.customPineScripts.size})",
                     style = MaterialTheme.typography.labelMedium,
                     color = lab.accentCyan,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 6.dp)
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 8.dp)
                 )
                 state.customPineScripts.forEach { cs ->
                     val isCustomSelected = state.activeCustomScriptId == cs.id
@@ -2820,7 +3232,7 @@ private fun PineEditorTab(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(
                                         text = cs.name,
                                         style = MaterialTheme.typography.titleSmall,
@@ -2831,7 +3243,7 @@ private fun PineEditorTab(
                                     )
                                     if (isCustomSelected) {
                                         Surface(color = lab.accentCyan.copy(alpha = 0.2f), shape = RoundedCornerShape(4.dp)) {
-                                            Text("Active", modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp), style = MaterialTheme.typography.labelSmall, color = lab.accentCyan, fontWeight = FontWeight.Bold)
+                                            Text("Active", modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall, color = lab.accentCyan, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                 }
@@ -2879,7 +3291,7 @@ private fun PineEditorTab(
                                 "Matrix Comparison Leaderboard",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = lab.accentCyan,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.SemiBold
                             )
                             Text(
                                 "Screened ${state.matrixComparisonResults.size} presets • Ranked by Net P&L",
@@ -2894,10 +3306,10 @@ private fun PineEditorTab(
                         ) {
                             Text(
                                 "Best: ${state.matrixComparisonResults.first().name}",
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = lab.accentCyan,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
@@ -2912,22 +3324,22 @@ private fun PineEditorTab(
                             border = BorderStroke(1.dp, if (isPresetActive) lab.accentCyan else lab.subtleBorder),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Surface(
                                             color = if (idx == 0) lab.bullish.copy(alpha = 0.2f) else lab.panelElevated,
                                             shape = RoundedCornerShape(4.dp)
                                         ) {
                                             Text(
                                                 "#${idx + 1}",
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                                 fontFamily = MonoFont,
-                                                fontWeight = FontWeight.Bold,
+                                                fontWeight = FontWeight.SemiBold,
                                                 fontSize = 11.sp,
                                                 color = if (idx == 0) lab.bullish else lab.textSecondary
                                             )
@@ -2945,7 +3357,7 @@ private fun PineEditorTab(
                                             fontFamily = MonoFont,
                                             fontSize = 11.sp,
                                             color = lab.accentCyan,
-                                            fontWeight = FontWeight.Bold
+                                            fontWeight = FontWeight.SemiBold
                                         )
                                     } else {
                                         Button(
@@ -2954,7 +3366,7 @@ private fun PineEditorTab(
                                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                             modifier = Modifier.height(30.dp)
                                         ) {
-                                            Text("Apply", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            Text("Apply", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                 }
@@ -2967,8 +3379,8 @@ private fun PineEditorTab(
                                             Text(
                                                 "${if (res.netPnl >= 0) "+" else ""}${"%.2f".format(res.netPnl)} USDT",
                                                 fontFamily = MonoFont,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 13.sp,
                                                 maxLines = 1,
                                                 softWrap = false,
                                                 color = if (res.netPnl >= 0) lab.bullish else lab.bearish
@@ -2980,7 +3392,7 @@ private fun PineEditorTab(
                                                 "${"%.1f".format(res.winRatePct)}%",
                                                 fontFamily = MonoFont,
                                                 fontWeight = FontWeight.SemiBold,
-                                                fontSize = 12.sp,
+                                                fontSize = 13.sp,
                                                 maxLines = 1,
                                                 color = lab.accentCyan
                                             )
@@ -2991,7 +3403,7 @@ private fun PineEditorTab(
                                                 "%.2f".format(res.profitFactor),
                                                 fontFamily = MonoFont,
                                                 fontWeight = FontWeight.SemiBold,
-                                                fontSize = 12.sp,
+                                                fontSize = 13.sp,
                                                 maxLines = 1,
                                                 color = lab.textPrimary
                                             )
@@ -3007,7 +3419,7 @@ private fun PineEditorTab(
                                                 "-$${"%.2f".format(kotlin.math.abs(res.maxDrawdown))}",
                                                 fontFamily = MonoFont,
                                                 fontWeight = FontWeight.SemiBold,
-                                                fontSize = 12.sp,
+                                                fontSize = 13.sp,
                                                 maxLines = 1,
                                                 color = lab.bearish
                                             )
@@ -3018,7 +3430,7 @@ private fun PineEditorTab(
                                                 "${res.closedPositions}",
                                                 fontFamily = MonoFont,
                                                 fontWeight = FontWeight.SemiBold,
-                                                fontSize = 12.sp,
+                                                fontSize = 13.sp,
                                                 maxLines = 1,
                                                 color = lab.textPrimary
                                             )
@@ -3056,7 +3468,7 @@ private fun PineEditorTab(
                             color = lab.textSecondary
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = { onOpenPineViewer(state.selectedTemplate.assetFile) },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -3064,7 +3476,7 @@ private fun PineEditorTab(
                         ) {
                             Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Read", fontSize = 12.sp)
+                            Text("Read", fontSize = 13.sp)
                         }
                         OutlinedButton(
                             onClick = {
@@ -3076,7 +3488,7 @@ private fun PineEditorTab(
                         ) {
                             Icon(Icons.Default.Code, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Edit", fontSize = 12.sp)
+                            Text("Edit", fontSize = 13.sp)
                         }
                     }
                 }
@@ -3095,7 +3507,7 @@ private fun PineEditorTab(
             colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
             border = BorderStroke(1.dp, lab.subtleBorder)
         ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Calculation Range & Backtest Parameters", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -3104,7 +3516,7 @@ private fun PineEditorTab(
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Full backtest dates", fontSize = 11.5.sp, maxLines = 1, softWrap = false)
+                        Text("Full backtest dates", fontSize = 11.sp, maxLines = 1, softWrap = false)
                     }
                     OutlinedButton(
                         onClick = {
@@ -3113,7 +3525,7 @@ private fun PineEditorTab(
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                         modifier = Modifier.weight(0.8f)
                     ) {
-                        Text("Full archive", fontSize = 11.5.sp, color = lab.accentCyan, maxLines = 1, softWrap = false)
+                        Text("Full archive", fontSize = 11.sp, color = lab.accentCyan, maxLines = 1, softWrap = false)
                     }
                 }
 
@@ -3152,7 +3564,7 @@ private fun PineEditorTab(
                 }
 
                 Text("Carry Exit Policy", style = MaterialTheme.typography.labelSmall, color = lab.textMuted)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                     CarryPolicy.entries.forEach { cp ->
                         SelectablePill(
                             label = cp.label,
@@ -3192,7 +3604,7 @@ private fun PineEditorTab(
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
-                Text("Run Strategy on Archive", fontWeight = FontWeight.Bold)
+                Text("Run Strategy on Archive", fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -3216,8 +3628,8 @@ private fun PineEditorTab(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp)
-                    .padding(bottom = 28.dp),
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
@@ -3248,7 +3660,7 @@ private fun PineEditorTab(
                             border = BorderStroke(1.dp, lab.subtleBorder)
                         ) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(grp, style = MaterialTheme.typography.titleSmall, color = lab.accentCyan, fontWeight = FontWeight.Bold)
+                                Text(grp, style = MaterialTheme.typography.titleSmall, color = lab.accentCyan, fontWeight = FontWeight.SemiBold)
                                 items.forEach { inp ->
                                     val curVal = state.pineInputValues[inp.variable] ?: inp.value
                                     when {
@@ -3268,7 +3680,7 @@ private fun PineEditorTab(
                                         !inp.options.isNullOrEmpty() -> {
                                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 Text(inp.title, style = MaterialTheme.typography.labelSmall, color = lab.textSecondary)
-                                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                                     inp.options.forEach { opt ->
                                                         SelectablePill(
                                                             label = opt,
@@ -3307,7 +3719,7 @@ private fun PineEditorTab(
                     colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
                     border = BorderStroke(1.dp, lab.subtleBorder)
                 ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -3319,9 +3731,9 @@ private fun PineEditorTab(
                             Text(if (showAdvancedOverrides) "Hide ▲" else "Show ▼", fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
                         }
                         AnimatedVisibility(visible = showAdvancedOverrides) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Text("Entry / Stop Buffer (points)", style = MaterialTheme.typography.labelSmall, color = lab.textMuted)
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     listOf(0.0, 10.0, 20.0, 30.0, 40.0).forEach { buf ->
                                         SelectablePill(
                                             label = "${buf.toInt()}pt",
@@ -3333,8 +3745,8 @@ private fun PineEditorTab(
 
                                 Text("Overnight Carry Exit Policy", style = MaterialTheme.typography.labelSmall, color = lab.textMuted)
                                 FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     CarryPolicy.entries.forEach { cp ->
                                         SelectablePill(
@@ -3376,7 +3788,7 @@ private fun PineEditorTab(
                                             .weight(1f)
                                             .height(50.dp)
                                     ) {
-                                        Text("Full 5Y archive", fontSize = 11.5.sp, color = lab.accentCyan)
+                                        Text("Full 5Y archive", fontSize = 11.sp, color = lab.accentCyan)
                                     }
                                 }
 
@@ -3421,7 +3833,7 @@ private fun PineEditorTab(
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Apply Settings & Run", fontWeight = FontWeight.Bold)
+                        Text("Apply Settings & Run", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -3443,8 +3855,8 @@ private fun PineEditorTab(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("Add Pine v6 Script", style = MaterialTheme.typography.titleMedium, color = lab.textPrimary)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3480,7 +3892,7 @@ private fun PineEditorTab(
                         colors = ButtonDefaults.buttonColors(containerColor = lab.accentCyan, contentColor = Color.Black),
                         modifier = Modifier.weight(1.5f)
                     ) {
-                        Text("Add & Run in PineTS VM", fontWeight = FontWeight.Bold)
+                        Text("Add & Run in PineTS VM", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -3497,9 +3909,9 @@ private fun PineEditorTab(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp)
+                    .padding(horizontal = 16.dp)
                     .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -3519,13 +3931,13 @@ private fun PineEditorTab(
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedTextField(
                         value = aiPrompt,
                         onValueChange = { aiPrompt = it },
-                        placeholder = { Text("AI Prompt (e.g. 200 EMA sweep 3R BE 1R)", fontSize = 10.sp) },
+                        placeholder = { Text("AI Prompt (e.g. 200 EMA sweep 3R BE 1R)", fontSize = 11.sp) },
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont, fontSize = 11.sp),
                         modifier = Modifier.weight(1f)
@@ -3535,7 +3947,7 @@ private fun PineEditorTab(
                         enabled = !state.aiBusy && aiPrompt.isNotBlank(),
                         colors = ButtonDefaults.buttonColors(containerColor = lab.tokyoPurple, contentColor = lab.textPrimary)
                     ) {
-                        Text(if (state.aiBusy) "..." else "AI Gen", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(if (state.aiBusy) "..." else "AI Gen", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 OutlinedTextField(
@@ -3561,7 +3973,7 @@ private fun PineEditorTab(
                         modifier = Modifier
                             .weight(1f)
                             .testTag("update_pine_script_button")
-                    ) { Text("Update Script", fontWeight = FontWeight.Bold) }
+                    ) { Text("Update Script", fontWeight = FontWeight.SemiBold) }
                 }
             }
         }
@@ -3574,7 +3986,7 @@ private fun TableText(text: String, widthDp: Int, color: androidx.compose.ui.gra
         text = text,
         fontFamily = MonoFont,
         fontSize = 11.sp,
-        fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+        fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
         color = color,
         maxLines = 1,
         modifier = Modifier.width(widthDp.dp)
@@ -3630,7 +4042,7 @@ private fun HourBucketsTab(
 
     LazyColumn(
         contentPadding = PaddingValues(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         item {
@@ -3662,7 +4074,7 @@ private fun HourBucketsTab(
                         val maxAbs = delayBuckets.maxOfOrNull { kotlin.math.abs(it.netPnlUsd) }?.coerceAtLeast(1.0) ?: 1.0
                         delayBuckets.forEach { b ->
                             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(b.label, fontFamily = MonoFont, fontSize = 10.sp, color = lab.textSecondary, modifier = Modifier.width(54.dp))
+                                Text(b.label, fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary, modifier = Modifier.width(54.dp))
                                 val frac = (kotlin.math.abs(b.netPnlUsd) / maxAbs).toFloat().coerceIn(0.04f, 1f)
                                 Box(
                                     modifier = Modifier.weight(1f).height(10.dp).background(lab.panelBg, RoundedCornerShape(4.dp))
@@ -3677,7 +4089,7 @@ private fun HourBucketsTab(
                                 Text(
                                     "${fmtUsd(b.netPnlUsd)} (${fmtPct(b.winRatePct)})",
                                     fontFamily = MonoFont,
-                                    fontSize = 9.5.sp,
+                                    fontSize = 11.sp,
                                     color = if (b.netPnlUsd >= 0) lab.bullish else lab.bearish
                                 )
                             }
@@ -3686,7 +4098,7 @@ private fun HourBucketsTab(
                             Text(
                                 "Fills > 8h after formation: ${fmtUsd(lateNet)} (${fmtPct(lateWr)} WR across ${lateBuckets.sumOf { it.trades }} trades)",
                                 fontFamily = MonoFont,
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
                                 color = if (lateNet < 0) lab.warningAmber else lab.bullish
                             )
                         }
@@ -3703,8 +4115,8 @@ private fun HourBucketsTab(
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         HourBucketsEngine.HOUR_BUCKET_SIZES.forEach { sz ->
                             SelectablePill(
@@ -3729,17 +4141,17 @@ private fun HourBucketsTab(
                     }
                     filteredStats?.let { st ->
                         HorizontalDivider(color = lab.subtleBorder)
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 KpiCard("Filtered Net", fmtUsd(st.reportedNet), valueColor = if (st.reportedNet >= 0) lab.bullish else lab.bearish, modifier = Modifier.weight(1f))
                                 KpiCard("Win Rate", fmtPct(st.winRate), valueColor = lab.accentCyan, modifier = Modifier.weight(1f))
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 KpiCard("Profit Factor", fmtRatio(st.profitFactor), valueColor = lab.tokyoPurple, modifier = Modifier.weight(1f))
                                 KpiCard("Closed Trades", fmtInt(st.closedPositions), valueColor = lab.textPrimary, modifier = Modifier.weight(1f))
@@ -3768,7 +4180,7 @@ private fun HourBucketsTab(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Row(
@@ -3779,8 +4191,8 @@ private fun HourBucketsTab(
                         Text(
                             text = "${r.label} ${state.timezoneMode.label}" + if (isExcluded) " (EXCLUDED)" else "",
                             fontFamily = MonoFont,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = if (isExcluded) lab.warningAmber else lab.textPrimary,
                             maxLines = 1,
                             modifier = Modifier.weight(1f)
@@ -3790,7 +4202,7 @@ private fun HourBucketsTab(
                             text = fmtUsd(r.netPnl),
                             fontFamily = MonoFont,
                             fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             color = if (isExcluded) lab.textSecondary else pnlCol,
                             maxLines = 1,
                             softWrap = false
@@ -3799,7 +4211,7 @@ private fun HourBucketsTab(
                     Text(
                         text = "${r.trades} trd • ${r.wins}W / ${r.losses}L • WR ${fmtPct(r.winRate, 1)} • PF ${fmtRatio(r.profitFactor)}",
                         fontFamily = MonoFont,
-                        fontSize = 10.5.sp,
+                        fontSize = 11.sp,
                         color = lab.textSecondary,
                         maxLines = 1
                     )
@@ -3842,7 +4254,7 @@ private fun CalendarMatrixTab(state: LabUiState) {
 
     LazyColumn(
         contentPadding = PaddingValues(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         item {
@@ -3852,7 +4264,7 @@ private fun CalendarMatrixTab(state: LabUiState) {
             )
         }
         item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 years.forEach { yr ->
                     SelectablePill(
                         label = yr.toString(),
@@ -3872,6 +4284,9 @@ private fun CalendarMatrixTab(state: LabUiState) {
                     val mPnl = mTrades.sumOf { it.reportedPnl }
                     val mWins = mTrades.count { it.isWin }
                     val mLosses = mTrades.count { it.isLoss }
+                    val mBe = mTrades.count { !it.isWin && !it.isLoss }
+                    val mDecisive = mWins + mLosses
+                    val mWr = if (mDecisive > 0) (mWins * 100.0) / mDecisive else 0.0
                     val isExp = expandedMonth == m
                     val col = when {
                         mTrades.isEmpty() -> lab.textSecondary
@@ -3879,7 +4294,7 @@ private fun CalendarMatrixTab(state: LabUiState) {
                         else -> lab.bearish
                     }
                     Card(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(10.dp),
                         colors = CardDefaults.cardColors(
                             containerColor = if (isExp) lab.accentCyan.copy(alpha = 0.16f) else lab.panelElevated
                         ),
@@ -3888,23 +4303,31 @@ private fun CalendarMatrixTab(state: LabUiState) {
                             .weight(1f)
                             .clickable { expandedMonth = if (isExp) null else m }
                     ) {
-                        Column(modifier = Modifier.padding(8.dp)) {
-                            Text("${monthNames[m - 1]} $selectedYear", fontFamily = MonoFont, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = lab.textPrimary, maxLines = 1)
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("${monthNames[m - 1]} $selectedYear", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.textPrimary, maxLines = 1)
                             Text(
                                 if (mTrades.isEmpty()) "—" else fmtUsd(mPnl),
                                 fontFamily = MonoFont,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 color = col,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                             )
                             Text(
-                                "${mTrades.size}t ${mWins}W/${mLosses}L",
+                                "${mWins}W/${mLosses}L/${mBe}BE",
                                 fontFamily = MonoFont,
-                                fontSize = 9.sp,
+                                fontSize = 11.sp,
                                 color = lab.textSecondary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Text(
+                                if (mDecisive > 0) "WR ${fmtPct(mWr, 1)}" else "WR —",
+                                fontFamily = MonoFont,
+                                fontSize = 11.sp,
+                                color = if (mDecisive > 0) lab.accentCyan else lab.textMuted,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -3929,7 +4352,7 @@ private fun CalendarMatrixTab(state: LabUiState) {
                     colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
                     border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.5f))
                 ) {
-                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             "${monthNames[month - 1]} $selectedYear Daily Breakdown",
                             style = MaterialTheme.typography.titleSmall,
@@ -3940,7 +4363,7 @@ private fun CalendarMatrixTab(state: LabUiState) {
                                 Text(
                                     d,
                                     fontFamily = MonoFont,
-                                    fontSize = 10.sp,
+                                    fontSize = 11.sp,
                                     color = lab.textSecondary,
                                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                     modifier = Modifier.weight(1f)
@@ -3950,7 +4373,7 @@ private fun CalendarMatrixTab(state: LabUiState) {
                         val totalCells = firstDow + daysInMonth
                         val weeks = (totalCells + 6) / 7
                         for (w in 0 until weeks) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 for (dow in 0 until 7) {
                                     val cellIdx = w * 7 + dow
                                     val dayNum = cellIdx - firstDow + 1
@@ -3967,26 +4390,31 @@ private fun CalendarMatrixTab(state: LabUiState) {
                                                 .weight(1f)
                                                 .height(64.dp)
                                                 .background(bg, RoundedCornerShape(4.dp))
-                                                .padding(3.dp),
-                                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                                                .padding(4.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            Text("$dayNum", fontFamily = MonoFont, fontSize = 9.sp, lineHeight = 11.sp, color = lab.textSecondary)
+                                            Text("$dayNum", fontFamily = MonoFont, fontSize = 11.sp, lineHeight = 11.sp, color = lab.textSecondary)
                                             if (list.isNotEmpty()) {
                                                 val wCnt = list.count { it.isWin }
                                                 val lCnt = list.count { it.isLoss }
+                                                val pnlLabel = if (kotlin.math.abs(pnl) in 0.01..9.99) {
+                                                    "${if (pnl >= 0) "+" else ""}${"%.1f".format(java.util.Locale.US, pnl)}"
+                                                } else {
+                                                    "${if (pnl >= 0) "+" else ""}${kotlin.math.round(pnl).toInt()}"
+                                                }
                                                 Text(
-                                                    "${if (pnl >= 0) "+" else ""}${pnl.toInt()}",
+                                                    pnlLabel,
                                                     fontFamily = MonoFont,
-                                                    fontSize = 8.5.sp,
+                                                    fontSize = 11.sp,
                                                     lineHeight = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
+                                                    fontWeight = FontWeight.SemiBold,
                                                     color = if (pnl >= 0) lab.bullish else lab.bearish,
                                                     maxLines = 1
                                                 )
                                                 Text(
                                                     "${list.size}t ${wCnt}W/${lCnt}L",
                                                     fontFamily = MonoFont,
-                                                    fontSize = 6.8.sp,
+                                                    fontSize = 11.sp,
                                                     lineHeight = 9.sp,
                                                     color = lab.textSecondary,
                                                     maxLines = 1,
@@ -4004,6 +4432,233 @@ private fun CalendarMatrixTab(state: LabUiState) {
                 }
             }
 
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BeAnalyserTab(
+    state: LabUiState,
+    onUpdateBeOverride: (String, Double, Double) -> Unit
+) {
+    val lab = LocalLabColors.current
+    var triggerR by rememberSaveable { mutableStateOf(state.beLockTriggerR) }
+    var lockProfitR by rememberSaveable { mutableStateOf(state.beLockProfitR) }
+    androidx.compose.runtime.LaunchedEffect(state.beLockTriggerR, state.beLockProfitR) {
+        triggerR = state.beLockTriggerR
+        lockProfitR = state.beLockProfitR
+    }
+
+    val basePositions by androidx.compose.runtime.produceState(
+        initialValue = emptyList(),
+        state.allPositions,
+        state.activeRawFiveEmaPositions,
+        state.activeSimNativeFiveEma,
+        state.hourlyCandles,
+        state.minuteArchive?.lastMs,
+        state.perfExcludedWeekdays,
+        state.perfExcludedHours,
+        state.perfSkipNewsDays,
+        state.perfDirectionFilter,
+        state.perfSlCushionR,
+        state.perfTpTrimR
+    ) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val src = if (state.activeSimNativeFiveEma && state.activeRawFiveEmaPositions.isNotEmpty()) {
+                state.activeRawFiveEmaPositions
+            } else {
+                state.allPositions
+            }
+            val perf = TradeAccounting.filterByPerfTuning(
+                src,
+                state.perfExcludedWeekdays,
+                state.perfExcludedHours,
+                state.perfSkipNewsDays,
+                state.perfDirectionFilter
+            )
+            TradeAccounting.applyPrecisionTuning(perf, state.hourlyCandles, state.perfSlCushionR, state.perfTpTrimR, minuteArchive = state.minuteArchive)
+        }
+    }
+
+    val beStats by androidx.compose.runtime.produceState(
+        initialValue = TradeAccounting.BeAnalysisStats(),
+        basePositions, state.hourlyCandles, state.minuteArchive?.lastMs, state.includedZones, triggerR, lockProfitR
+    ) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            TradeAccounting.computeBeAnalysisStats(
+                positions = basePositions,
+                candles = state.hourlyCandles,
+                includedZones = state.includedZones,
+                lockTriggerR = triggerR,
+                lockProfitR = lockProfitR,
+                minuteArchive = state.minuteArchive
+            )
+        }
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        item {
+            SectionHeader(
+                "Break-Even (BE) Analyser",
+                "Track BE exits, MFE R:R reached before BE, Would-Be SL/TP outcomes & Profit-Lock simulation"
+            )
+        }
+
+        // 1. Verdict & Overview Card
+        item {
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                border = BorderStroke(1.dp, (if (beStats.isBeWorthIt) lab.bullish else lab.warningAmber).copy(alpha = 0.55f))
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val verdict = if (beStats.beCount == 0) {
+                        "No Break-Even exits in current strategy"
+                    } else if (beStats.isBeWorthIt) {
+                        "VERDICT: BE IS WORTH IT (+${fmtUsd(beStats.beValueDeltaUsd, false)} vs No-BE)"
+                    } else {
+                        "VERDICT: NO-BE OUTPERFORMS BY ${fmtUsd(-beStats.beValueDeltaUsd, false)}"
+                    }
+                    Text(
+                        verdict,
+                        fontFamily = MonoFont,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (beStats.beCount == 0) lab.textSecondary else if (beStats.isBeWorthIt) lab.bullish else lab.warningAmber
+                    )
+                    HorizontalDivider(color = lab.subtleBorder)
+                    MetricKeyValueRow("Trades Closed in BE", "${beStats.beCount} / ${beStats.totalPositions} (${fmtPct(beStats.bePct, 1)})", lab.accentCyan)
+                    MetricKeyValueRow("Avg MFE Before BE", "${fmtRatio(beStats.avgMfeR)}R (Max ${fmtRatio(beStats.maxMfeR)}R)", lab.textPrimary)
+                    MetricKeyValueRow("Would-Be SL (Saved Losses)", "${beStats.wouldHitSlCount} trades", lab.bullish)
+                    MetricKeyValueRow("Would-Be TP (Clipped Winners)", "${beStats.wouldHitTpCount} trades", lab.bearish)
+                    if (beStats.unresolvedCount > 0) {
+                        MetricKeyValueRow("Unresolved (Within 24h)", "${beStats.unresolvedCount} trades", lab.textMuted)
+                    }
+                }
+            }
+        }
+
+        // 2. MFE R:R Distribution Before BE
+        item {
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                border = BorderStroke(1.dp, lab.subtleBorder)
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("MFE R:R Reached Before Returning to BE", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
+                    val totalBe = beStats.beCount.coerceAtLeast(1)
+                    listOf(
+                        "0.0R – 1.0R" to beStats.bucket0to1R,
+                        "1.0R – 2.0R" to beStats.bucket1to2R,
+                        "2.0R – 3.0R" to beStats.bucket2to3R,
+                        "3.0R – 4.0R" to beStats.bucket3to4R,
+                        "4.0R+" to beStats.bucket4PlusR
+                    ).forEach { (lbl, cnt) ->
+                        val pct = (cnt * 100.0) / totalBe
+                        MetricKeyValueRow(lbl, "$cnt trades (${fmtPct(pct, 1)})", if (cnt > 0) lab.accentCyan else lab.textMuted)
+                    }
+                }
+            }
+        }
+
+        // 3. Profit-Lock Simulator & 3-Way Comparison
+        item {
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.45f))
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Profit-Lock Trail vs BE vs No-BE", style = MaterialTheme.typography.titleSmall, color = lab.accentCyan)
+                    Text(
+                        "Lock profit (+R) once trade reaches Trigger R (recovered ${beStats.lockRecoveredCount} BE trades)",
+                        fontSize = 11.sp,
+                        color = lab.textSecondary
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Trigger:", fontSize = 11.sp, color = lab.textSecondary, fontWeight = FontWeight.SemiBold)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf(2.0, 3.0, 4.0).forEach { r ->
+                                SelectablePill(label = "${r}R", selected = triggerR == r, onClick = {
+                                    triggerR = r
+                                    if (state.beOverrideMode == "PROFIT_LOCK") onUpdateBeOverride("PROFIT_LOCK", r, lockProfitR)
+                                })
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Lock:", fontSize = 11.sp, color = lab.textSecondary, fontWeight = FontWeight.SemiBold)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf(0.5, 1.0, 1.5, 2.0).forEach { r ->
+                                SelectablePill(label = "+${r}R", selected = lockProfitR == r, onClick = {
+                                    lockProfitR = r
+                                    if (state.beOverrideMode == "PROFIT_LOCK") onUpdateBeOverride("PROFIT_LOCK", triggerR, r)
+                                })
+                            }
+                        }
+                    }
+
+                    // 3-way table
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(lab.panelBg.copy(alpha = 0.7f))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("METRIC", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.textMuted, modifier = Modifier.weight(1.0f))
+                            Text("BE (CUR)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.textMuted, modifier = Modifier.weight(1.0f))
+                            Text("NO BE", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.warningAmber, modifier = Modifier.weight(1.0f))
+                            Text("LOCK +${lockProfitR}R", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.bullish, modifier = Modifier.weight(1.05f))
+                        }
+                        HorizontalDivider(color = lab.subtleBorder)
+                        @Composable
+                        fun BeRow(lbl: String, c: String, n: String, l: String) {
+                            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(lbl, fontSize = 11.sp, color = lab.textSecondary, modifier = Modifier.weight(1.0f))
+                                Text(c, fontSize = 11.sp, color = lab.textPrimary, modifier = Modifier.weight(1.0f))
+                                Text(n, fontSize = 11.sp, color = lab.warningAmber, modifier = Modifier.weight(1.0f))
+                                Text(l, fontSize = 11.sp, color = lab.bullish, modifier = Modifier.weight(1.05f))
+                            }
+                        }
+                        BeRow("Net P&L", fmtUsd(beStats.currentNet, false), fmtUsd(beStats.noBeNet, false), fmtUsd(beStats.lockNet, false))
+                        BeRow("Win Rate", fmtPct(beStats.currentWr, 1), fmtPct(beStats.noBeWr, 1), fmtPct(beStats.lockWr, 1))
+                        BeRow("Profit Factor", fmtRatio(beStats.currentPf), fmtRatio(beStats.noBePf), fmtRatio(beStats.lockPf))
+                        BeRow("Max DD", fmtUsd(-beStats.currentDd, false), fmtUsd(-beStats.noBeDd, false), fmtUsd(-beStats.lockDd, false))
+                    }
+
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SelectablePill(
+                            label = if (state.beOverrideMode == "NO_BE") "No-BE Active" else "Apply No-BE",
+                            selected = state.beOverrideMode == "NO_BE",
+                            accentColor = lab.warningAmber,
+                            onClick = { onUpdateBeOverride(if (state.beOverrideMode == "NO_BE") "NONE" else "NO_BE", triggerR, lockProfitR) }
+                        )
+                        SelectablePill(
+                            label = if (state.beOverrideMode == "PROFIT_LOCK") "Lock +${lockProfitR}R Active" else "Apply Lock +${lockProfitR}R",
+                            selected = state.beOverrideMode == "PROFIT_LOCK",
+                            accentColor = lab.bullish,
+                            onClick = { onUpdateBeOverride(if (state.beOverrideMode == "PROFIT_LOCK") "NONE" else "PROFIT_LOCK", triggerR, lockProfitR) }
+                        )
+                        if (state.beOverrideMode != "NONE") {
+                            SelectablePill(
+                                label = "Reset BE",
+                                selected = false,
+                                accentColor = lab.bearish,
+                                onClick = { onUpdateBeOverride("NONE", triggerR, lockProfitR) }
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

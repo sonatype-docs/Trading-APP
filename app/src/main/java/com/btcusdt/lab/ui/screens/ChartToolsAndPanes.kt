@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.TouchApp
+import com.btcusdt.lab.ui.components.LabEmptyState
 import androidx.compose.material3.TextButton
 import com.btcusdt.lab.engine.PaperClosedTrade
 import kotlin.math.abs
@@ -97,7 +98,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun IndicatorsModalSheet(
     settings: IndicatorSettings,
@@ -119,27 +120,117 @@ fun IndicatorsModalSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text("Technical Indicators & Chart Extras", style = MaterialTheme.typography.titleMedium, color = lab.textPrimary)
             Text("TradingView-style chart overlays and stacked oscillator sub-panes", style = MaterialTheme.typography.labelSmall, color = lab.accentCyan)
             HorizontalDivider(color = lab.subtleBorder)
 
-            Text("Main Chart Overlays", style = MaterialTheme.typography.labelMedium, color = lab.accentCyan, fontWeight = FontWeight.Bold)
+            Text("Main Chart Overlays", style = MaterialTheme.typography.labelMedium, color = lab.accentCyan, fontWeight = FontWeight.SemiBold)
+            IndicatorSwitchRow("Custom EMAs (${settings.customEmaLengths.joinToString("/")})", settings.showCustomEmas) {
+                onUpdate { it.copy(showCustomEmas = !it.showCustomEmas) }
+            }
+            if (settings.showCustomEmas) {
+                var newEmaText by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    settings.customEmaLengths.forEach { len ->
+                        androidx.compose.material3.AssistChip(
+                            onClick = {
+                                onUpdate { s -> s.copy(customEmaLengths = s.customEmaLengths.filterNot { it == len }) }
+                            },
+                            label = { Text("EMA $len  ✕", fontSize = 11.sp, color = lab.textPrimary) }
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = newEmaText,
+                        onValueChange = { newEmaText = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Add EMA (e.g. 5, 9, 21)", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    androidx.compose.material3.Button(
+                        onClick = {
+                            val v = newEmaText.toIntOrNull()
+                            if (v != null && v in 2..500) {
+                                onUpdate { s -> s.copy(customEmaLengths = (s.customEmaLengths + v).distinct().sorted()) }
+                                newEmaText = ""
+                            }
+                        }
+                    ) { Text("Add", fontSize = 11.sp) }
+                }
+            }
+            IndicatorSwitchRow("SMA (${settings.smaLength})", settings.showSma) { onUpdate { it.copy(showSma = !it.showSma) } }
+            if (settings.showSma) {
+                var smaTxt by androidx.compose.runtime.remember(settings.smaLength) { androidx.compose.runtime.mutableStateOf(settings.smaLength.toString()) }
+                androidx.compose.material3.OutlinedTextField(
+                    value = smaTxt,
+                    onValueChange = {
+                        smaTxt = it.filter { ch -> ch.isDigit() }
+                        smaTxt.toIntOrNull()?.takeIf { v -> v in 2..500 }?.let { v -> onUpdate { s -> s.copy(smaLength = v) } }
+                    },
+                    label = { Text("SMA Length", fontSize = 11.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
             IndicatorSwitchRow("VWAP (Daily UTC Anchored)", settings.showVwap) { onUpdate { it.copy(showVwap = !it.showVwap) } }
-            IndicatorSwitchRow("Bollinger Bands (20, 2.0)", settings.showBollinger) { onUpdate { it.copy(showBollinger = !it.showBollinger) } }
-            IndicatorSwitchRow("Supertrend (ATR 10, 3.0)", settings.showSupertrend) { onUpdate { it.copy(showSupertrend = !it.showSupertrend) } }
+            IndicatorSwitchRow("Bollinger Bands (${settings.bbLength}, ${settings.bbMult})", settings.showBollinger) { onUpdate { it.copy(showBollinger = !it.showBollinger) } }
+            if (settings.showBollinger) {
+                var bbLenTxt by androidx.compose.runtime.remember(settings.bbLength) { androidx.compose.runtime.mutableStateOf(settings.bbLength.toString()) }
+                var bbMultTxt by androidx.compose.runtime.remember(settings.bbMult) { androidx.compose.runtime.mutableStateOf(settings.bbMult.toString()) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = bbLenTxt,
+                        onValueChange = {
+                            bbLenTxt = it.filter { ch -> ch.isDigit() }
+                            bbLenTxt.toIntOrNull()?.takeIf { v -> v in 2..200 }?.let { v -> onUpdate { s -> s.copy(bbLength = v) } }
+                        },
+                        label = { Text("BB Length", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = bbMultTxt,
+                        onValueChange = {
+                            bbMultTxt = it
+                            bbMultTxt.toDoubleOrNull()?.takeIf { v -> v in 0.5..5.0 }?.let { v -> onUpdate { s -> s.copy(bbMult = v) } }
+                        },
+                        label = { Text("BB StdDev", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            IndicatorSwitchRow("Supertrend (ATR ${settings.supertrendPeriod}, ${settings.supertrendMult})", settings.showSupertrend) { onUpdate { it.copy(showSupertrend = !it.showSupertrend) } }
             IndicatorSwitchRow("ATR Bands (14, 1.5x)", settings.showAtrBands) { onUpdate { it.copy(showAtrBands = !it.showAtrBands) } }
 
             HorizontalDivider(color = lab.subtleBorder)
-            Text("Oscillator Sub-Panes", style = MaterialTheme.typography.labelMedium, color = lab.accentCyan, fontWeight = FontWeight.Bold)
-            IndicatorSwitchRow("RSI (14) • 70/30 Levels", settings.showRsi) { onUpdate { it.copy(showRsi = !it.showRsi) } }
+            Text("Oscillator Sub-Panes", style = MaterialTheme.typography.labelMedium, color = lab.accentCyan, fontWeight = FontWeight.SemiBold)
+            IndicatorSwitchRow("RSI (${settings.rsiLength}) • 70/30 Levels", settings.showRsi) { onUpdate { it.copy(showRsi = !it.showRsi) } }
+            if (settings.showRsi) {
+                var rsiTxt by androidx.compose.runtime.remember(settings.rsiLength) { androidx.compose.runtime.mutableStateOf(settings.rsiLength.toString()) }
+                androidx.compose.material3.OutlinedTextField(
+                    value = rsiTxt,
+                    onValueChange = {
+                        rsiTxt = it.filter { ch -> ch.isDigit() }
+                        rsiTxt.toIntOrNull()?.takeIf { v -> v in 2..100 }?.let { v -> onUpdate { s -> s.copy(rsiLength = v) } }
+                    },
+                    label = { Text("RSI Length", fontSize = 11.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
             IndicatorSwitchRow("MACD (12, 26, 9) • Histogram", settings.showMacd) { onUpdate { it.copy(showMacd = !it.showMacd) } }
             IndicatorSwitchRow("Stochastic (14, 3, 3) • %K / %D", settings.showStochastic) { onUpdate { it.copy(showStochastic = !it.showStochastic) } }
 
             HorizontalDivider(color = lab.subtleBorder)
-            Text("Events & Live Push Alerts", style = MaterialTheme.typography.labelMedium, color = lab.accentCyan, fontWeight = FontWeight.Bold)
+            Text("Events & Live Push Alerts", style = MaterialTheme.typography.labelMedium, color = lab.accentCyan, fontWeight = FontWeight.SemiBold)
             IndicatorSwitchRow("Economic Calendar (FOMC / CPI / NFP)", showMacroEvents) { onToggleMacroEvents() }
             IndicatorSwitchRow("Price & Zone Touch Push Notifications", priceTouchEnabled) { onTogglePriceTouch(!priceTouchEnabled) }
         }
@@ -153,7 +244,7 @@ private fun IndicatorSwitchRow(label: String, checked: Boolean, onToggle: () -> 
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onToggle)
-            .padding(vertical = 2.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
@@ -189,8 +280,8 @@ fun ThemePaletteModalSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -242,9 +333,9 @@ fun ThemePaletteModalSheet(
 @Composable
 private fun ColorSwatchRow(label: String, swatches: List<Long>, selectedHex: Long, onSelect: (Long) -> Unit) {
     val lab = LocalLabColors.current
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = lab.textSecondary)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             swatches.forEach { hex ->
                 val isSel = hex == selectedHex
                 Box(
@@ -428,9 +519,9 @@ fun ReplayTopHudBar(
         border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.45f)),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 2.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -439,14 +530,14 @@ fun ReplayTopHudBar(
                 Text(
                     "NET ${if (net >= 0) "+" else ""}${fmtUsd(net)}",
                     fontFamily = MonoFont,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
                     color = if (net >= 0) lab.bullish else lab.bearish
                 )
                 Text(
                     "Eq ${fmtUsd(eq)} · W/L ${replay.winCount}/${replay.lossCount} (${"%.1f".format(replay.winRatePct)}%)",
                     fontFamily = MonoFont,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     color = lab.textSecondary
                 )
             }
@@ -461,8 +552,8 @@ fun ReplayTopHudBar(
                     Text(
                         "${pos.side} ${"%.4f".format(pos.qtyBtc)} · ${if (unrlR >= 0) "+" else ""}${"%.2f".format(unrlR)}R (${if (unrl >= 0) "+" else ""}${fmtUsd(unrl)})",
                         fontFamily = MonoFont,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = if (unrl >= 0) lab.bullish else lab.bearish,
                         modifier = Modifier.weight(1f)
                     )
@@ -518,7 +609,7 @@ fun ReplayPaperTradingBar(
             .fillMaxWidth()
             .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
-        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // Row 1: Playback, Compact Speed Dropdown, Locked Time & Next Day
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -560,7 +651,7 @@ fun ReplayPaperTradingBar(
             // Row 2: Order Type Dropdown, Fib, Risk/R:R
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box {
@@ -593,14 +684,14 @@ fun ReplayPaperTradingBar(
             // Row 3: Draft Confirm OR Buy/Sell + Cancel Orders + Ledger
             if (replay.draftOrder != null) {
                 val d = replay.draftOrder
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Button(
                         onClick = onConfirmDraftOrder,
                         colors = ButtonDefaults.buttonColors(containerColor = lab.bullish, contentColor = Color.Black),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                         modifier = Modifier.weight(1f).height(34.dp)
                     ) {
-                        Text("✓ Confirm ${d.type.name} ${d.side} (${"%.4f".format(d.qtyBtc)})", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text("✓ Confirm ${d.type.name} ${d.side} (${"%.4f".format(d.qtyBtc)})", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = onDiscardDraftOrder,
@@ -608,18 +699,18 @@ fun ReplayPaperTradingBar(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                         modifier = Modifier.height(34.dp)
                     ) {
-                        Text("Discard", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = lab.bearish)
+                        Text("Discard", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.bearish)
                     }
                 }
             } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Button(
                         onClick = { onPlaceOrder("BUY", orderType, null, riskUsd, rrRatio) },
                         colors = ButtonDefaults.buttonColors(containerColor = lab.bullish, contentColor = Color.Black),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         modifier = Modifier.weight(1f).height(32.dp)
                     ) {
-                        Text("Buy ${orderType.name.lowercase().replaceFirstChar { it.uppercase() }}", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text("Buy ${orderType.name.lowercase().replaceFirstChar { it.uppercase() }}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                     Button(
                         onClick = { onPlaceOrder("SELL", orderType, null, riskUsd, rrRatio) },
@@ -627,7 +718,7 @@ fun ReplayPaperTradingBar(
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         modifier = Modifier.weight(1f).height(32.dp)
                     ) {
-                        Text("Sell ${orderType.name.lowercase().replaceFirstChar { it.uppercase() }}", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text("Sell ${orderType.name.lowercase().replaceFirstChar { it.uppercase() }}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                     if (replay.pendingOrders.isNotEmpty()) {
                         OutlinedButton(
@@ -636,7 +727,7 @@ fun ReplayPaperTradingBar(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                             modifier = Modifier.height(32.dp)
                         ) {
-                            Text("Cancel (${replay.pendingOrders.size})", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = lab.bearish, maxLines = 1)
+                            Text("Cancel (${replay.pendingOrders.size})", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.bearish, maxLines = 1)
                         }
                     } else {
                         OutlinedButton(
@@ -645,7 +736,7 @@ fun ReplayPaperTradingBar(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                             modifier = Modifier.height(32.dp)
                         ) {
-                            Text("P05 B&C", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = lab.londonCyan, maxLines = 1)
+                            Text("P05 B&C", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.londonCyan, maxLines = 1)
                         }
                     }
                     OutlinedButton(
@@ -654,7 +745,7 @@ fun ReplayPaperTradingBar(
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         modifier = Modifier.height(32.dp)
                     ) {
-                        Text("Trades (${replay.closedTrades.size})", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = lab.accentCyan, maxLines = 1)
+                        Text("Trades (${replay.closedTrades.size})", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.accentCyan, maxLines = 1)
                     }
                 }
             }
@@ -662,7 +753,7 @@ fun ReplayPaperTradingBar(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun ReplayLedgerSheet(
     replay: ReplayState,
@@ -695,8 +786,8 @@ fun ReplayLedgerSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -707,14 +798,14 @@ fun ReplayLedgerSheet(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (replay.blindMode) {
                         OutlinedButton(onClick = onRevealDate, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                            Text("Reveal Date", fontSize = 10.sp, color = lab.warningAmber)
+                            Text("Reveal Date", fontSize = 11.sp, color = lab.warningAmber)
                         }
                     }
                     Text(
                         "Net ${if (net >= 0) "+" else ""}${fmtUsd(net)}",
                         fontFamily = MonoFont,
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         color = if (net >= 0) lab.bullish else lab.bearish
                     )
                 }
@@ -741,23 +832,23 @@ fun ReplayLedgerSheet(
                 }
             }
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(shape = RoundedCornerShape(8.dp), color = lab.panelElevated, modifier = Modifier.weight(1f)) {
                     Column(Modifier.padding(8.dp)) {
-                        Text("Win Rate", fontSize = 10.sp, color = lab.textSecondary)
-                        Text("${"%.1f".format(replay.winRatePct)}%", fontFamily = MonoFont, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = lab.textPrimary)
+                        Text("Win Rate", fontSize = 11.sp, color = lab.textSecondary)
+                        Text("${"%.1f".format(replay.winRatePct)}%", fontFamily = MonoFont, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = lab.textPrimary)
                     }
                 }
                 Surface(shape = RoundedCornerShape(8.dp), color = lab.panelElevated, modifier = Modifier.weight(1f)) {
                     Column(Modifier.padding(8.dp)) {
-                        Text("Profit Factor", fontSize = 10.sp, color = lab.textSecondary)
-                        Text("${"%.2f".format(pf)}", fontFamily = MonoFont, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = lab.textPrimary)
+                        Text("Profit Factor", fontSize = 11.sp, color = lab.textSecondary)
+                        Text("${"%.2f".format(pf)}", fontFamily = MonoFont, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = lab.textPrimary)
                     }
                 }
                 Surface(shape = RoundedCornerShape(8.dp), color = lab.panelElevated, modifier = Modifier.weight(1f)) {
                     Column(Modifier.padding(8.dp)) {
-                        Text("Avg R / Max DD", fontSize = 10.sp, color = lab.textSecondary)
-                        Text("${"%+.2f".format(avgR)}R / ${fmtUsd(maxDd)}", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = lab.textPrimary)
+                        Text("Avg R / Max DD", fontSize = 11.sp, color = lab.textSecondary)
+                        Text("${"%+.2f".format(avgR)}R / ${fmtUsd(maxDd)}", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.textPrimary)
                     }
                 }
             }
@@ -767,19 +858,19 @@ fun ReplayLedgerSheet(
                 replay.pendingOrders.forEach { ord ->
                     Surface(shape = RoundedCornerShape(8.dp), color = lab.panelElevated, modifier = Modifier.fillMaxWidth()) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 "${ord.label} ${ord.type.name} ${ord.side} @ ${fmtPrice(ord.entryPrice)} · SL ${fmtPrice(ord.stopLoss)} · TP ${fmtPrice(ord.takeProfit)}",
                                 fontFamily = MonoFont,
-                                fontSize = 10.5.sp,
+                                fontSize = 11.sp,
                                 color = lab.textPrimary,
                                 modifier = Modifier.weight(1f)
                             )
                             TextButton(onClick = { onCancelPendingOrder(ord.id) }) {
-                                Text("Cancel", fontSize = 10.5.sp, color = lab.bearish)
+                                Text("Cancel", fontSize = 11.sp, color = lab.bearish)
                             }
                         }
                     }
@@ -787,9 +878,13 @@ fun ReplayLedgerSheet(
             }
 
             if (trades.isEmpty()) {
-                Text("No closed replay trades yet. Place Market, Limit/Stop, or P05 B&C orders and step forward.", style = MaterialTheme.typography.bodySmall, color = lab.textSecondary)
+                LabEmptyState(
+                    icon = Icons.Default.TableChart,
+                    title = "No closed replay trades yet",
+                    guidance = "Place Market, Limit/Stop, or P05 B&C orders and step forward."
+                )
             } else {
-                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(trades.reversed()) { t ->
                         Surface(
                             shape = RoundedCornerShape(8.dp),
@@ -797,7 +892,7 @@ fun ReplayLedgerSheet(
                             modifier = Modifier.fillMaxWidth().clickable { onSelectTradeTime(t.entryTimeMs) }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -805,22 +900,22 @@ fun ReplayLedgerSheet(
                                     Text(
                                         "${t.label} ${t.side} · ${t.reason} · ${"%+.2f".format(t.rMultiple)}R",
                                         fontFamily = MonoFont,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = if (t.pnlUsd >= 0) lab.bullish else lab.bearish
                                     )
                                     Text(
                                         "${fmtPrice(t.entryPrice)} → ${fmtPrice(t.exitPrice)} · MFE ${fmtUsd(t.mfeUsd)} / MAE ${fmtUsd(t.maeUsd)}",
                                         fontFamily = MonoFont,
-                                        fontSize = 10.sp,
+                                        fontSize = 11.sp,
                                         color = lab.textSecondary
                                     )
                                 }
                                 Text(
                                     "${if (t.pnlUsd >= 0) "+" else ""}${fmtUsd(t.pnlUsd)}",
                                     fontFamily = MonoFont,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = if (t.pnlUsd >= 0) lab.bullish else lab.bearish
                                 )
                             }
@@ -858,7 +953,7 @@ fun StartReplaySheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text("Start Bar-by-Bar Replay", style = MaterialTheme.typography.titleMedium, color = lab.accentCyan)
@@ -873,7 +968,7 @@ fun StartReplaySheet(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column {
                             Text("Start Date", fontSize = 11.sp, color = lab.textSecondary)
-                            Text(selectedDate.format(dateFmt), fontFamily = MonoFont, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = lab.textPrimary)
+                            Text(selectedDate.format(dateFmt), fontFamily = MonoFont, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = lab.textPrimary)
                         }
                         OutlinedButton(onClick = {
                             DatePickerDialog(
@@ -884,10 +979,10 @@ fun StartReplaySheet(
                                 selectedDate.dayOfMonth
                             ).show()
                         }) {
-                            Text("Calendar", fontSize = 12.sp, color = lab.accentCyan)
+                            Text("Calendar", fontSize = 13.sp, color = lab.accentCyan)
                         }
                     }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         val todayIst = ZonedDateTime.now(istZone).toLocalDate()
                         listOf(
                             "-3D" to todayIst.minusDays(3),
@@ -911,8 +1006,8 @@ fun StartReplaySheet(
                             Text(
                                 "${"%02d:%02d".format(targetHour, targetMin)} IST",
                                 fontFamily = MonoFont,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 color = lab.warningAmber
                             )
                         }
@@ -925,10 +1020,10 @@ fun StartReplaySheet(
                                 true
                             ).show()
                         }) {
-                            Text("Pick Time", fontSize = 12.sp, color = lab.warningAmber)
+                            Text("Pick Time", fontSize = 13.sp, color = lab.warningAmber)
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedButton(onClick = { targetHour = (targetHour + 23) % 24 }, modifier = Modifier.weight(1f)) {
                             Text("-1 Hr", fontSize = 11.sp)
                         }
@@ -949,13 +1044,13 @@ fun StartReplaySheet(
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Blind Replay Mode", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = lab.textPrimary)
-                            Text("Hides calendar dates & normalizes price to prevent hindsight bias", fontSize = 10.sp, color = lab.textSecondary)
+                            Text("Blind Replay Mode", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = lab.textPrimary)
+                            Text("Hides calendar dates & normalizes price to prevent hindsight bias", fontSize = 11.sp, color = lab.textSecondary)
                         }
                         androidx.compose.material3.Switch(checked = blindMode, onCheckedChange = { blindMode = it })
                     }
                     if (blindMode) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             SelectablePill("Index (100.00)", blindDisplayMode == "INDEX", accentColor = lab.accentCyan, onClick = { blindDisplayMode = "INDEX" })
                             SelectablePill("Percent (%)", blindDisplayMode == "PERCENT", accentColor = lab.accentCyan, onClick = { blindDisplayMode = "PERCENT" })
                         }
@@ -980,7 +1075,7 @@ fun StartReplaySheet(
                     },
                     modifier = Modifier.weight(1f).height(42.dp)
                 ) {
-                    Text("🎲 Random Blind", fontWeight = FontWeight.Bold, fontSize = 11.5.sp, color = lab.warningAmber)
+                    Text("🎲 Random Blind", fontWeight = FontWeight.SemiBold, fontSize = 11.sp, color = lab.warningAmber)
                 }
                 Button(
                     onClick = {
@@ -994,8 +1089,8 @@ fun StartReplaySheet(
                 ) {
                     Text(
                         if (blindMode) "Start Blind Replay" else "Start Replay",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
                     )
                 }
             }
@@ -1017,18 +1112,18 @@ fun EditReplayTargetTimeDialog(
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = lab.panelBg,
-        title = { Text("Custom Daily Candle Time (IST)", color = lab.warningAmber, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+        title = { Text("Custom Daily Candle Time (IST)", color = lab.warningAmber, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("${"%02d:%02d".format(h, m)} IST", fontFamily = MonoFont, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = lab.textPrimary)
+                    Text("${"%02d:%02d".format(h, m)} IST", fontFamily = MonoFont, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = lab.textPrimary)
                     OutlinedButton(onClick = {
                         TimePickerDialog(ctx, { _, nh, nm -> h = nh; m = nm }, h, m, true).show()
                     }) {
-                        Text("Pick Time", fontSize = 12.sp, color = lab.warningAmber)
+                        Text("Pick Time", fontSize = 13.sp, color = lab.warningAmber)
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { h = (h + 23) % 24 }, modifier = Modifier.weight(1f)) { Text("-1h", fontSize = 11.sp) }
                     OutlinedButton(onClick = { h = (h + 1) % 24 }, modifier = Modifier.weight(1f)) { Text("+1h", fontSize = 11.sp) }
                     OutlinedButton(onClick = { m = (m + 59) % 60 }, modifier = Modifier.weight(1f)) { Text("-1m", fontSize = 11.sp) }
@@ -1038,7 +1133,7 @@ fun EditReplayTargetTimeDialog(
         },
         confirmButton = {
             Button(onClick = { onSave(h, m) }, colors = ButtonDefaults.buttonColors(containerColor = lab.warningAmber, contentColor = Color.Black)) {
-                Text("Save & Lock", fontWeight = FontWeight.Bold)
+                Text("Save & Lock", fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {

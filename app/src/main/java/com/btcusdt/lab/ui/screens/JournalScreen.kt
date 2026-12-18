@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Menu
@@ -71,6 +72,7 @@ import com.btcusdt.lab.model.JournalNote
 import com.btcusdt.lab.ui.LabUiState
 import com.btcusdt.lab.ui.components.EquityDrawdownChart
 import com.btcusdt.lab.ui.components.KpiCard
+import com.btcusdt.lab.ui.components.LabEmptyState
 import com.btcusdt.lab.ui.components.MetricKeyValueRow
 import com.btcusdt.lab.ui.components.SectionHeader
 import com.btcusdt.lab.ui.components.SelectablePill
@@ -118,7 +120,7 @@ fun JournalScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp)
-                    .padding(horizontal = 6.dp),
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onOpenDrawer, modifier = Modifier.size(48.dp)) {
@@ -135,7 +137,7 @@ fun JournalScreen(
                     Text(
                         "${trades.size} MT5 trades • ${deals.size} deals • Bal $${"%.2f".format(acctBalance)}",
                         fontFamily = MonoFont,
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         color = lab.accentCyan
                     )
                 }
@@ -144,16 +146,16 @@ fun JournalScreen(
                     color = lab.bullish.copy(alpha = 0.16f),
                     border = BorderStroke(1.dp, lab.bullish.copy(alpha = 0.45f)),
                     modifier = Modifier
-                        .padding(end = 6.dp)
+                        .padding(end = 8.dp)
                         .clickable { onSyncMt5Now() }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = "Sync MT5", tint = lab.bullish, modifier = Modifier.size(14.dp))
-                        Text("Sync MT5", fontFamily = MonoFont, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = lab.bullish)
+                        Text("Sync MT5", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.bullish)
                     }
                 }
             }
@@ -178,8 +180,8 @@ fun JournalScreen(
                     text = {
                         Text(
                             title,
-                            fontSize = 11.5.sp,
-                            fontWeight = if (selectedTab == idx) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 11.sp,
+                            fontWeight = if (selectedTab == idx) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (selectedTab == idx) lab.accentCyan else lab.textSecondary,
                             maxLines = 1
                         )
@@ -191,21 +193,13 @@ fun JournalScreen(
 
         if (trades.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("No closed MT5 trades synced yet", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
-                    Text(
-                        "Tap Sync MT5 above to pull your MT5 deal history and build your 55+ metric TradeZella journal.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = lab.textSecondary,
-                        textAlign = TextAlign.Center
-                    )
-                    Button(
-                        onClick = onSyncMt5Now,
-                        colors = ButtonDefaults.buttonColors(containerColor = lab.accentCyan, contentColor = lab.chartBg)
-                    ) {
-                        Text("Sync MT5 Now", fontWeight = FontWeight.Bold)
-                    }
-                }
+                LabEmptyState(
+                    icon = Icons.AutoMirrored.Filled.MenuBook,
+                    title = "No closed MT5 trades synced yet",
+                    guidance = "Sync your MT5 deal history to populate your journal metrics and daily trade breakdown.",
+                    ctaLabel = "Sync MT5 Now",
+                    onCta = onSyncMt5Now
+                )
             }
         } else {
             when (selectedTab) {
@@ -258,19 +252,19 @@ private fun JournalOverviewTab(stats: Mt5JournalStats) {
                 colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
                 border = BorderStroke(1.dp, zellaCol.copy(alpha = 0.5f))
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
-                            Text("ZELLA SCORE", fontFamily = MonoFont, fontSize = 10.sp, color = lab.textMuted)
+                            Text("ZELLA SCORE", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
                             Text(
                                 "${"%.1f".format(stats.zellaScore)} / 100  (Grade $zellaGrade)",
                                 fontFamily = MonoFont,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 color = zellaCol
                             )
                         }
@@ -282,9 +276,9 @@ private fun JournalOverviewTab(stats: Mt5JournalStats) {
                                 "${stats.wins}W • ${stats.losses}L",
                                 fontFamily = MonoFont,
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = zellaCol,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             )
                         }
                     }
@@ -300,7 +294,7 @@ private fun JournalOverviewTab(stats: Mt5JournalStats) {
                     Text(
                         "Best Symbol: ${stats.bestSymbol} • Best Session: ${stats.bestSession} • Best Day: ${stats.bestWeekday}",
                         fontFamily = MonoFont,
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         color = lab.accentCyan
                     )
                 }
@@ -454,7 +448,7 @@ private fun StatSectionCard(title: String, content: @Composable () -> Unit) {
         colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
         border = BorderStroke(1.dp, lab.subtleBorder)
     ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = lab.accentCyan)
             HorizontalDivider(color = lab.subtleBorder, modifier = Modifier.padding(vertical = 4.dp))
             content()
@@ -487,7 +481,7 @@ private fun JournalCalendarTab(trades: List<Mt5JournalTrade>) {
                 colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
                 border = BorderStroke(1.dp, lab.subtleBorder)
             ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -501,7 +495,7 @@ private fun JournalCalendarTab(trades: List<Mt5JournalTrade>) {
                             Text(
                                 "${fmtUsd(monthNet)} • $monthTrades trades",
                                 fontFamily = MonoFont,
-                                fontSize = 10.5.sp,
+                                fontSize = 11.sp,
                                 color = if (monthNet >= 0) lab.bullish else lab.bearish
                             )
                         }
@@ -512,7 +506,7 @@ private fun JournalCalendarTab(trades: List<Mt5JournalTrade>) {
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         listOf("M", "T", "W", "T", "F", "S", "S").forEach { d ->
-                            Text(d, fontFamily = MonoFont, fontSize = 10.sp, color = lab.textMuted, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                            Text(d, fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
                         }
                     }
 
@@ -546,21 +540,21 @@ private fun JournalCalendarTab(trades: List<Mt5JournalTrade>) {
                                         modifier = Modifier.weight(1f).aspectRatio(0.95f)
                                     ) {
                                         Column(
-                                            modifier = Modifier.padding(3.dp),
+                                            modifier = Modifier.padding(4.dp),
                                             verticalArrangement = Arrangement.SpaceBetween,
                                             horizontalAlignment = Alignment.CenterHorizontally
                                         ) {
-                                            Text("$dayNum", fontFamily = MonoFont, fontSize = 9.sp, color = lab.textSecondary)
+                                            Text("$dayNum", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
                                             if (dayList.isNotEmpty()) {
                                                 Text(
                                                     if (dayPnl >= 0) "+$${dayPnl.toInt()}" else "-$${abs(dayPnl).toInt()}",
                                                     fontFamily = MonoFont,
-                                                    fontSize = 8.5.sp,
-                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
                                                     color = fg,
                                                     maxLines = 1
                                                 )
-                                                Text("${dayList.size}T", fontFamily = MonoFont, fontSize = 7.5.sp, color = lab.textMuted)
+                                                Text("${dayList.size}T", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
                                             }
                                         }
                                     }
@@ -606,10 +600,10 @@ private fun BucketCard(title: String, rows: List<JournalBucketStat>) {
             } else {
                 for (r in rows) {
                     val col = if (r.netPnl >= 0) lab.bullish else lab.bearish
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("${r.label} (${r.trades}T • ${fmtPct(r.winRate, 0)} WR • PF ${fmtRatio(r.profitFactor)})", fontFamily = MonoFont, fontSize = 10.sp, color = lab.textPrimary)
-                            Text(fmtUsd(r.netPnl), fontFamily = MonoFont, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = col)
+                            Text("${r.label} (${r.trades}T • ${fmtPct(r.winRate, 0)} WR • PF ${fmtRatio(r.profitFactor)})", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textPrimary)
+                            Text(fmtUsd(r.netPnl), fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = col)
                         }
                         LinearProgressIndicator(
                             progress = { (abs(r.netPnl) / maxAbs).toFloat().coerceIn(0.03f, 1f) },
@@ -651,7 +645,7 @@ private fun JournalTradesAndNotesTab(
 
     LazyColumn(
         contentPadding = PaddingValues(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         item {
@@ -688,7 +682,7 @@ private fun JournalTradesAndNotesTab(
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Save Note", fontWeight = FontWeight.Bold)
+                        Text("Save Note", fontWeight = FontWeight.SemiBold)
                     }
                     if (notes.isNotEmpty()) {
                         HorizontalDivider(color = lab.subtleBorder)
@@ -712,7 +706,7 @@ private fun JournalTradesAndNotesTab(
         }
 
         item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 symbols.forEach { s ->
                     SelectablePill(label = s, selected = symFilter == s, onClick = { symFilter = s })
                 }
@@ -732,27 +726,27 @@ private fun JournalTradesAndNotesTab(
                 colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
                 border = BorderStroke(1.dp, col.copy(alpha = 0.35f))
             ) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(
                             "${t.symbol} ${t.side} • ${"%.2f".format(t.volume)} lots${if (t.exitCount > 1) " (${t.exitCount} exits)" else ""}",
                             fontFamily = MonoFont,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             color = lab.textPrimary
                         )
-                        Text(fmtUsd(t.netPnl), fontFamily = MonoFont, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = col)
+                        Text(fmtUsd(t.netPnl), fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = col)
                     }
                     Text(
                         "Entry ${fmtPrice(t.entryPrice)} → Exit ${fmtPrice(t.exitPrice)} • Hold ${fmtHold(t.holdMinutes)}",
                         fontFamily = MonoFont,
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         color = lab.textSecondary
                     )
                     Text(
                         "${fmt.format(Instant.ofEpochMilli(t.exitMs))} IST • ${t.session} (${t.weekday}) • Comm ${fmtUsd(t.commission)}",
                         fontFamily = MonoFont,
-                        fontSize = 9.5.sp,
+                        fontSize = 11.sp,
                         color = lab.textMuted
                     )
                 }

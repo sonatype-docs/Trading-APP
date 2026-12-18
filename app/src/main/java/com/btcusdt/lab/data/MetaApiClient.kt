@@ -13,12 +13,16 @@ import com.btcusdt.lab.model.Mt5MetaApiConfig
 import com.btcusdt.lab.model.Mt5PendingOrder
 import com.btcusdt.lab.model.Mt5Position
 import com.btcusdt.lab.model.Mt5Snapshot
+import com.btcusdt.lab.model.PriceAlert
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.GZIPInputStream
 import java.net.URLEncoder
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -34,7 +38,33 @@ class MetaApiClient {
         return "https://mt-client-api-v1.$region.agiliumtrade.ai/users/current/accounts/$accountId"
     }
 
+    private val inFlightGets = ConcurrentHashMap<String, CompletableFuture<Result<String>>>()
+
     private fun request(
+        urlStr: String,
+        token: String,
+        method: String = "GET",
+        jsonBody: JSONObject? = null
+    ): Result<String> {
+        if (method == "GET" && jsonBody == null) {
+            val key = "$urlStr|${token.trim()}"
+            val newFuture = CompletableFuture<Result<String>>()
+            val existing = inFlightGets.putIfAbsent(key, newFuture)
+            if (existing != null) {
+                return runCatching { existing.get() }.getOrElse { Result.failure(it) }
+            }
+            return try {
+                val res = executeHttp(urlStr, token, method, null)
+                newFuture.complete(res)
+                res
+            } finally {
+                inFlightGets.remove(key, newFuture)
+            }
+        }
+        return executeHttp(urlStr, token, method, jsonBody)
+    }
+
+    private fun executeHttp(
         urlStr: String,
         token: String,
         method: String = "GET",
@@ -42,9 +72,10 @@ class MetaApiClient {
     ): Result<String> = runCatching {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = method
-            connectTimeout = 12_000
+            connectTimeout = 8_000
             readTimeout = 15_000
             setRequestProperty("Accept", "application/json")
+            setRequestProperty("Accept-Encoding", "gzip")
             setRequestProperty("auth-token", token.trim())
             if (jsonBody != null) {
                 setRequestProperty("Content-Type", "application/json")
@@ -56,7 +87,10 @@ class MetaApiClient {
                 conn.outputStream.bufferedWriter().use { it.write(jsonBody.toString()) }
             }
             val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val rawStream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val stream = if (rawStream != null && conn.contentEncoding?.contains("gzip", ignoreCase = true) == true) {
+                GZIPInputStream(rawStream)
+            } else rawStream
             val body = stream?.bufferedReader()?.readText().orEmpty()
             if (code !in 200..299) {
                 val msg = runCatching { JSONObject(body).optString("message").ifBlank { body } }.getOrDefault(body)
@@ -115,6 +149,58 @@ class MetaApiClient {
                     }
                 }
             }
+            val eaHudObj = root.optJSONObject("eaHud")?.takeIf { it.has("entriesToday") }
+            val eaHud = eaHudObj?.let { h ->
+                com.btcusdt.lab.model.Mt5EaHudTelemetry(
+                    enabled = h.optBoolean("enabled", true),
+                    fromLiveEa = true,
+                    windowState = h.optString("windowState", "ACTIVE"),
+                    entriesToday = h.optInt("entriesToday", 0),
+                    maxEntries = h.optInt("maxEntries", 8),
+                    lossesToday = h.optInt("lossesToday", 0),
+                    maxLosses = h.optInt("maxLosses", 4),
+                    winsToday = h.optInt("winsToday", 0),
+                    beToday = h.optInt("beToday", 0),
+                    openToday = h.optInt("openToday", 0),
+                    realizedNetToday = h.optDouble("realizedNetToday", 0.0),
+                    floatPnlToday = h.optDouble("floatPnlToday", 0.0),
+                    posFloatR = h.optDouble("posFloatR", 0.0),
+                    liveSpreadPts = h.optDouble("liveSpreadPts", 0.0),
+                    sNoTouch = h.optBoolean("sNoTouch", false),
+                    sAtrMult = h.optDouble("sAtrMult", 0.0),
+                    sAtrOk = h.optBoolean("sAtrOk", false),
+                    sBodyPct = h.optDouble("sBodyPct", 0.0),
+                    sBodyOk = h.optBoolean("sBodyOk", false),
+                    sStatus = h.optString("sStatus", "WAIT"),
+                    sLiveNoTouch = h.optBoolean("sLiveNoTouch", false),
+                    sLiveBodyPct = h.optDouble("sLiveBodyPct", 0.0),
+                    sSecsLeft = h.optInt("sSecsLeft", 0),
+                    bNoTouch = h.optBoolean("bNoTouch", false),
+                    bAtrMult = h.optDouble("bAtrMult", 0.0),
+                    bAtrOk = h.optBoolean("bAtrOk", false),
+                    bBodyPct = h.optDouble("bBodyPct", 0.0),
+                    bBodyOk = h.optBoolean("bBodyOk", false),
+                    bStatus = h.optString("bStatus", "WAIT"),
+                    bLiveNoTouch = h.optBoolean("bLiveNoTouch", false),
+                    bLiveBodyPct = h.optDouble("bLiveBodyPct", 0.0),
+                    bSecsLeft = h.optInt("bSecsLeft", 0),
+                    orderSummary = h.optString("orderSummary", "NONE"),
+                    posSummary = h.optString("posSummary", "NONE"),
+                    lockTrigR = h.optDouble("lockTrigR", 2.0),
+                    lockProfitR = h.optDouble("lockProfitR", 1.50),
+                    sEmaVal = h.optDouble("sEmaVal", 0.0),
+                    sGapPts = h.optDouble("sGapPts", 0.0),
+                    sRangePts = h.optDouble("sRangePts", 0.0),
+                    bEmaVal = h.optDouble("bEmaVal", 0.0),
+                    bGapPts = h.optDouble("bGapPts", 0.0),
+                    bRangePts = h.optDouble("bRangePts", 0.0),
+                    dayPf = h.optDouble("dayPf", 0.0),
+                    dayAvgPnl = h.optDouble("dayAvgPnl", 0.0),
+                    dayStreak = h.optInt("dayStreak", 0),
+                    eaPaused = h.optBoolean("eaPaused", false),
+                    eaStoppedToday = h.optBoolean("eaStoppedToday", false)
+                )
+            }
             return@withContext Mt5Snapshot(
                 account = account,
                 positions = positions,
@@ -124,7 +210,8 @@ class MetaApiClient {
                 error = staleErr,
                 quoteBid = qBid,
                 quoteAsk = qAsk,
-                liveSpreads = liveSpreads
+                liveSpreads = liveSpreads,
+                eaHud = eaHud
             )
         }
         if (cfg.token.isBlank() || cfg.accountId.isBlank()) {
@@ -431,12 +518,17 @@ class MetaApiClient {
                 val rulesLines = mutableListOf<String>()
                 var parsedExclHours = emptySet<Int>()
                 var parsedExclDays = emptySet<String>()
+                var parsedSessionFilter = "ALL"
+                var parsedMinAtr = 0.0
+                var parsedMaxAtr = 0.0
+                var parsedMinBody = 0.0
+                var parsedSpreadPts = 0.0
                 if (sp != null) {
                     val exclDaysArr = sp.optJSONArray("excludedWeekdays")
                     val exclDays = if (exclDaysArr != null) (0 until exclDaysArr.length()).mapNotNull { j ->
                         exclDaysArr.optString(j).takeIf { it.isNotBlank() }
                     } else emptyList()
-                    val exclWknd = sp.optBoolean("excludeWeekends", true)
+                    val exclWknd = sp.optBoolean("excludeWeekends", sp.optBoolean("weekdaysOnly", false))
                     val allDays = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
                     val exclSet = exclDays.map { it.take(3).lowercase() }.toMutableSet()
                     if (exclWknd) { exclSet.add("sat"); exclSet.add("sun") }
@@ -478,8 +570,13 @@ class MetaApiClient {
                         rulesLines += "Execution: OCA 1-at-a-time • $parkTxt • Same-bar BE guard • BE buf $beBufPts"
                         rulesLines += "News Blackout: ${if (newsOn) "ON" else "OFF"} • Return side: LIMIT/STOP"
                     } else {
-                        val inp = sp.optJSONObject("pineInputs")
+                        val inp = sp.optJSONObject("inputs") ?: sp.optJSONObject("pineInputs")
                         if (inp != null) {
+                            parsedSessionFilter = inp.optString("sessionFilter", "ALL").uppercase()
+                            parsedMinAtr = inp.optDouble("minAtrMult", 0.0)
+                            parsedMaxAtr = inp.optDouble("maxAtrMult", 0.0)
+                            parsedMinBody = inp.optDouble("minBodyPct", 0.0)
+                            parsedSpreadPts = inp.optDouble("spreadPoints", 0.0)
                             val keys = inp.keys()
                             val pairs = mutableListOf<String>()
                             while (keys.hasNext()) {
@@ -503,7 +600,12 @@ class MetaApiClient {
                     zoneRules = zoneRules,
                     rulesLines = rulesLines,
                     excludedHours = parsedExclHours,
-                    excludedWeekdays = parsedExclDays
+                    excludedWeekdays = parsedExclDays,
+                    sessionFilter = parsedSessionFilter,
+                    minAtrMult = parsedMinAtr,
+                    maxAtrMult = parsedMaxAtr,
+                    minBodyPct = parsedMinBody,
+                    spreadPoints = parsedSpreadPts
                 )
             }
             Mt5AutoStatus(
@@ -525,7 +627,8 @@ class MetaApiClient {
                 lastError = if (s.has("lastError") && !s.isNull("lastError")) s.optString("lastError") else null,
                 newsBlackoutActive = s.optJSONObject("newsBlackout")?.optBoolean("active", false) ?: false,
                 newsBlackoutTitle = s.optJSONObject("newsBlackout")?.optString("title", "") ?: "",
-                newsBlackoutEndsAtMs = s.optJSONObject("newsBlackout")?.optLong("endsAtMs", 0L) ?: 0L
+                newsBlackoutEndsAtMs = s.optJSONObject("newsBlackout")?.optLong("endsAtMs", 0L) ?: 0L,
+                pauseUntilIstDate = c.optString("pauseUntilIstDate", "")
             )
         }.getOrNull()
     }
@@ -539,7 +642,8 @@ class MetaApiClient {
         strategySpec: JSONObject? = null,
         strategySpecs: org.json.JSONArray? = null,
         toggleRunner: JSONObject? = null,
-        removeRunnerId: String? = null
+        removeRunnerId: String? = null,
+        stopToday: Boolean? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         if (!cfg.useLocalBridge) return@withContext Result.failure(IllegalStateException("Local Bridge required"))
         val url = cfg.localBridgeUrl.trim().trimEnd('/')
@@ -552,6 +656,7 @@ class MetaApiClient {
             if (strategySpecs != null) put("strategySpecs", strategySpecs)
             if (toggleRunner != null) put("toggleRunner", toggleRunner)
             if (removeRunnerId != null) put("removeRunner", removeRunnerId)
+            if (stopToday != null) put("stopToday", stopToday)
         }
         request("$url/mt5/auto/config", cfg.token, method = "POST", jsonBody = body)
     }
@@ -633,12 +738,14 @@ class MetaApiClient {
         cfg: Mt5MetaApiConfig,
         symbol: String,
         stepMinutes: Int = 1,
-        limit: Int = 30_000
+        limit: Int = 50_000,
+        sinceMs: Long? = null
     ): Result<List<com.btcusdt.lab.model.Candle>> = withContext(Dispatchers.IO) {
         runCatching {
             if (!cfg.useLocalBridge || cfg.localBridgeUrl.isBlank()) error("Bridge URL not configured")
             val url = cfg.localBridgeUrl.trim().trimEnd('/')
-            val conn = (java.net.URL("$url/mt5/candles?symbol=$symbol&step=$stepMinutes&limit=$limit").openConnection() as java.net.HttpURLConnection).apply {
+            val sinceParam = if (sinceMs != null && sinceMs > 0L) "&sinceMs=$sinceMs" else ""
+            val conn = (java.net.URL("$url/mt5/candles?symbol=$symbol&step=$stepMinutes&limit=$limit$sinceParam").openConnection() as java.net.HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 8_000
                 readTimeout = 20_000
@@ -668,6 +775,78 @@ class MetaApiClient {
                     }
                 }
                 out.sortedBy { it.openTimeMs }
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
+
+    suspend fun fetchBridgeAlerts(cfg: Mt5MetaApiConfig): Result<List<PriceAlert>> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(cfg.useLocalBridge && cfg.localBridgeUrl.isNotBlank())
+            val url = cfg.localBridgeUrl.trim().trimEnd('/')
+            val conn = (URL("$url/mt5/alerts").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5_000
+                readTimeout = 5_000
+                if (cfg.token.isNotBlank()) setRequestProperty("auth-token", cfg.token)
+            }
+            try {
+                require(conn.responseCode in 200..299) { "HTTP ${conn.responseCode}" }
+                val j = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                val arr = j.optJSONArray("alerts") ?: JSONArray()
+                val out = ArrayList<PriceAlert>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id", "").trim()
+                    val sym = o.optString("symbol", "").trim()
+                    val px = o.optDouble("price", 0.0)
+                    if (id.isNotEmpty() && sym.isNotEmpty() && px > 0.0) {
+                        out.add(
+                            PriceAlert(
+                                id = id,
+                                symbol = sym,
+                                price = px,
+                                createdMs = o.optLong("createdMs", o.optLong("createdAtMs", System.currentTimeMillis()))
+                            )
+                        )
+                    }
+                }
+                out
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
+
+    suspend fun pushPriceAlertsToBridge(cfg: Mt5MetaApiConfig, alerts: List<PriceAlert>): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(cfg.useLocalBridge && cfg.localBridgeUrl.isNotBlank())
+            val url = cfg.localBridgeUrl.trim().trimEnd('/')
+            val arr = JSONArray()
+            alerts.forEach { a ->
+                arr.put(JSONObject().apply {
+                    put("id", a.id)
+                    put("symbol", a.symbol)
+                    put("price", a.price)
+                    put("createdMs", a.createdMs)
+                })
+            }
+            val payload = JSONObject().apply { put("alerts", arr) }.toString()
+            val conn = (URL("$url/mt5/alerts").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 5_000
+                readTimeout = 5_000
+                setRequestProperty("Content-Type", "application/json")
+                if (cfg.token.isNotBlank()) setRequestProperty("auth-token", cfg.token)
+            }
+            try {
+                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    val err = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+                    error("HTTP $code $err")
+                }
             } finally {
                 conn.disconnect()
             }

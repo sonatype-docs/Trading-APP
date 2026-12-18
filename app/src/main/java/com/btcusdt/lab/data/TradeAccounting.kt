@@ -134,15 +134,25 @@ object TradeAccounting {
                 }
                 else -> {
                     // Decisive TP / SL / partial+SL position classified by combined reported net sign
-                    isCountedInWr = true
-                    if (reportedPnl > 0.0) {
-                        outcome = PositionOutcome.WIN
-                        isWin = true
-                        isLoss = false
-                    } else {
-                        outcome = PositionOutcome.LOSS
-                        isWin = false
-                        isLoss = true
+                    when {
+                        abs(reportedPnl) < 0.01 -> {
+                            outcome = PositionOutcome.PURE_BE
+                            isCountedInWr = false
+                            isWin = false
+                            isLoss = false
+                        }
+                        reportedPnl > 0.0 -> {
+                            isCountedInWr = true
+                            outcome = PositionOutcome.WIN
+                            isWin = true
+                            isLoss = false
+                        }
+                        else -> {
+                            isCountedInWr = true
+                            outcome = PositionOutcome.LOSS
+                            isWin = false
+                            isLoss = true
+                        }
                     }
                 }
             }
@@ -839,7 +849,8 @@ object TradeAccounting {
         candles: List<Candle>,
         includedZones: Set<String> = setOf("A", "B", "C", "D"),
         slHairThresholdR: Double = 0.10,
-        tpHairThresholdR: Double = 0.15
+        tpHairThresholdR: Double = 0.15,
+        minuteArchive: com.btcusdt.lab.model.PackedMinuteArchive? = null
     ): HairMissStats {
         val filtered = positions.filter { it.zone in includedZones }
         val losses = filtered.filter { it.isLoss }
@@ -875,13 +886,17 @@ object TradeAccounting {
             return ans
         }
 
+        val hasMin = minuteArchive != null && minuteArchive.size > 0
+        val minScale = if (hasMin) minuteArchive!!.priceScale.toDouble().coerceAtLeast(1.0) else 100.0
+        val candleStepMs = if (candles.size >= 2) (candles[1].openTimeMs - candles[0].openTimeMs).coerceAtLeast(60_000L) else 3_600_000L
+
         for (p in losses) {
             val sl = p.slPrice ?: continue
             val tp = p.tpPrice ?: continue
             val riskPts = abs(p.entryPrice - sl)
             if (riskPts <= 1e-6) continue
             val targetR = abs(tp - p.entryPrice) / riskPts
-            val rUsd = (riskPts * p.originalSize).coerceAtLeast(1.0)
+            val rUsd = (riskPts * abs(p.originalSize)).coerceAtLeast(1.0)
             val mfeR = p.mfe / rUsd
 
             if (mfeR >= (targetR - tpHairThresholdR).coerceAtLeast(0.1)) {
@@ -891,12 +906,31 @@ object TradeAccounting {
                 if (missedIds.size < 8) missedIds.add(p.id)
             }
 
-            if (candles.isNotEmpty()) {
-                val cutoffMs = p.entryMs + 16L * 3_600_000L
-                var idx = findStartIdx(p.exitMs)
-                val isBuy = p.side.equals("BUY", ignoreCase = true)
-                var maxOvershootPts = 0.0
-                var hitTpLater = false
+            val isBuy = p.side.equals("BUY", ignoreCase = true)
+            val cutoffMs = p.entryMs + 16L * 3_600_000L
+            var maxOvershootPts = 0.0
+            var hitTpLater = false
+
+            if (hasMin && p.entryMs >= minuteArchive!!.firstMs && p.exitMs <= minuteArchive.lastMs) {
+                val exitMin = (p.exitMs / 60_000L) * 60_000L
+                val raw = minuteArchive.openMs.binarySearch(exitMin)
+                var idx = if (raw >= 0) raw else (-raw - 1)
+                while (idx < minuteArchive.size && minuteArchive.openMs[idx] <= cutoffMs) {
+                    val hi = minuteArchive.highCents[idx].toDouble() / minScale
+                    val lo = minuteArchive.lowCents[idx].toDouble() / minScale
+                    val overshoot = if (isBuy) (sl - lo).coerceAtLeast(0.0) else (hi - sl).coerceAtLeast(0.0)
+                    if (overshoot > maxOvershootPts) maxOvershootPts = overshoot
+                    val reachedTp = if (isBuy) hi >= tp else lo <= tp
+                    if (reachedTp) {
+                        hitTpLater = true
+                        break
+                    }
+                    idx++
+                }
+            } else if (candles.isNotEmpty()) {
+                // Start at the containing bar boundary so the exit bar itself is never skipped
+                val exitBoundary = (p.exitMs / candleStepMs) * candleStepMs
+                var idx = findStartIdx(exitBoundary)
                 while (idx < candles.size && candles[idx].openTimeMs <= cutoffMs) {
                     val b = candles[idx]
                     val overshoot = if (isBuy) (sl - b.low).coerceAtLeast(0.0) else (b.high - sl).coerceAtLeast(0.0)
@@ -908,11 +942,11 @@ object TradeAccounting {
                     }
                     idx++
                 }
-                val overshootR = maxOvershootPts / riskPts
-                if (hitTpLater && overshootR <= slHairThresholdR) {
-                    stoppedByHairCount++
-                    if (stoppedIds.size < 8) stoppedIds.add(p.id)
-                }
+            }
+            val overshootR = maxOvershootPts / riskPts
+            if (hitTpLater && overshootR <= slHairThresholdR) {
+                stoppedByHairCount++
+                if (stoppedIds.size < 8) stoppedIds.add(p.id)
             }
         }
 
@@ -1107,5 +1141,500 @@ object TradeAccounting {
             if (skipNewsDays && com.btcusdt.lab.engine.EconomicCalendar.isNewsDay(p.entryMs)) return@filter false
             true
         }
+    }
+
+    /**
+     * Simulates Precision Tuning (SL cushion +R and/or TP trim -R) on a list of
+     * accounted positions using chronological 1-minute intrabar resolution
+     * when [minuteArchive] is provided (falling back to conservative hourly bars
+     * without skipping the exit bar).
+     */
+    fun applyPrecisionTuning(
+        positions: List<AccountedPosition>,
+        candles: List<Candle>,
+        slCushionR: Double = 0.0,
+        tpTrimR: Double = 0.0,
+        minuteArchive: com.btcusdt.lab.model.PackedMinuteArchive? = null
+    ): List<AccountedPosition> {
+        if (slCushionR <= 0.0 && tpTrimR <= 0.0) return positions
+
+        fun findCandleStartIdx(targetMs: Long): Int {
+            var lo = 0
+            var hi = candles.size - 1
+            var ans = candles.size
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                if (candles[mid].openTimeMs >= targetMs) {
+                    ans = mid
+                    hi = mid - 1
+                } else {
+                    lo = mid + 1
+                }
+            }
+            return ans
+        }
+
+        fun findMinIdx(arch: com.btcusdt.lab.model.PackedMinuteArchive, targetMs: Long): Int {
+            val raw = arch.openMs.binarySearch(targetMs)
+            return if (raw >= 0) raw else (-raw - 1)
+        }
+
+        val hasMin = minuteArchive != null && minuteArchive.size > 0
+        val minScale = if (hasMin) minuteArchive!!.priceScale.toDouble().coerceAtLeast(1.0) else 100.0
+        val hourStepMs = if (candles.size >= 2) (candles[1].openTimeMs - candles[0].openTimeMs).coerceAtLeast(60_000L) else 3_600_000L
+
+        return positions.map { p ->
+            val sl = p.slPrice ?: return@map p
+            val tp = p.tpPrice ?: return@map p
+            val riskPts = abs(p.entryPrice - sl)
+            if (riskPts <= 1e-6) return@map p
+            val targetR = abs(tp - p.entryPrice) / riskPts
+            val rUsd = (riskPts * abs(p.originalSize)).coerceAtLeast(1.0)
+            val effectiveTpR = if (tpTrimR > 0.0) (targetR - tpTrimR).coerceAtLeast(0.25) else targetR
+            val tpScale = if (tpTrimR > 0.0 && targetR > 1e-6) (effectiveTpR / targetR).coerceIn(0.25, 1.0) else 1.0
+
+            if (p.isWin) {
+                if (tpTrimR <= 0.0) return@map p
+                val newPnl = p.reportedPnl * tpScale
+                val newBroker = p.brokerPnl * tpScale
+                val newTp = if (p.side.equals("BUY", ignoreCase = true)) {
+                    p.entryPrice + effectiveTpR * riskPts
+                } else {
+                    p.entryPrice - effectiveTpR * riskPts
+                }
+                return@map p.copy(
+                    reportedPnl = newPnl,
+                    brokerPnl = newBroker,
+                    tpPrice = newTp,
+                    rawComment = "${p.rawComment} (TP-${tpTrimR}R)"
+                )
+            }
+
+            if (p.isLoss) {
+                val isBuy = p.side.equals("BUY", ignoreCase = true)
+                val checkTp = if (tpTrimR > 0.0) {
+                    if (isBuy) p.entryPrice + effectiveTpR * riskPts else p.entryPrice - effectiveTpR * riskPts
+                } else tp
+                val widenedSl = if (slCushionR > 0.0) {
+                    if (isBuy) sl - slCushionR * riskPts else sl + slCushionR * riskPts
+                } else sl
+
+                // 1) Chronological 1m verification when covered by minuteArchive (strictly checks SL before TP)
+                if (hasMin && p.entryMs >= minuteArchive!!.firstMs && p.exitMs <= minuteArchive.lastMs) {
+                    val exitMinBoundary = (p.exitMs / 60_000L) * 60_000L
+                    val entryMinBoundary = (p.entryMs / 60_000L) * 60_000L
+                    val startMs = if (tpTrimR > 0.0) entryMinBoundary else exitMinBoundary
+                    val cutoffMs = p.entryMs + 24L * 3_600_000L
+                    var idx = findMinIdx(minuteArchive, startMs)
+                    var hitTpTimeMs: Long? = null
+                    while (idx < minuteArchive.size && minuteArchive.openMs[idx] <= cutoffMs) {
+                        val tMs = minuteArchive.openMs[idx]
+                        val hi = minuteArchive.highCents[idx].toDouble() / minScale
+                        val lo = minuteArchive.lowCents[idx].toDouble() / minScale
+                        // Once at/after original SL exit minute (or after entry when tpTrim also active), check widened SL FIRST
+                        val checkSlHere = (tMs >= exitMinBoundary) || (tpTrimR > 0.0 && tMs > entryMinBoundary)
+                        val hitWidenedSl = checkSlHere && (if (isBuy) lo <= widenedSl else hi >= widenedSl)
+                        if (hitWidenedSl) {
+                            hitTpTimeMs = null
+                            break
+                        }
+                        val reachedTp = if (isBuy) hi >= checkTp else lo <= checkTp
+                        if (reachedTp) {
+                            hitTpTimeMs = tMs
+                            break
+                        }
+                        idx++
+                    }
+                    if (hitTpTimeMs != null) {
+                        val savedPnl = effectiveTpR * rUsd
+                        val tag = if (tpTrimR > 0.0 && slCushionR > 0.0) "TP (SL+${slCushionR}R/Trim-${tpTrimR}R)"
+                        else if (tpTrimR > 0.0) "TP (Trim -${tpTrimR}R)"
+                        else "TP (SL +${slCushionR}R)"
+                        return@map p.copy(
+                            reportedPnl = savedPnl,
+                            brokerPnl = savedPnl,
+                            outcome = PositionOutcome.WIN,
+                            isWin = true,
+                            isLoss = false,
+                            isCountedInWinRate = true,
+                            exitPrice = checkTp,
+                            exitMs = hitTpTimeMs,
+                            tpPrice = checkTp,
+                            rawComment = tag
+                        )
+                    }
+                    if (slCushionR > 0.0) {
+                        val mult = 1.0 + slCushionR
+                        return@map p.copy(
+                            reportedPnl = p.reportedPnl * mult,
+                            brokerPnl = p.brokerPnl * mult,
+                            rawComment = "${p.rawComment} (+${slCushionR}R)"
+                        )
+                    }
+                    return@map p
+                }
+
+                // 2) Fallback on coarse bars ONLY when minuteArchive is absent: never skip exit bar & check SL before TP
+                if (tpTrimR > 0.0) {
+                    val mfeR = p.mfe / rUsd
+                    if (mfeR >= effectiveTpR && slCushionR <= 0.0) {
+                        val savedPnl = effectiveTpR * rUsd
+                        return@map p.copy(
+                            reportedPnl = savedPnl,
+                            brokerPnl = savedPnl,
+                            outcome = PositionOutcome.WIN,
+                            isWin = true,
+                            isLoss = false,
+                            isCountedInWinRate = true,
+                            exitPrice = checkTp,
+                            tpPrice = checkTp,
+                            rawComment = "TP (Trim -${tpTrimR}R)"
+                        )
+                    }
+                }
+
+                if (slCushionR > 0.0) {
+                    var hitTpTimeMs: Long? = null
+                    if (candles.isNotEmpty()) {
+                        val exitBarBoundary = (p.exitMs / hourStepMs) * hourStepMs
+                        val cutoffMs = p.entryMs + 24L * 3_600_000L
+                        var idx = findCandleStartIdx(exitBarBoundary)
+                        while (idx < candles.size && candles[idx].openTimeMs <= cutoffMs) {
+                            val b = candles[idx]
+                            val hitWidenedSl = if (isBuy) b.low <= widenedSl else b.high >= widenedSl
+                            if (hitWidenedSl) {
+                                hitTpTimeMs = null
+                                break
+                            }
+                            val reachedTp = if (isBuy) b.high >= checkTp else b.low <= checkTp
+                            if (reachedTp) {
+                                hitTpTimeMs = b.openTimeMs
+                                break
+                            }
+                            idx++
+                        }
+                    }
+
+                    if (hitTpTimeMs != null) {
+                        val savedPnl = effectiveTpR * rUsd
+                        return@map p.copy(
+                            reportedPnl = savedPnl,
+                            brokerPnl = savedPnl,
+                            outcome = PositionOutcome.WIN,
+                            isWin = true,
+                            isLoss = false,
+                            isCountedInWinRate = true,
+                            exitPrice = checkTp,
+                            exitMs = hitTpTimeMs,
+                            tpPrice = checkTp,
+                            rawComment = "TP (SL +${slCushionR}R)"
+                        )
+                    } else {
+                        val mult = 1.0 + slCushionR
+                        return@map p.copy(
+                            reportedPnl = p.reportedPnl * mult,
+                            brokerPnl = p.brokerPnl * mult,
+                            rawComment = "${p.rawComment} (+${slCushionR}R)"
+                        )
+                    }
+                }
+            }
+            p
+        }
+    }
+
+    data class BeAnalysisStats(
+        val totalPositions: Int = 0,
+        val beCount: Int = 0,
+        val bePct: Double = 0.0,
+        val avgMfeR: Double = 0.0,
+        val maxMfeR: Double = 0.0,
+        val bucket0to1R: Int = 0,
+        val bucket1to2R: Int = 0,
+        val bucket2to3R: Int = 0,
+        val bucket3to4R: Int = 0,
+        val bucket4PlusR: Int = 0,
+        val wouldHitSlCount: Int = 0,
+        val wouldHitTpCount: Int = 0,
+        val unresolvedCount: Int = 0,
+        val currentNet: Double = 0.0,
+        val currentWr: Double = 0.0,
+        val currentPf: Double = 0.0,
+        val currentDd: Double = 0.0,
+        val noBeNet: Double = 0.0,
+        val noBeWr: Double = 0.0,
+        val noBePf: Double = 0.0,
+        val noBeDd: Double = 0.0,
+        val lockNet: Double = 0.0,
+        val lockWr: Double = 0.0,
+        val lockPf: Double = 0.0,
+        val lockDd: Double = 0.0,
+        val lockRecoveredCount: Int = 0,
+        val isBeWorthIt: Boolean = true,
+        val beValueDeltaUsd: Double = 0.0
+    )
+
+    private fun isBePosition(p: AccountedPosition): Boolean =
+        p.outcome == PositionOutcome.PURE_BE || (abs(p.reportedPnl) < 0.01 && p.legs.any { it.exitId == "BE" })
+
+    private fun traceBeOutcome(
+        p: AccountedPosition,
+        candles: List<Candle>,
+        minuteArchive: com.btcusdt.lab.model.PackedMinuteArchive? = null
+    ): String {
+        val sl = p.slPrice ?: return "UNRESOLVED"
+        val tp = p.tpPrice ?: return "UNRESOLVED"
+        val isBuy = p.side.equals("BUY", ignoreCase = true)
+        val cutoffMs = p.entryMs + 24L * 3_600_000L
+        if (minuteArchive != null && minuteArchive.size > 0 && p.exitMs <= minuteArchive.lastMs) {
+            val scale = minuteArchive.priceScale.toDouble().coerceAtLeast(1.0)
+            val startMin = (p.exitMs / 60_000L) * 60_000L
+            val raw = minuteArchive.openMs.binarySearch(startMin)
+            var idx = if (raw >= 0) raw else (-raw - 1)
+            while (idx < minuteArchive.size && minuteArchive.openMs[idx] <= cutoffMs) {
+                val hi = minuteArchive.highCents[idx].toDouble() / scale
+                val lo = minuteArchive.lowCents[idx].toDouble() / scale
+                val hitSl = if (isBuy) lo <= sl else hi >= sl
+                val hitTp = if (isBuy) hi >= tp else lo <= tp
+                if (hitSl) return "SL"
+                if (hitTp) return "TP"
+                idx++
+            }
+            return "UNRESOLVED"
+        }
+        if (candles.isEmpty()) return "UNRESOLVED"
+        val barStep = if (candles.size >= 2) (candles[1].openTimeMs - candles[0].openTimeMs).coerceAtLeast(60_000L) else 3_600_000L
+        val startBoundary = (p.exitMs / barStep) * barStep
+        var lo = 0
+        var hi = candles.size - 1
+        var idx = candles.size
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            if (candles[mid].openTimeMs >= startBoundary) {
+                idx = mid; hi = mid - 1
+            } else {
+                lo = mid + 1
+            }
+        }
+        while (idx < candles.size && candles[idx].openTimeMs <= cutoffMs) {
+            val b = candles[idx]
+            val hitSl = if (isBuy) b.low <= sl else b.high >= sl
+            val hitTp = if (isBuy) b.high >= tp else b.low <= tp
+            if (hitSl) return "SL"
+            if (hitTp) return "TP"
+            idx++
+        }
+        return "UNRESOLVED"
+    }
+
+    private fun traceProfitLockClippedOnWinner(
+        p: AccountedPosition,
+        riskPts: Double,
+        lockTriggerR: Double,
+        lockProfitR: Double,
+        minuteArchive: com.btcusdt.lab.model.PackedMinuteArchive?
+    ): Boolean {
+        if (minuteArchive == null || minuteArchive.size == 0 || riskPts <= 1e-6 || p.exitMs <= p.entryMs) return false
+        if (p.exitMs > minuteArchive.lastMs) return false
+        val isBuy = p.side.equals("BUY", ignoreCase = true)
+        val trigPx = if (isBuy) p.entryPrice + riskPts * lockTriggerR else p.entryPrice - riskPts * lockTriggerR
+        val lockPx = if (isBuy) p.entryPrice + riskPts * lockProfitR else p.entryPrice - riskPts * lockProfitR
+        val scale = minuteArchive.priceScale.toDouble().coerceAtLeast(1.0)
+        val startMin = ((p.entryMs / 60_000L) + 1L) * 60_000L
+        val raw = minuteArchive.openMs.binarySearch(startMin)
+        var idx = if (raw >= 0) raw else (-raw - 1)
+        var locked = false
+        while (idx < minuteArchive.size && minuteArchive.openMs[idx] <= p.exitMs) {
+            val hi = minuteArchive.highCents[idx].toDouble() / scale
+            val lo = minuteArchive.lowCents[idx].toDouble() / scale
+            if (locked) {
+                val hitLock = if (isBuy) lo <= lockPx else hi >= lockPx
+                if (hitLock) return true
+            }
+            val reachedTrig = if (isBuy) hi >= trigPx else lo <= trigPx
+            if (reachedTrig) locked = true
+            idx++
+        }
+        return false
+    }
+
+    fun applyBeOverride(
+        positions: List<AccountedPosition>,
+        candles: List<Candle>,
+        mode: String = "NONE",
+        lockTriggerR: Double = 3.0,
+        lockProfitR: Double = 1.0,
+        minuteArchive: com.btcusdt.lab.model.PackedMinuteArchive? = null
+    ): List<AccountedPosition> {
+        if (mode == "NONE") return positions
+        return positions.map { p ->
+            val sl = p.slPrice
+            val tp = p.tpPrice
+            val riskPts = if (sl != null) abs(p.entryPrice - sl) else 0.0
+            val rUsd = if (riskPts > 1e-6 && abs(p.originalSize) > 1e-9) {
+                (riskPts * abs(p.originalSize)).coerceAtLeast(1.0)
+            } else {
+                100.0
+            }
+            val isBuy = p.side.equals("BUY", ignoreCase = true)
+
+            if (mode == "PROFIT_LOCK") {
+                if (!isBePosition(p)) {
+                    if (p.isWin && p.reportedPnl > 0.0 && riskPts > 1e-6 &&
+                        traceProfitLockClippedOnWinner(p, riskPts, lockTriggerR, lockProfitR, minuteArchive)
+                    ) {
+                        val lockedPnl = lockProfitR * rUsd
+                        val lockPx = if (isBuy) p.entryPrice + riskPts * lockProfitR else p.entryPrice - riskPts * lockProfitR
+                        return@map p.copy(
+                            reportedPnl = lockedPnl,
+                            brokerPnl = lockedPnl,
+                            outcome = PositionOutcome.WIN,
+                            isCountedInWinRate = true,
+                            isWin = true,
+                            isLoss = false,
+                            exitPrice = lockPx,
+                            rawComment = "LockClip +${lockProfitR}R@${lockTriggerR}R"
+                        )
+                    }
+                    return@map p
+                }
+                val mfeR = p.mfe / rUsd
+                if (mfeR >= lockTriggerR) {
+                    val lockedPnl = lockProfitR * rUsd
+                    val lockPx = if (isBuy) p.entryPrice + riskPts * lockProfitR else p.entryPrice - riskPts * lockProfitR
+                    return@map p.copy(
+                        reportedPnl = lockedPnl,
+                        brokerPnl = lockedPnl,
+                        outcome = PositionOutcome.WIN,
+                        isCountedInWinRate = true,
+                        isWin = true,
+                        isLoss = false,
+                        exitPrice = lockPx,
+                        rawComment = "Lock +${lockProfitR}R@${lockTriggerR}R"
+                    )
+                }
+                return@map p
+            }
+
+            if (!isBePosition(p)) return@map p
+            val targetR = if (tp != null && riskPts > 1e-6) abs(tp - p.entryPrice) / riskPts else 5.0
+            if (mode == "NO_BE") {
+                if (sl == null || tp == null) {
+                    return@map p.copy(
+                        reportedPnl = -rUsd,
+                        brokerPnl = -rUsd,
+                        outcome = PositionOutcome.LOSS,
+                        isCountedInWinRate = true,
+                        isWin = false,
+                        isLoss = true,
+                        rawComment = "No-BE -> SL"
+                    )
+                }
+                return@map when (traceBeOutcome(p, candles, minuteArchive)) {
+                    "SL" -> p.copy(
+                        reportedPnl = -rUsd,
+                        brokerPnl = -rUsd,
+                        outcome = PositionOutcome.LOSS,
+                        isCountedInWinRate = true,
+                        isWin = false,
+                        isLoss = true,
+                        exitPrice = sl,
+                        rawComment = "NoBE->SL"
+                    )
+                    "TP" -> {
+                        val tpPnl = targetR * rUsd
+                        p.copy(
+                            reportedPnl = tpPnl,
+                            brokerPnl = tpPnl,
+                            outcome = PositionOutcome.WIN,
+                            isCountedInWinRate = true,
+                            isWin = true,
+                            isLoss = false,
+                            exitPrice = tp,
+                            rawComment = "NoBE->TP"
+                        )
+                    }
+                    else -> p
+                }
+            }
+            p
+        }
+    }
+
+    fun computeBeAnalysisStats(
+        positions: List<AccountedPosition>,
+        candles: List<Candle>,
+        includedZones: Set<String> = setOf("A", "B", "C", "D"),
+        lockTriggerR: Double = 3.0,
+        lockProfitR: Double = 1.0,
+        minuteArchive: com.btcusdt.lab.model.PackedMinuteArchive? = null
+    ): BeAnalysisStats {
+        val scoped = positions.filter { it.zone in includedZones }
+        val beList = scoped.filter { isBePosition(it) }
+        val curStats = computeStats(scoped, includedZones = includedZones)
+        val noBePos = applyBeOverride(scoped, candles, "NO_BE", lockTriggerR, lockProfitR, minuteArchive)
+        val noBeStats = computeStats(noBePos, includedZones = includedZones)
+        val lockPos = applyBeOverride(scoped, candles, "PROFIT_LOCK", lockTriggerR, lockProfitR, minuteArchive)
+        val lockStats = computeStats(lockPos, includedZones = includedZones)
+
+        var sumMfeR = 0.0
+        var maxMfeR = 0.0
+        var b0 = 0; var b1 = 0; var b2 = 0; var b3 = 0; var b4 = 0
+        var wouldSl = 0; var wouldTp = 0; var unres = 0
+        var lockRec = 0
+
+        for (p in beList) {
+            val sl = p.slPrice
+            val riskPts = if (sl != null) abs(p.entryPrice - sl) else 0.0
+            val rUsd = if (riskPts > 1e-6) (riskPts * abs(p.originalSize)).coerceAtLeast(1.0) else 100.0
+            val mfeR = (p.mfe / rUsd).coerceAtLeast(0.0)
+            sumMfeR += mfeR
+            if (mfeR > maxMfeR) maxMfeR = mfeR
+            when {
+                mfeR < 1.0 -> b0++
+                mfeR < 2.0 -> b1++
+                mfeR < 3.0 -> b2++
+                mfeR < 4.0 -> b3++
+                else -> b4++
+            }
+            if (mfeR >= lockTriggerR) lockRec++
+            when (traceBeOutcome(p, candles, minuteArchive)) {
+                "SL" -> wouldSl++
+                "TP" -> wouldTp++
+                else -> unres++
+            }
+        }
+
+        val delta = curStats.reportedNet - noBeStats.reportedNet
+        return BeAnalysisStats(
+            totalPositions = scoped.size,
+            beCount = beList.size,
+            bePct = if (scoped.isNotEmpty()) (beList.size * 100.0) / scoped.size else 0.0,
+            avgMfeR = if (beList.isNotEmpty()) sumMfeR / beList.size else 0.0,
+            maxMfeR = maxMfeR,
+            bucket0to1R = b0,
+            bucket1to2R = b1,
+            bucket2to3R = b2,
+            bucket3to4R = b3,
+            bucket4PlusR = b4,
+            wouldHitSlCount = wouldSl,
+            wouldHitTpCount = wouldTp,
+            unresolvedCount = unres,
+            currentNet = curStats.reportedNet,
+            currentWr = curStats.winRate,
+            currentPf = curStats.profitFactor,
+            currentDd = curStats.closedDrawdown,
+            noBeNet = noBeStats.reportedNet,
+            noBeWr = noBeStats.winRate,
+            noBePf = noBeStats.profitFactor,
+            noBeDd = noBeStats.closedDrawdown,
+            lockNet = lockStats.reportedNet,
+            lockWr = lockStats.winRate,
+            lockPf = lockStats.profitFactor,
+            lockDd = lockStats.closedDrawdown,
+            lockRecoveredCount = lockRec,
+            isBeWorthIt = delta >= 0.0,
+            beValueDeltaUsd = delta
+        )
     }
 }

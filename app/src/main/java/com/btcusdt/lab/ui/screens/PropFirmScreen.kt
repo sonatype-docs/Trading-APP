@@ -111,7 +111,7 @@ fun PropFirmScreen(
                 .fillMaxWidth()
                 .background(lab.panelBg)
                 .statusBarsPadding()
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onOpenDrawer) {
@@ -122,7 +122,7 @@ fun PropFirmScreen(
                 Text(
                     "LuxAlgo Engine • 10,000 Paths • Seed ${cfg.seed}",
                     fontFamily = MonoFont,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     color = lab.accentCyan,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -140,7 +140,7 @@ fun PropFirmScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // 1. Source Strategy / Preset / Combo Dropdown Card
             item {
@@ -150,7 +150,7 @@ fun PropFirmScreen(
                     border = BorderStroke(1.dp, lab.subtleBorder)
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("STRATEGY / PRESET / COMBO SOURCE", fontFamily = MonoFont, fontSize = 10.sp, color = lab.textMuted)
+                        Text("STRATEGY / PRESET / COMBO SOURCE", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = lab.panelElevated,
@@ -160,7 +160,7 @@ fun PropFirmScreen(
                                 .clickable { showSourcePicker = true }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
@@ -175,7 +175,7 @@ fun PropFirmScreen(
                                         Text(
                                             text = "${activeSource.group} • ${activeSource.detail}",
                                             fontFamily = MonoFont,
-                                            fontSize = 10.sp,
+                                            fontSize = 11.sp,
                                             color = lab.accentCyan
                                         )
                                     }
@@ -185,7 +185,7 @@ fun PropFirmScreen(
                         }
 
                         if (state.propFirmSourceId == "MANUAL_STATS") {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 PfNumField("Win Rate %", cfg.manualWinRatePct.toString(), Modifier.weight(1f)) { v ->
                                     v.toDoubleOrNull()?.takeIf { it in 1.0..99.0 }?.let { x -> onUpdateConfig { it.copy(manualWinRatePct = x) } }
                                 }
@@ -226,7 +226,7 @@ fun PropFirmScreen(
                                 Text(
                                     "Tgt ${cfg.phase1TargetPct}%${if (cfg.phasesCount >= 2) "/${cfg.phase2TargetPct}%" else ""} • MaxDD ${cfg.maxLossPct}% (${cfg.maxLossMode.name.take(6)}) • Daily ${cfg.dailyLossPct}%",
                                     fontFamily = MonoFont,
-                                    fontSize = 9.5.sp,
+                                    fontSize = 11.sp,
                                     color = lab.textSecondary
                                 )
                             }
@@ -236,7 +236,7 @@ fun PropFirmScreen(
                         // Preset selector pills
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             PropFirmSimEngine.PRESETS.forEach { preset ->
                                 SelectablePill(
@@ -248,7 +248,7 @@ fun PropFirmScreen(
                         }
 
                         // Sizing Basis & Risk % quick row
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             SelectablePill(
                                 label = if (cfg.sizingBasis == PropFirmSizingBasis.NORMALIZED_R_RISK_PCT) "Sizing: Risk %" else "Sizing: Actual $",
                                 selected = cfg.sizingBasis == PropFirmSizingBasis.NORMALIZED_R_RISK_PCT,
@@ -274,8 +274,8 @@ fun PropFirmScreen(
                         }
 
                         AnimatedVisibility(visible = showRulesEditor) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     PfNumField("Account $", cfg.accountSize.toInt().toString(), Modifier.weight(1.2f)) { v ->
                                         v.toDoubleOrNull()?.takeIf { it >= 1000 }?.let { a -> onUpdateConfig { it.copy(presetId = "custom", accountSize = a) } }
                                     }
@@ -291,7 +291,7 @@ fun PropFirmScreen(
                                         }
                                     }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     PfNumField("Max DD %", cfg.maxLossPct.toString(), Modifier.weight(1f)) { v ->
                                         v.toDoubleOrNull()?.takeIf { it > 0 }?.let { x -> onUpdateConfig { it.copy(presetId = "custom", maxLossPct = x) } }
                                     }
@@ -307,7 +307,7 @@ fun PropFirmScreen(
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     PropFirmMaxLossMode.entries.forEach { mode ->
                                         SelectablePill(
@@ -317,7 +317,7 @@ fun PropFirmScreen(
                                         )
                                     }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     PfNumField("Fee $", cfg.challengeFeeUsd.toString(), Modifier.weight(1f)) { v ->
                                         v.toDoubleOrNull()?.takeIf { it >= 0 }?.let { x -> onUpdateConfig { it.copy(presetId = "custom", challengeFeeUsd = x) } }
                                     }
@@ -340,7 +340,7 @@ fun PropFirmScreen(
                         }
 
                         if (state.propFirmStatus.isNotBlank()) {
-                            Text(state.propFirmStatus, fontFamily = MonoFont, fontSize = 10.5.sp, color = lab.accentCyan)
+                            Text(state.propFirmStatus, fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
                         }
                         if (state.isRunningPropFirm) {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = lab.accentCyan, trackColor = lab.panelElevated)
@@ -360,7 +360,7 @@ fun PropFirmScreen(
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = if (state.isRunningPropFirm) "Stop Simulation" else "Run ${fmtInt(cfg.simulationsCount)} Monte Carlo Journeys",
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = if (state.isRunningPropFirm) Color.White else Color.Black
                             )
                         }
@@ -383,12 +383,12 @@ fun PropFirmScreen(
                         color = lab.panelElevated,
                         border = BorderStroke(1.dp, lab.accentCyan.copy(alpha = 0.28f))
                     ) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(res.sourceLabel, style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
                             Text(
                                 "${fmtInt(res.tradeCount)} trades • WR ${fmtPct(res.winRatePct)} • AvgWin ${String.format("%.2f", res.avgWinR)}R / AvgLoss ${String.format("%.2f", res.avgLossR)}R • ${String.format("%.2f", res.tradesPerDay)} trd/day",
                                 fontFamily = MonoFont,
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
                                 color = lab.textSecondary
                             )
                         }
@@ -441,7 +441,7 @@ fun PropFirmScreen(
                         border = BorderStroke(1.dp, lab.subtleBorder)
                     ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("OUTCOME & BREACH BREAKDOWN", fontFamily = MonoFont, fontSize = 10.sp, color = lab.textMuted)
+                            Text("OUTCOME & BREACH BREAKDOWN", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
                             val pPass = (res.passRatePct / 100.0).toFloat().coerceIn(0f, 1f)
                             val pDaily = (res.dailyBreachPct / 100.0).toFloat().coerceIn(0f, 1f)
                             val pMax = (res.maxDdBreachPct / 100.0).toFloat().coerceIn(0f, 1f)
@@ -459,11 +459,11 @@ fun PropFirmScreen(
                                 if (pTime > 0.005f) Box(Modifier.weight(pTime).fillMaxSize().background(lab.textMuted))
                             }
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Pass ${fmtPct(res.passRatePct)}", fontFamily = MonoFont, fontSize = 10.sp, color = lab.bullish)
-                                Text("Daily DD ${fmtPct(res.dailyBreachPct)}", fontFamily = MonoFont, fontSize = 10.sp, color = lab.warningAmber)
-                                Text("Max DD ${fmtPct(res.maxDdBreachPct)}", fontFamily = MonoFont, fontSize = 10.sp, color = lab.bearish)
+                                Text("Pass ${fmtPct(res.passRatePct)}", fontFamily = MonoFont, fontSize = 11.sp, color = lab.bullish)
+                                Text("Daily DD ${fmtPct(res.dailyBreachPct)}", fontFamily = MonoFont, fontSize = 11.sp, color = lab.warningAmber)
+                                Text("Max DD ${fmtPct(res.maxDdBreachPct)}", fontFamily = MonoFont, fontSize = 11.sp, color = lab.bearish)
                                 if (res.timeBreachPct > 0.1) {
-                                    Text("Time ${fmtPct(res.timeBreachPct)}", fontFamily = MonoFont, fontSize = 10.sp, color = lab.textMuted)
+                                    Text("Time ${fmtPct(res.timeBreachPct)}", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
                                 }
                             }
                         }
@@ -480,8 +480,8 @@ fun PropFirmScreen(
                         ) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("MONTE CARLO EQUITY FAN (P5 / P50 / P95)", fontFamily = MonoFont, fontSize = 10.sp, color = lab.textMuted)
-                                    Text("${res.durationMs}ms", fontFamily = MonoFont, fontSize = 10.sp, color = lab.textMuted)
+                                    Text("MONTE CARLO EQUITY FAN (P5 / P50 / P95)", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
+                                    Text("${res.durationMs}ms", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
                                 }
                                 PropFirmFanChart(res = res, cfg = cfg, modifier = Modifier.fillMaxWidth().height(170.dp))
                             }
@@ -500,9 +500,9 @@ fun PropFirmScreen(
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Column {
-                                        Text("OPTIMAL RISK % SWEEP", fontFamily = MonoFont, fontSize = 10.sp, color = lab.textMuted)
+                                        Text("OPTIMAL RISK % SWEEP", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
                                         res.optimalRiskPct?.let { opt ->
-                                            Text("Peak EV at ${String.format("%.2f", opt)}% risk/trade", fontFamily = MonoFont, fontSize = 11.sp, color = lab.bullish, fontWeight = FontWeight.Bold)
+                                            Text("Peak EV at ${String.format("%.2f", opt)}% risk/trade", fontFamily = MonoFont, fontSize = 11.sp, color = lab.bullish, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                     res.optimalRiskPct?.let { opt ->
@@ -513,7 +513,7 @@ fun PropFirmScreen(
                                             },
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                                         ) {
-                                            Text("Apply ${String.format("%.2f", opt)}%", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                            Text("Apply ${String.format("%.2f", opt)}%", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                 }
@@ -525,13 +525,13 @@ fun PropFirmScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .background(if (isOpt) lab.bullish.copy(alpha = 0.12f) else Color.Transparent, RoundedCornerShape(6.dp))
-                                                .padding(horizontal = 6.dp, vertical = 3.dp),
+                                                .padding(horizontal = 8.dp, vertical = 4.dp),
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text("${String.format("%.2f", pt.riskPct)}%", fontFamily = MonoFont, fontSize = 10.5.sp, color = if (isOpt) lab.bullish else lab.textPrimary, fontWeight = if (isOpt) FontWeight.Bold else FontWeight.Normal)
-                                            Text("Pass ${fmtPct(pt.passRatePct)}", fontFamily = MonoFont, fontSize = 10.5.sp, color = lab.textSecondary)
-                                            Text("EV ${fmtUsd(pt.expectedValueUsd)}", fontFamily = MonoFont, fontSize = 10.5.sp, color = if (pt.expectedValueUsd >= 0) lab.bullish else lab.bearish)
-                                            Text("${pt.medianDays}d", fontFamily = MonoFont, fontSize = 10.5.sp, color = lab.textMuted)
+                                            Text("${String.format("%.2f", pt.riskPct)}%", fontFamily = MonoFont, fontSize = 11.sp, color = if (isOpt) lab.bullish else lab.textPrimary, fontWeight = if (isOpt) FontWeight.SemiBold else FontWeight.Normal)
+                                            Text("Pass ${fmtPct(pt.passRatePct)}", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
+                                            Text("EV ${fmtUsd(pt.expectedValueUsd)}", fontFamily = MonoFont, fontSize = 11.sp, color = if (pt.expectedValueUsd >= 0) lab.bullish else lab.bearish)
+                                            Text("${pt.medianDays}d", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
                                         }
                                     }
                                 }
@@ -565,10 +565,10 @@ private fun PfKpiCard(title: String, value: String, sub: String, color: Color, m
         colors = CardDefaults.cardColors(containerColor = lab.panelBg),
         border = BorderStroke(1.dp, lab.subtleBorder)
     ) {
-        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.textMuted)
-            Text(value, fontFamily = MonoFont, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = color)
-            Text(sub, fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
+            Text(value, fontFamily = MonoFont, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = color)
+            Text(sub, fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -621,7 +621,7 @@ private fun PropFirmFanChart(res: PropFirmSimResult, cfg: PropFirmSimConfig, mod
 @Composable
 private fun PropFirmRiskSweepChart(points: List<PropFirmRiskSweepPoint>, optimalRiskPct: Double?, modifier: Modifier = Modifier) {
     val lab = LocalLabColors.current
-    Canvas(modifier = modifier.background(lab.panelElevated, RoundedCornerShape(8.dp)).padding(10.dp)) {
+    Canvas(modifier = modifier.background(lab.panelElevated, RoundedCornerShape(8.dp)).padding(12.dp)) {
         if (points.size < 2) return@Canvas
         val w = size.width
         val h = size.height
@@ -683,7 +683,7 @@ private fun PropFirmSourcePickerDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(filtered, key = { it.id }) { opt ->
                         val active = opt.id == selectedId
                         Surface(
@@ -692,9 +692,9 @@ private fun PropFirmSourcePickerDialog(
                             border = BorderStroke(1.dp, if (active) lab.accentCyan else lab.subtleBorder),
                             modifier = Modifier.fillMaxWidth().clickable { onSelect(opt.id) }
                         ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Text(opt.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = lab.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text("${opt.group} • ${opt.detail}", fontFamily = MonoFont, fontSize = 10.sp, color = if (active) lab.accentCyan else lab.textMuted)
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(opt.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = lab.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text("${opt.group} • ${opt.detail}", fontFamily = MonoFont, fontSize = 11.sp, color = if (active) lab.accentCyan else lab.textMuted)
                             }
                         }
                     }
@@ -723,7 +723,7 @@ private fun PfNumField(label: String, value: String, modifier: Modifier = Modifi
             text = it
             onValue(it)
         },
-        label = { Text(label, fontSize = 9.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        label = { Text(label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         modifier = modifier

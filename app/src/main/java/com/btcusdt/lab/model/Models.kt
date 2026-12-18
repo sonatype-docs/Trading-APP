@@ -8,6 +8,11 @@ enum class WorkspaceDestination(val label: String, val shortLabel: String) {
     MT5_LIVE("MT5 Live", "MT5"),
     MATRIX("Matrix Lab", "Matrix"),
     LIQUIDITY_SWEEP("Liquidity Sweep", "Liq Sweep"),
+    FIVE_EMA("5 EMA Breakout", "5 EMA"),
+    SAVED_STRATEGIES("Saved Strategies", "Saved"),
+    SILVER_BULLET("Silver Bullet", "Silver Bullet"),
+    SUPERTREND("Supertrend", "Supertrend"),
+    DOJI_BREAKOUT("Doji Breakout", "Doji"),
     PROP_FIRM("Prop Firm", "Prop Firm"),
     RESEARCH("Research Lab", "Research"),
     JOURNAL("Journal", "Journal"),
@@ -59,11 +64,13 @@ enum class ChartType(val label: String) {
 enum class ThemeMode(val label: String, val shortLabel: String) {
     DARK_NAVY("Dark Theme", "Dark"),
     PURE_AMOLED("Pure AMOLED", "AMOLED"),
+    CATPPUCCIN_MOCHA("Catppuccin Mocha", "Mocha"),
     LIGHT("Light Theme", "Light");
 
     fun next(): ThemeMode = when (this) {
         DARK_NAVY -> PURE_AMOLED
-        PURE_AMOLED -> LIGHT
+        PURE_AMOLED -> CATPPUCCIN_MOCHA
+        CATPPUCCIN_MOCHA -> LIGHT
         LIGHT -> DARK_NAVY
     }
 }
@@ -459,6 +466,57 @@ data class Mt5DealHistory(
 )
 
 @Immutable
+data class Mt5EaHudTelemetry(
+    val enabled: Boolean = true,
+    val fromLiveEa: Boolean = false,
+    val windowState: String = "ACTIVE",
+    val entriesToday: Int = 0,
+    val maxEntries: Int = 8,
+    val lossesToday: Int = 0,
+    val maxLosses: Int = 4,
+    val winsToday: Int = 0,
+    val beToday: Int = 0,
+    val openToday: Int = 0,
+    val realizedNetToday: Double = 0.0,
+    val floatPnlToday: Double = 0.0,
+    val posFloatR: Double = 0.0,
+    val liveSpreadPts: Double = 0.0,
+    val sNoTouch: Boolean = false,
+    val sAtrMult: Double = 0.0,
+    val sAtrOk: Boolean = false,
+    val sBodyPct: Double = 0.0,
+    val sBodyOk: Boolean = false,
+    val sStatus: String = "WAIT",
+    val sLiveNoTouch: Boolean = false,
+    val sLiveBodyPct: Double = 0.0,
+    val sSecsLeft: Int = 0,
+    val bNoTouch: Boolean = false,
+    val bAtrMult: Double = 0.0,
+    val bAtrOk: Boolean = false,
+    val bBodyPct: Double = 0.0,
+    val bBodyOk: Boolean = false,
+    val bStatus: String = "WAIT",
+    val bLiveNoTouch: Boolean = false,
+    val bLiveBodyPct: Double = 0.0,
+    val bSecsLeft: Int = 0,
+    val orderSummary: String = "NONE",
+    val posSummary: String = "NONE",
+    val lockTrigR: Double = 2.0,
+    val lockProfitR: Double = 1.50,
+    val sEmaVal: Double = 0.0,
+    val sGapPts: Double = 0.0,
+    val sRangePts: Double = 0.0,
+    val bEmaVal: Double = 0.0,
+    val bGapPts: Double = 0.0,
+    val bRangePts: Double = 0.0,
+    val dayPf: Double = 0.0,
+    val dayAvgPnl: Double = 0.0,
+    val dayStreak: Int = 0,
+    val eaPaused: Boolean = false,
+    val eaStoppedToday: Boolean = false
+)
+
+@Immutable
 data class Mt5Snapshot(
     val account: Mt5AccountInfo? = null,
     val positions: List<Mt5Position> = emptyList(),
@@ -468,7 +526,8 @@ data class Mt5Snapshot(
     val error: String? = null,
     val quoteBid: Double? = null,
     val quoteAsk: Double? = null,
-    val liveSpreads: Map<String, Double> = emptyMap()
+    val liveSpreads: Map<String, Double> = emptyMap(),
+    val eaHud: Mt5EaHudTelemetry? = null
 )
 
 @Immutable
@@ -640,7 +699,12 @@ data class Mt5AutoRunner(
     val zoneRules: List<Mt5RunnerZoneRule> = emptyList(),
     val rulesLines: List<String> = emptyList(),
     val excludedHours: Set<Int> = emptySet(),
-    val excludedWeekdays: Set<String> = emptySet()
+    val excludedWeekdays: Set<String> = emptySet(),
+    val sessionFilter: String = "ALL",
+    val minAtrMult: Double = 0.0,
+    val maxAtrMult: Double = 0.0,
+    val minBodyPct: Double = 0.0,
+    val spreadPoints: Double = 0.0
 )
 
 @Immutable
@@ -663,7 +727,8 @@ data class Mt5AutoStatus(
     val lastError: String? = null,
     val newsBlackoutActive: Boolean = false,
     val newsBlackoutTitle: String = "",
-    val newsBlackoutEndsAtMs: Long = 0L
+    val newsBlackoutEndsAtMs: Long = 0L,
+    val pauseUntilIstDate: String = ""
 )
 
 enum class StrategyPresetTemplate(
@@ -923,7 +988,7 @@ data class LiquiditySweepConfig(
     val sizingMode: String = "Fixed quantity", // "Fixed quantity" or "Risk per trade"
     val orderQuantity: Double = 0.10, // MT5 lots: 0.10 = 10 Pine units, 0.01 = 1 Pine unit
     val riskPerTrade: Double = 100.0,
-    val quantityStep: Double = 1.0,
+    val quantityStep: Double = 0.001,
     val moveStopToBreakEven: Boolean = false,
     val breakEvenTriggerR: Double = 1.0,
     val enableTrailingStop: Boolean = false,
@@ -967,8 +1032,8 @@ data class LiquiditySweepMatrixConfig(
     val endDate: String = "",
     val orderQuantity: Double = 0.10,
     val riskPerTrade: Double = 100.0,
-    val quantityStep: Double = 1.0,
-    val useIntrabar1m: Boolean = false,
+    val quantityStep: Double = 0.001,
+    val useIntrabar1m: Boolean = true,
     val weekdaysOnly: Boolean = false,
     val tickSize: Double = 0.01,
     val commissionPercent: Double = 0.0,
@@ -1818,6 +1883,181 @@ data class PropFirmSimResult(
     val riskSweep: List<PropFirmRiskSweepPoint>,
     val optimalRiskPct: Double?,
     val durationMs: Long
+)
+
+data class FiveEmaConfig(
+    val emaLength: Int = 5,
+    val shortTimeframeMinutes: Int = 5,
+    val buyTimeframeMinutes: Int = 15,
+    val longsEnabled: Boolean = true,
+    val shortsEnabled: Boolean = true,
+    val rewardRisk: Double = 5.0,
+    val pendingExpiry: Int = 3,
+    val dailyMaxEntries: Int = 5,
+    val sizingMode: String = "Risk per trade",
+    val orderQuantity: Double = 0.10,
+    val riskPerTrade: Double = 100.0,
+    val quantityStep: Double = 0.001,
+    val moveStopToBreakEven: Boolean = false,
+    val breakEvenTriggerR: Double = 1.0,
+    val enableTrailingStop: Boolean = false,
+    val trailStartR: Double = 1.0,
+    val trailingDistance: Double = 1.0,
+    val startDate: String = "",
+    val endDate: String = "",
+    val useIntrabar1m: Boolean = true,
+    val weekdaysOnly: Boolean = false,
+    val tickSize: Double = 0.01,
+    val commissionPercent: Double = 0.0,
+    val spreadPoints: Double = 30.0,
+    val sessionFilter: String = "ALL",
+    val maxSpreadPctOfRisk: Double = 0.0,
+    val minAtrMult: Double = 0.0,
+    val maxAtrMult: Double = 0.0,
+    val useHtfTrend: Boolean = false,
+    val htfTimeframeMinutes: Int = 60,
+    val htfEmaLength: Int = 100,
+    val minEmaGapAtr: Double = 0.0,
+    val minBodyPct: Double = 0.0,
+    val dailyMaxLosses: Int = 0,
+    val minVolMult: Double = 0.0,
+    val slCushionR: Double = 0.0,
+    val tpTrimR: Double = 0.0,
+    val beOverrideMode: String = "NONE",
+    val beLockTriggerR: Double = 2.0,
+    val beLockProfitR: Double = 1.5,
+    val slReentryCandles: Int = 0
+)
+
+data class FiveEmaMatrixConfig(
+    val emaLengthsRange: String = "3,5,8,10,13",
+    val tfPairsRange: String = "5/15,5/30,15/15,15/30,15/60",
+    val rrRange: String = "2.0,3.0,4.0,5.0,6.0",
+    val pendingExpiryRange: String = "1,2,3,5,8",
+    val directionsRange: String = "BOTH",
+    val moveBeRange: String = "false,true",
+    val beTriggerRRange: String = "1.0,1.5,2.0,3.0",
+    val enableTrailRange: String = "false",
+    val trailStartRRange: String = "1.0",
+    val trailingDistRange: String = "1.0",
+    val sessionFiltersRange: String = "ALL,LDN_NY,LONDON,NY",
+    val dailyMaxEntriesRange: String = "2,3,5,8,10",
+    val startDate: String = "",
+    val endDate: String = "",
+    val orderQuantity: Double = 0.10,
+    val riskPerTrade: Double = 100.0,
+    val quantityStep: Double = 0.001,
+    val useIntrabar1m: Boolean = true,
+    val weekdaysOnly: Boolean = false,
+    val tickSize: Double = 0.01,
+    val commissionPercent: Double = 0.0,
+    val spreadPoints: Double = 30.0,
+    val htfTrendRange: String = "false,true",
+    val htfTimeframesRange: String = "30,60,120,240",
+    val htfEmaLengthsRange: String = "20,50,100,200",
+    val dailyMaxLossesRange: String = "0,1,2,3,4",
+    val slReentryCandlesRange: String = "0,1,2",
+    val budget: Int = 20000
+)
+
+data class FiveEmaCandidateResult(
+    val rank: Int,
+    val name: String,
+    val emaLength: Int,
+    val shortTimeframeMinutes: Int,
+    val buyTimeframeMinutes: Int,
+    val rewardRisk: Double,
+    val pendingExpiry: Int,
+    val directionMode: String,
+    val moveStopToBreakEven: Boolean,
+    val breakEvenTriggerR: Double,
+    val enableTrailingStop: Boolean,
+    val trailStartR: Double,
+    val trailingDistance: Double,
+    val sessionFilter: String,
+    val dailyMaxEntries: Int,
+    val maxSpreadPctOfRisk: Double = 0.0,
+    val minAtrMult: Double = 0.0,
+    val maxAtrMult: Double = 0.0,
+    val useHtfTrend: Boolean = false,
+    val htfTimeframeMinutes: Int = 60,
+    val htfEmaLength: Int = 100,
+    val minEmaGapAtr: Double = 0.0,
+    val minBodyPct: Double = 0.0,
+    val dailyMaxLosses: Int = 0,
+    val minVolMult: Double = 0.0,
+    val slReentryCandles: Int = 0,
+    val all: PeriodMetricSnapshot,
+    val train: PeriodMetricSnapshot,
+    val validation: PeriodMetricSnapshot,
+    val holdout: PeriodMetricSnapshot
+) {
+    fun toConfig(base: FiveEmaConfig): FiveEmaConfig = base.copy(
+        emaLength = emaLength,
+        shortTimeframeMinutes = shortTimeframeMinutes,
+        buyTimeframeMinutes = buyTimeframeMinutes,
+        longsEnabled = directionMode != "SHORT",
+        shortsEnabled = directionMode != "LONG",
+        rewardRisk = rewardRisk,
+        pendingExpiry = pendingExpiry,
+        moveStopToBreakEven = moveStopToBreakEven,
+        breakEvenTriggerR = breakEvenTriggerR,
+        enableTrailingStop = enableTrailingStop,
+        trailStartR = trailStartR,
+        trailingDistance = trailingDistance,
+        sessionFilter = sessionFilter,
+        dailyMaxEntries = dailyMaxEntries,
+        maxSpreadPctOfRisk = maxSpreadPctOfRisk,
+        minAtrMult = minAtrMult,
+        maxAtrMult = maxAtrMult,
+        useHtfTrend = useHtfTrend,
+        htfTimeframeMinutes = htfTimeframeMinutes,
+        htfEmaLength = htfEmaLength,
+        minEmaGapAtr = minEmaGapAtr,
+        minBodyPct = minBodyPct,
+        dailyMaxLosses = dailyMaxLosses,
+        minVolMult = minVolMult,
+        slReentryCandles = slReentryCandles
+    )
+}
+
+@Immutable
+data class SavedComboStrategy(
+    val id: String,
+    val name: String,
+    val baseScriptId: String,
+    val baseScriptName: String,
+    val symbol: MarketSymbol,
+    val pineCode: String,
+    val excludedWeekdays: Set<String> = emptySet(),
+    val excludedHours: Set<Int> = emptySet(),
+    val skipNewsDays: Boolean = false,
+    val directionFilter: String = "BOTH",
+    val slCushionR: Double = 0.0,
+    val tpTrimR: Double = 0.0,
+    val beOverrideMode: String = "NONE",
+    val beLockTriggerR: Double = 3.0,
+    val beLockProfitR: Double = 1.0,
+    val includedZones: Set<String> = setOf("A", "B", "C", "D"),
+    val excludeWeekends: Boolean = false,
+    val netPnl: Double = 0.0,
+    val winRate: Double = 0.0,
+    val profitFactor: Double = 0.0,
+    val maxDd: Double = 0.0,
+    val tradesCount: Int = 0,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+@Immutable
+data class PeakEndSummary(
+    val title: String,
+    val headlineMetric: String,
+    val badgeText: String,
+    val summaryLine: String,
+    val disciplineNote: String,
+    val nextActionLabel: String = "View",
+    val nextDestination: WorkspaceDestination? = null,
+    val isPositive: Boolean = true
 )
 
 

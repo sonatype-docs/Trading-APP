@@ -79,8 +79,10 @@ object StrategySimulator {
             exitPrice: Double,
             comment: String,
             highWhileOpen: Double,
-            lowWhileOpen: Double
-        ): RawTradeLeg = buildClosedLeg(id, isBuy, entryPrice, entryMs, qty, exitMs, exitPrice, comment, highWhileOpen, lowWhileOpen, feeRate, spreadPts)
+            lowWhileOpen: Double,
+            slPrice: Double? = null,
+            tpPrice: Double? = null
+        ): RawTradeLeg = buildClosedLeg(id, isBuy, entryPrice, entryMs, qty, exitMs, exitPrice, comment, highWhileOpen, lowWhileOpen, feeRate, spreadPts, slPrice, tpPrice)
         var tokyoHigh = Double.NEGATIVE_INFINITY
         var tokyoLow = Double.POSITIVE_INFINITY
         var tokyoStart = 0L
@@ -195,7 +197,7 @@ object StrategySimulator {
                     }
                     if (shouldClose) {
                         rawLegs.add(
-                            makeLeg(pos.order.id, pos.order.zoneCfg.isBuy, pos.order.entry, pos.entryMs, pos.remainingQty, bar.openTimeMs, bar.open, "04:30 CLOSE", pos.highWhileOpen, pos.lowWhileOpen)
+                            makeLeg(pos.order.id, pos.order.zoneCfg.isBuy, pos.order.entry, pos.entryMs, pos.remainingQty, bar.openTimeMs, bar.open, "04:30 CLOSE", pos.highWhileOpen, pos.lowWhileOpen, pos.order.stop, pos.order.target)
                         )
                         openPos = null
                     }
@@ -216,7 +218,7 @@ object StrategySimulator {
                 val carried = openPos
                 if (carried != null) {
                     rawLegs.add(
-                        makeLeg(carried.order.id, carried.order.zoneCfg.isBuy, carried.order.entry, carried.entryMs, carried.remainingQty, bar.openTimeMs, bar.open, "NEW ZONE", carried.highWhileOpen, carried.lowWhileOpen)
+                        makeLeg(carried.order.id, carried.order.zoneCfg.isBuy, carried.order.entry, carried.entryMs, carried.remainingQty, bar.openTimeMs, bar.open, "NEW ZONE", carried.highWhileOpen, carried.lowWhileOpen, carried.order.stop, carried.order.target)
                     )
                     openPos = null
                 }
@@ -319,7 +321,7 @@ object StrategySimulator {
                 if (hitStop) {
                     val comment = if (active.beArmed) "BE" else "SL"
                     rawLegs.add(
-                        makeLeg(active.order.id, isBuy, active.order.entry, active.entryMs, active.remainingQty, bar.openTimeMs, active.currentStop, comment, active.highWhileOpen, active.lowWhileOpen)
+                        makeLeg(active.order.id, isBuy, active.order.entry, active.entryMs, active.remainingQty, bar.openTimeMs, active.currentStop, comment, active.highWhileOpen, active.lowWhileOpen, active.order.stop, active.order.target)
                     )
                     openPos = null
                 } else {
@@ -333,7 +335,7 @@ object StrategySimulator {
                             val remQty = active.remainingQty - pQty
                             if (pQty > 0.0 && remQty > 0.0) {
                                 rawLegs.add(
-                                    makeLeg(active.order.id, isBuy, active.order.entry, active.entryMs, pQty, bar.openTimeMs, pTarget, "PARTIAL 1R", active.highWhileOpen, active.lowWhileOpen)
+                                    makeLeg(active.order.id, isBuy, active.order.entry, active.entryMs, pQty, bar.openTimeMs, pTarget, "PARTIAL 1R", active.highWhileOpen, active.lowWhileOpen, active.order.stop, active.order.target)
                                 )
                                 active.remainingQty = remQty
                                 active.partialTaken = true
@@ -345,7 +347,7 @@ object StrategySimulator {
                     val hitTp = if (isBuy) bar.high >= active.order.target else bar.low <= active.order.target
                     if (hitTp) {
                         rawLegs.add(
-                            makeLeg(active.order.id, isBuy, active.order.entry, active.entryMs, active.remainingQty, bar.openTimeMs, active.order.target, "TP", active.highWhileOpen, active.lowWhileOpen)
+                            makeLeg(active.order.id, isBuy, active.order.entry, active.entryMs, active.remainingQty, bar.openTimeMs, active.order.target, "TP", active.highWhileOpen, active.lowWhileOpen, active.order.stop, active.order.target)
                         )
                         openPos = null
                     } else if (!active.beArmed && idx > active.entryBarIndex && active.order.zoneCfg.breakEvenR > 0.0) {
@@ -392,7 +394,7 @@ object StrategySimulator {
                         }
                         if (stoppedSameBar) {
                             rawLegs.add(
-                                makeLeg(candidate.id, candidate.zoneCfg.isBuy, candidate.entry, bar.openTimeMs, qty, bar.openTimeMs, candidate.stop, "SL", bar.high, bar.low)
+                                makeLeg(candidate.id, candidate.zoneCfg.isBuy, candidate.entry, bar.openTimeMs, qty, bar.openTimeMs, candidate.stop, "SL", bar.high, bar.low, candidate.stop, candidate.target)
                             )
                         } else {
                             openPos = pos
@@ -418,7 +420,9 @@ object StrategySimulator {
                     exitComment = null,
                     brokerPnl = null,
                     highWhileOpen = tail.highWhileOpen,
-                    lowWhileOpen = tail.lowWhileOpen
+                    lowWhileOpen = tail.lowWhileOpen,
+                    slPrice = tail.currentStop,
+                    tpPrice = tail.order.target
                 )
             )
         }
@@ -448,7 +452,9 @@ object StrategySimulator {
         highWhileOpen: Double,
         lowWhileOpen: Double,
         feeRate: Double = COMMISSION_RATE,
-        spreadPts: Double = 0.0
+        spreadPts: Double = 0.0,
+        slPrice: Double? = null,
+        tpPrice: Double? = null
     ): RawTradeLeg {
         val gross = if (isBuy) (exitPrice - entryPrice) * qty else (entryPrice - exitPrice) * qty
         val fees = (entryPrice + exitPrice) * qty * feeRate + spreadPts * qty
@@ -468,7 +474,9 @@ object StrategySimulator {
             mfe = mfe,
             mae = mae,
             highWhileOpen = highWhileOpen,
-            lowWhileOpen = lowWhileOpen
+            lowWhileOpen = lowWhileOpen,
+            slPrice = slPrice,
+            tpPrice = tpPrice
         )
     }
 

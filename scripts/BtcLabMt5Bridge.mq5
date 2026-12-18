@@ -9,14 +9,95 @@
 #include <Trade\Trade.mqh>
 
 input int InpTimerMs = 500; // Poll interval (ms)
+input bool InpFiveEmaEaEnabled = true; // 0ms EA-side Combo 111 EMA10 5/30m 5.0R
+input double InpEaRiskUsd = 20.0; // Fixed risk per trade ($)
+input int InpEaEmaLen = 10; // EMA length
+input int InpEaShortTfMin = 5; // Short timeframe (minutes)
+input int InpEaBuyTfMin = 30; // Buy timeframe (minutes)
+input double InpEaRewardRisk = 5.0; // Target R:R
+input int InpEaExpiryBars = 1; // Pending order expiry (bars)
+input int InpEaDailyMax = 8; // Max entries per IST day
+input int InpEaDailyMaxLosses = 4; // Max SL losses per IST day
+input double InpEaSpreadPts = 20.0; // Spread points
+input double InpEaSlCushionR = 0.05; // SL cushion (+R)
+input double InpEaTpTrimR = 0.0; // TP trim (-R)
+input double InpEaMinAtrMult = 0.30; // Min candle risk (x ATR14)
+input double InpEaMaxAtrMult = 3.00; // Max candle risk (x ATR14)
+input double InpEaMinBodyPct = 0.65; // Min body % of candle range
+input bool InpEaWeekdaysOnly = true; // Skip Sat/Sun (IST)
+input bool InpEaAllHours = true; // Trade all 24h (false = LDN_NY only)
+input double InpEaBeTriggerR = 0.0; // 0R BE trigger (0 = off, straight to Profit-Lock)
+input double InpEaProfitLockTrigR = 2.0; // Profit-Lock trigger (R)
+input double InpEaProfitLockR = 1.50; // Profit-Lock SL offset (+R)
+input ulong InpEaMagic = 51030; // EA Magic Number (Combo 111)
+
+int eaShortHandle = INVALID_HANDLE;
+int eaBuyHandle = INVALID_HANDLE;
+int eaShortAtrHandle = INVALID_HANDLE;
+int eaBuyAtrHandle = INVALID_HANDLE;
+datetime eaLastShortBar = 0;
+datetime eaLastBuyBar = 0;
+datetime eaShortExpTime = 0;
+datetime eaBuyExpTime = 0;
+string   eaHudJson = "{}";
+datetime eaLastHudDraw = 0;
 
 CTrade trade;
+CTrade eaTrade;
 string stateFile = "btc_lab_mt5_state.json";
 string stateTmp  = "btc_lab_mt5_state.tmp";
 string cmdFile   = "btc_lab_mt5_cmd.json";
 string resFile   = "btc_lab_mt5_cmd_result.json";
 datetime lastCandleCheck = 0;
 datetime lastCandleExport[5];
+datetime lastHistoryBackfill = 0;
+
+// Exports FundingPips M1 bars since 2026.12.01 to CSV so the local bridge never loses prior days when rolling past 1500 bars.
+void WriteFundingPipsM1HistoryBackfill(bool forceNow = false)
+{
+   if(!forceNow && lastHistoryBackfill > 0 && (TimeLocal() - lastHistoryBackfill) < 14400) return;
+   if(AccountInfoString(ACCOUNT_SERVER) != "FundingPips-SIM1") return;
+   int offsetHours = (int)MathRound((double)(TimeCurrent() - TimeGMT()) / 3600.0);
+   if(offsetHours != 2 && offsetHours != 3) return;
+   datetime fromTime = D'2026.12.01 00:00:00';
+   string names[5] = {"BTCUSD", "XAUUSD", "XAGUSD", "NDX100", "SPX500"};
+   bool anyOk = false;
+   for(int s = 0; s < 5; s++)
+   {
+      string symbol = names[s];
+      if(!SymbolSelect(symbol, true)) continue;
+      MqlRates latest[];
+      if(CopyRates(symbol, PERIOD_M1, 0, 1, latest) != 1) continue;
+      datetime through = latest[0].time - 60;
+      if(through <= fromTime) continue;
+      MqlRates rates[];
+      ResetLastError();
+      int copied = CopyRates(symbol, PERIOD_M1, fromTime, through, rates);
+      if(copied <= 0) continue;
+      int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+      string file = "btc_lab_mt5_history_" + symbol + ".csv";
+      string tmp = file + ".tmp";
+      int fh = FileOpen(tmp, FILE_WRITE | FILE_TXT | FILE_ANSI);
+      if(fh == INVALID_HANDLE) continue;
+      FileWriteString(fh, StringFormat("server=%s,symbol=%s,offsetHours=%d\n", "FundingPips-SIM1", symbol, offsetHours));
+      for(int i = 0; i < copied; i++)
+      {
+         MqlRates bar = rates[i];
+         long openMs = ((long)bar.time - offsetHours * 3600) * 1000;
+         FileWriteString(fh, StringFormat("%I64d,%s,%s,%s,%s,%I64d,%d\n",
+            openMs,
+            DoubleToString(bar.open, digits),
+            DoubleToString(bar.high, digits),
+            DoubleToString(bar.low, digits),
+            DoubleToString(bar.close, digits),
+            bar.tick_volume,
+            bar.spread));
+      }
+      FileClose(fh);
+      if(FileMove(tmp, 0, file, FILE_REWRITE)) anyOk = true;
+   }
+   if(anyOk) lastHistoryBackfill = TimeLocal();
+}
 
 // Read-only, broker-sourced completed M1 candles for the five app markets.
 // The active bridge HTTP server accepts these files before any fallback source.
@@ -131,6 +212,29 @@ bool HasJsonNum(string json, string key)
    if(start >= len) return false;
    ushort ch = StringGetCharacter(json, start);
    return ((ch >= '0' && ch <= '9') || ch == '-' || ch == '+');
+}
+
+void ReadEaPauseFlags(string todayIstStr, bool &outManualPause, bool &outStoppedToday)
+{
+   outManualPause = false;
+   outStoppedToday = false;
+   string ctrlFile = "btc_lab_ea_control.json";
+   if(!FileIsExist(ctrlFile)) return;
+   int fh = FileOpen(ctrlFile, FILE_READ | FILE_TXT | FILE_ANSI);
+   if(fh == INVALID_HANDLE) return;
+   string raw = "";
+   while(!FileIsEnding(fh))
+   {
+      if(raw != "") raw += "\n";
+      raw += FileReadString(fh);
+   }
+   FileClose(fh);
+   StringToLower(raw);
+   if(StringFind(raw, "\"paused\":true") >= 0 || StringFind(raw, "\"paused\": true") >= 0)
+      outManualPause = true;
+   string pDate = ExtractJsonStr(raw, "pausedate");
+   if(pDate != "" && todayIstStr != "" && pDate == todayIstStr)
+      outStoppedToday = true;
 }
 
 void WriteStateJson()
@@ -264,7 +368,7 @@ void WriteStateJson()
    }
    quotesJson += "}";
 
-   FileWriteString(fh, "{" + accJson + "," + posJson + "," + ordJson + "," + dealJson + "," + quotesJson + "}");
+   FileWriteString(fh, "{" + accJson + "," + posJson + "," + ordJson + "," + dealJson + "," + quotesJson + ",\"eaHud\":" + eaHudJson + "}");
    FileClose(fh);
    FileMove(stateTmp, 0, stateFile, FILE_REWRITE);
 }
@@ -333,6 +437,11 @@ void ProcessCommandIfPresent()
       else
          ok = trade.PositionModify(posId, sl, tp);
    }
+   else if(action == "EXPORT_M1_HISTORY")
+   {
+      WriteFundingPipsM1HistoryBackfill(true);
+      ok = true;
+   }
 
    int rf = FileOpen(resFile, FILE_WRITE | FILE_TXT | FILE_ANSI);
    if(rf != INVALID_HANDLE)
@@ -344,28 +453,528 @@ void ProcessCommandIfPresent()
    WriteStateJson();
 }
 
+ENUM_TIMEFRAMES EaTfFromMinutes(int m)
+{
+   switch(m)
+   {
+      case 1:  return PERIOD_M1;
+      case 3:  return PERIOD_M3;
+      case 5:  return PERIOD_M5;
+      case 10: return PERIOD_M10;
+      case 15: return PERIOD_M15;
+      case 30: return PERIOD_M30;
+      case 60: return PERIOD_H1;
+      default: return PERIOD_M5;
+   }
+}
+
+bool IsEaTag(ulong magic, string cmt)
+{
+   return (magic == InpEaMagic || StringFind(cmt, "EMA5-EA") >= 0);
+}
+
+void CountTodayEaStats(
+   string sym, datetime gmtNow,
+   int &entriesOut, int &lossesOut,
+   int &winsOut, int &beOut, int &openOut, double &realizedNetOut
+)
+{
+   entriesOut = 0;
+   lossesOut = 0;
+   winsOut = 0;
+   beOut = 0;
+   openOut = 0;
+   realizedNetOut = 0.0;
+   datetime istDayStartGmt = ((gmtNow + 19800) / 86400) * 86400 - 19800;
+   int offsetSec = (int)(TimeCurrent() - TimeGMT());
+   datetime dayStartServer = istDayStartGmt + offsetSec;
+
+   ulong posIds[];
+   double posGross[];
+   double posNet[];
+   bool posHasOut[];
+   int posCount = 0;
+
+   if(HistorySelect(dayStartServer, TimeCurrent() + 3600))
+   {
+      int dTotal = HistoryDealsTotal();
+      for(int i = 0; i < dTotal; i++)
+      {
+         ulong dTicket = HistoryDealGetTicket(i);
+         if(dTicket == 0) continue;
+         if(HistoryDealGetString(dTicket, DEAL_SYMBOL) != sym) continue;
+         long entryType = HistoryDealGetInteger(dTicket, DEAL_ENTRY);
+         ulong magic = (ulong)HistoryDealGetInteger(dTicket, DEAL_MAGIC);
+         string cmt = HistoryDealGetString(dTicket, DEAL_COMMENT);
+         ulong pid = (ulong)HistoryDealGetInteger(dTicket, DEAL_POSITION_ID);
+         if(pid == 0) continue;
+
+         int idx = -1;
+         for(int k = 0; k < posCount; k++)
+         {
+            if(posIds[k] == pid) { idx = k; break; }
+         }
+         double dProfit = HistoryDealGetDouble(dTicket, DEAL_PROFIT);
+         double dCost   = HistoryDealGetDouble(dTicket, DEAL_COMMISSION) + HistoryDealGetDouble(dTicket, DEAL_SWAP);
+         if(entryType == DEAL_ENTRY_IN && IsEaTag(magic, cmt))
+         {
+            if(idx < 0)
+            {
+               ArrayResize(posIds, posCount + 1);
+               ArrayResize(posGross, posCount + 1);
+               ArrayResize(posNet, posCount + 1);
+               ArrayResize(posHasOut, posCount + 1);
+               posIds[posCount] = pid;
+               posGross[posCount] = dProfit;
+               posNet[posCount] = dCost;
+               posHasOut[posCount] = false;
+               posCount++;
+            }
+         }
+         else if(entryType == DEAL_ENTRY_OUT && (idx >= 0 || magic == InpEaMagic))
+         {
+            if(idx < 0)
+            {
+               ArrayResize(posIds, posCount + 1);
+               ArrayResize(posGross, posCount + 1);
+               ArrayResize(posNet, posCount + 1);
+               ArrayResize(posHasOut, posCount + 1);
+               posIds[posCount] = pid;
+               posGross[posCount] = 0.0;
+               posNet[posCount] = 0.0;
+               posHasOut[posCount] = false;
+               idx = posCount++;
+            }
+            posGross[idx] += dProfit;
+            posNet[idx] += dProfit + dCost;
+            posHasOut[idx] = true;
+         }
+      }
+   }
+   entriesOut = posCount;
+   for(int k = 0; k < posCount; k++)
+   {
+      realizedNetOut += posNet[k];
+      if(!posHasOut[k]) { openOut++; continue; }
+      if(MathAbs(posGross[k]) <= 0.50) beOut++;
+      else if(posNet[k] > 0.0) winsOut++;
+      else lossesOut++;
+   }
+   for(int i = 0; i < PositionsTotal(); i++)
+   {
+      ulong pt = PositionGetTicket(i);
+      if(pt == 0 || PositionGetString(POSITION_SYMBOL) != sym) continue;
+      if(!IsEaTag((ulong)PositionGetInteger(POSITION_MAGIC), PositionGetString(POSITION_COMMENT))) continue;
+      datetime pOpen = (datetime)PositionGetInteger(POSITION_TIME);
+      if(pOpen < dayStartServer) continue;
+      ulong pid = (ulong)PositionGetInteger(POSITION_IDENTIFIER);
+      bool seen = false;
+      for(int k = 0; k < posCount; k++) { if(posIds[k] == pid) { seen = true; break; } }
+      if(!seen) { entriesOut++; openOut++; }
+   }
+}
+
+void DrawHudLine(string name, int xDist, int yDist, string text, color clr, int fontSize = 8)
+{
+   if(ObjectFind(0, name) < 0)
+   {
+      ObjectCreate(0, name, OBJ_LABEL, 0, 0, 0);
+      ObjectSetInteger(0, name, OBJPROP_CORNER, CORNER_RIGHT_UPPER);
+      ObjectSetInteger(0, name, OBJPROP_ANCHOR, ANCHOR_LEFT_UPPER);
+      ObjectSetInteger(0, name, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, name, OBJPROP_HIDDEN, true);
+      ObjectSetString(0, name, OBJPROP_FONT, "Consolas");
+   }
+   ObjectSetInteger(0, name, OBJPROP_XDISTANCE, xDist);
+   ObjectSetInteger(0, name, OBJPROP_YDISTANCE, yDist);
+   ObjectSetInteger(0, name, OBJPROP_FONTSIZE, fontSize);
+   ObjectSetInteger(0, name, OBJPROP_COLOR, clr);
+   ObjectSetString(0, name, OBJPROP_TEXT, text);
+}
+
+void DeleteChartHud()
+{
+   for(int i = ObjectsTotal(0) - 1; i >= 0; i--)
+   {
+      string oname = ObjectName(0, i);
+      if(StringFind(oname, "BtcHud_") == 0) ObjectDelete(0, oname);
+   }
+}
+
+void UpdateChartHud(
+   string windowState, int entriesToday, int winsToday, int lossesToday, int beToday, int openToday,
+   double realizedNetToday, double floatPnlToday, double spreadPts,
+   bool sNoTouch, double sEmaVal, double sGapPts, double sRangePts, double sAtrMult, bool sAtrOk, double sBodyPct, bool sBodyOk, string sStatus,
+   bool sLiveNoTouch, double sLiveBodyPct, int sSecsLeft,
+   bool bNoTouch, double bEmaVal, double bGapPts, double bRangePts, double bAtrMult, bool bAtrOk, double bBodyPct, bool bBodyOk, string bStatus,
+   bool bLiveNoTouch, double bLiveBodyPct, int bSecsLeft,
+   string orderSummary, string posSummary, double posFloatR
+)
+{
+   string bgName = "BtcHud_Bg";
+   if(ObjectFind(0, bgName) < 0)
+   {
+      ObjectCreate(0, bgName, OBJ_RECTANGLE_LABEL, 0, 0, 0);
+      ObjectSetInteger(0, bgName, OBJPROP_CORNER, CORNER_RIGHT_UPPER);
+      ObjectSetInteger(0, bgName, OBJPROP_BGCOLOR, C'17,17,27');
+      ObjectSetInteger(0, bgName, OBJPROP_BORDER_COLOR, C'69,71,90');
+      ObjectSetInteger(0, bgName, OBJPROP_BORDER_TYPE, BORDER_FLAT);
+      ObjectSetInteger(0, bgName, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, bgName, OBJPROP_HIDDEN, true);
+   }
+   int panelW = 420;
+   ObjectSetInteger(0, bgName, OBJPROP_XDISTANCE, panelW + 4);
+   ObjectSetInteger(0, bgName, OBJPROP_YDISTANCE, 6);
+   ObjectSetInteger(0, bgName, OBJPROP_XSIZE, panelW);
+   ObjectSetInteger(0, bgName, OBJPROP_YSIZE, 122);
+
+   int xC1 = panelW - 2;
+   int xC2 = 200;
+   color cHead  = C'137,220,235';
+   color cText  = C'205,214,244';
+   color cPass  = C'166,227,161';
+   color cWarn  = C'249,226,175';
+   color cFail  = C'243,139,168';
+   color cMuted = C'147,153,178';
+
+   string sTimer = StringFormat("%02d:%02d", sSecsLeft / 60, sSecsLeft % 60);
+   string bTimer = StringFormat("%02d:%02d", bSecsLeft / 60, bSecsLeft % 60);
+   double totalNet = realizedNetToday + floatPnlToday;
+   int decided = winsToday + lossesToday;
+   double wr = (decided > 0) ? (winsToday * 100.0 / decided) : 0.0;
+
+   DrawHudLine("BtcHud_L0",  xC1, 10, StringFormat("111 %s | 5m %s | 30m %s", windowState, sTimer, bTimer), (windowState == "ACTIVE") ? cHead : cFail, 8);
+   DrawHudLine("BtcHud_L1",  xC1, 26, "RULES   5m S      | 30m B", cMuted, 7);
+   DrawHudLine("BtcHud_L2",  xC1, 40, StringFormat("EMA10  %.0f | %.0f", sEmaVal, bEmaVal), cText, 7);
+   DrawHudLine("BtcHud_L3",  xC1, 54, StringFormat("Gap    %+.0f%s | %+.0f%s", sGapPts, (sNoTouch ? " OK" : " WT"), bGapPts, (bNoTouch ? " OK" : " WT")), (sNoTouch || bNoTouch) ? cPass : cMuted, 7);
+   DrawHudLine("BtcHud_L4",  xC1, 68, StringFormat("ATR    %.2fx(%s)|%.2fx(%s)", sAtrMult, sAtrOk ? "OK" : "NO", bAtrMult, bAtrOk ? "OK" : "NO"), (sAtrOk && bAtrOk) ? cPass : cText, 7);
+   DrawHudLine("BtcHud_L5",  xC1, 82, StringFormat("Body   %.0f%%(%s) | %.0f%%(%s)", sBodyPct * 100.0, sBodyOk ? "OK" : "NO", bBodyPct * 100.0, bBodyOk ? "OK" : "NO"), (sBodyOk || bBodyOk) ? cWarn : cFail, 7);
+   DrawHudLine("BtcHud_L6",  xC1, 96, StringFormat("Close  %-6s  | %-6s", sStatus, bStatus), (sStatus == "ARMED" || bStatus == "ARMED" || sStatus == "PASS" || bStatus == "PASS") ? cPass : cText, 7);
+   DrawHudLine("BtcHud_L7",  xC1, 110, StringFormat("Live   %s%.0f%%  | %s%.0f%%", sLiveNoTouch ? "PASS " : "WAIT ", sLiveBodyPct * 100.0, bLiveNoTouch ? "PASS " : "WAIT ", bLiveBodyPct * 100.0), (sLiveNoTouch || bLiveNoTouch) ? cWarn : cMuted, 7);
+
+   DrawHudLine("BtcHud_R0",  xC2, 10, StringFormat("Sprd %.0f | Bal $%.0f", spreadPts, AccountInfoDouble(ACCOUNT_BALANCE)), cText, 8);
+   DrawHudLine("BtcHud_R1",  xC2, 26, "TODAY (IST) STATS", cMuted, 7);
+   DrawHudLine("BtcHud_R2",  xC2, 40, StringFormat("Trd %d/%d | Loss %d/%d", entriesToday, InpEaDailyMax, lossesToday, InpEaDailyMaxLosses), cText, 7);
+   DrawHudLine("BtcHud_R3",  xC2, 54, StringFormat("W/L/BE %d/%d/%d (%.0f%%)", winsToday, lossesToday, beToday, wr), cText, 7);
+   DrawHudLine("BtcHud_R4",  xC2, 68, StringFormat("Net %s$%.2f (Open %d)", (totalNet >= 0 ? "+" : "-"), MathAbs(totalNet), openToday), (totalNet >= 0 ? cPass : cFail), 7);
+   DrawHudLine("BtcHud_R5",  xC2, 82, StringFormat("Rng %.0fp/%.0fp | R$%.0f", sRangePts, bRangePts, InpEaRiskUsd), cMuted, 7);
+   string execL = (posSummary != "NONE") ? posSummary : ((orderSummary != "NONE") ? orderSummary : "Wait Trigger");
+   color cExec = (posSummary != "NONE") ? ((floatPnlToday >= 0) ? cPass : cFail) : ((orderSummary != "NONE") ? cWarn : cMuted);
+   DrawHudLine("BtcHud_R6",  xC2, 96, execL, cExec, 7);
+   DrawHudLine("BtcHud_R7",  xC2, 110, StringFormat("Lock +%.2fR@%.1fR | %+.2fR", InpEaProfitLockR, InpEaProfitLockTrigR, posFloatR), cHead, 7);
+   if(TimeLocal() - eaLastHudDraw >= 1)
+   {
+      eaLastHudDraw = TimeLocal();
+      ChartRedraw(0);
+   }
+}
+
+void CancelEaOrdersByComment(string sym, string matchSub)
+{
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+   {
+      ulong tk = OrderGetTicket(i);
+      if(tk == 0 || OrderGetString(ORDER_SYMBOL) != sym) continue;
+      ulong magic = (ulong)OrderGetInteger(ORDER_MAGIC);
+      string cmt = OrderGetString(ORDER_COMMENT);
+      if(!IsEaTag(magic, cmt)) continue;
+      if(matchSub == "" || StringFind(cmt, matchSub) >= 0)
+         eaTrade.OrderDelete(tk);
+   }
+}
+
+void RunFiveEmaEa()
+{
+   if(!InpFiveEmaEaEnabled) return;
+   string sym = "BTCUSD";
+   if(!SymbolSelect(sym, true)) return;
+   ENUM_TIMEFRAMES shortTf = EaTfFromMinutes(InpEaShortTfMin);
+   ENUM_TIMEFRAMES buyTf   = EaTfFromMinutes(InpEaBuyTfMin);
+   if(eaShortHandle == INVALID_HANDLE)    eaShortHandle    = iMA(sym, shortTf, InpEaEmaLen, 0, MODE_EMA, PRICE_CLOSE);
+   if(eaBuyHandle == INVALID_HANDLE)      eaBuyHandle      = iMA(sym, buyTf, InpEaEmaLen, 0, MODE_EMA, PRICE_CLOSE);
+   if(eaShortAtrHandle == INVALID_HANDLE) eaShortAtrHandle = iATR(sym, shortTf, 14);
+   if(eaBuyAtrHandle == INVALID_HANDLE)   eaBuyAtrHandle   = iATR(sym, buyTf, 14);
+   if(eaShortHandle == INVALID_HANDLE || eaBuyHandle == INVALID_HANDLE || eaShortAtrHandle == INVALID_HANDLE || eaBuyAtrHandle == INVALID_HANDLE) return;
+
+   datetime gmtNow = TimeGMT();
+   datetime istNow = gmtNow + 19800; // +05:30 IST
+   MqlDateTime dt;
+   TimeToStruct(istNow, dt);
+
+   bool isWeekend = InpEaWeekdaysOnly && (dt.day_of_week == 0 || dt.day_of_week == 6);
+   int mDay = dt.hour * 60 + dt.min;
+   bool inSession = InpEaAllHours || (mDay >= 13 * 60 && mDay <= 23 * 60 + 30);
+   string todayIstStr = StringFormat("%04d-%02d-%02d", dt.year, dt.mon, dt.day);
+   bool eaManualPause = false, eaStoppedToday = false;
+   ReadEaPauseFlags(todayIstStr, eaManualPause, eaStoppedToday);
+   bool eaPausedNow = eaManualPause || eaStoppedToday;
+
+   int entriesToday = 0;
+   int lossesToday = 0;
+   int winsToday = 0;
+   int beToday = 0;
+   int openToday = 0;
+   double realizedNetToday = 0.0;
+   CountTodayEaStats(sym, gmtNow, entriesToday, lossesToday, winsToday, beToday, openToday, realizedNetToday);
+   bool dailyBlocked = (InpEaDailyMax > 0 && entriesToday >= InpEaDailyMax) ||
+                       (InpEaDailyMaxLosses > 0 && lossesToday >= InpEaDailyMaxLosses);
+
+   int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   double minLot = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
+   double lotStep = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP);
+   double bidNow = SymbolInfoDouble(sym, SYMBOL_BID);
+   double askNow = SymbolInfoDouble(sym, SYMBOL_ASK);
+   double liveSpreadPts = (bidNow > 0.0 && askNow >= bidNow) ? (askNow - bidNow) : 0.0;
+
+   // Manage open EA position: instant live-tick Profit-Lock (+2.00R -> +1.50R) and optional 0R BE
+   bool hasOpen = false;
+   double floatPnlToday = 0.0;
+   double posFloatR = 0.0;
+   string posSummary = "NONE";
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong pt = PositionGetTicket(i);
+      if(pt == 0 || PositionGetString(POSITION_SYMBOL) != sym) continue;
+      if(!IsEaTag((ulong)PositionGetInteger(POSITION_MAGIC), PositionGetString(POSITION_COMMENT))) continue;
+      hasOpen = true;
+      double ep = PositionGetDouble(POSITION_PRICE_OPEN);
+      double sl = PositionGetDouble(POSITION_SL);
+      double tp = PositionGetDouble(POSITION_TP);
+      double vol = PositionGetDouble(POSITION_VOLUME);
+      long ptype = PositionGetInteger(POSITION_TYPE);
+      floatPnlToday += PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
+      double rrNet = MathMax(0.1, InpEaRewardRisk - InpEaTpTrimR);
+      double rawRisk = (ep > 0 && tp > 0) ? (MathAbs(tp - ep) / rrNet) : MathAbs(ep - sl);
+      double initRisk = (ep > 0 && tp > 0) ? (rawRisk * (1.0 + InpEaSlCushionR)) : MathAbs(ep - sl);
+      if(initRisk <= 0) continue;
+      double curPrice = (ptype == POSITION_TYPE_BUY) ? bidNow : askNow;
+      double favR = ((ptype == POSITION_TYPE_BUY) ? (curPrice - ep) : (ep - curPrice)) / initRisk;
+      posFloatR = favR;
+      posSummary = StringFormat("OPEN %s %.2f @ %s | SL %s", (ptype == POSITION_TYPE_BUY ? "BUY" : "SELL"), vol, DoubleToString(ep, digits), DoubleToString(sl, digits));
+      if(InpEaProfitLockTrigR > 0.0 && favR >= InpEaProfitLockTrigR)
+      {
+         double lockSl = NormalizeDouble((ptype == POSITION_TYPE_BUY) ? (ep + InpEaProfitLockR * initRisk) : (ep - InpEaProfitLockR * initRisk), digits);
+         if((ptype == POSITION_TYPE_BUY && sl < lockSl - _Point) || (ptype == POSITION_TYPE_SELL && (sl == 0.0 || sl > lockSl + _Point)))
+         {
+            if(eaTrade.PositionModify(pt, lockSl, tp))
+               Alert("BTC Lab EA: Profit-Lock +", DoubleToString(InpEaProfitLockR, 2), "R on ", sym, " SL -> ", DoubleToString(lockSl, digits));
+         }
+      }
+      else if(InpEaBeTriggerR > 0.0 && favR >= InpEaBeTriggerR)
+      {
+         double beSl = NormalizeDouble(ep, digits);
+         if((ptype == POSITION_TYPE_BUY && sl < beSl - _Point) || (ptype == POSITION_TYPE_SELL && (sl == 0.0 || sl > beSl + _Point)))
+         {
+            if(eaTrade.PositionModify(pt, beSl, tp))
+               Alert("BTC Lab EA: BE moved on ", sym, " to ", DoubleToString(beSl, digits));
+         }
+      }
+   }
+   if(hasOpen)
+   {
+      // OCO: once 1 position fires, cancel any remaining pending EMA5-EA orders
+      CancelEaOrdersByComment(sym, "");
+   }
+
+   // Cancel expired / weekend / daily-capped pending orders independently by side
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+   {
+      ulong tk = OrderGetTicket(i);
+      if(tk == 0 || OrderGetString(ORDER_SYMBOL) != sym) continue;
+      ulong magic = (ulong)OrderGetInteger(ORDER_MAGIC);
+      string cmt = OrderGetString(ORDER_COMMENT);
+      if(!IsEaTag(magic, cmt)) continue;
+      datetime setupT = (datetime)OrderGetInteger(ORDER_TIME_SETUP);
+      bool isSellOrd = (StringFind(cmt, "SELL") >= 0 || OrderGetInteger(ORDER_TYPE) == ORDER_TYPE_SELL_STOP);
+      datetime sideExp = isSellOrd ? eaShortExpTime : eaBuyExpTime;
+      if(sideExp <= 0 && InpEaExpiryBars > 0)
+         sideExp = setupT + PeriodSeconds(isSellOrd ? shortTf : buyTf) * InpEaExpiryBars;
+      if(hasOpen || isWeekend || !inSession || dailyBlocked || eaPausedNow || (sideExp > 0 && TimeCurrent() >= sideExp))
+         eaTrade.OrderDelete(tk);
+   }
+
+   bool allowNewEntries = (!hasOpen && !isWeekend && inSession && !dailyBlocked && !eaPausedNow);
+
+   // Evaluate Short TF closed bar + live bar telemetry
+   bool sNoTouch = false, sAtrOk = false, sBodyOk = false, sLiveNoTouch = false;
+   double sEmaVal = 0.0, sGapPts = 0.0, sRangePts = 0.0, sAtrMult = 0.0, sBodyPct = 0.0, sLiveBodyPct = 0.0;
+   string sStatus = "WAIT";
+   int sSecsLeft = MathMax(0, PeriodSeconds(shortTf) - (int)(TimeCurrent() % PeriodSeconds(shortTf)));
+   MqlRates sRates[];
+   double sEma[], sAtr[];
+   if(CopyRates(sym, shortTf, 1, 1, sRates) == 1 && CopyBuffer(eaShortHandle, 0, 1, 1, sEma) == 1 && CopyBuffer(eaShortAtrHandle, 0, 1, 1, sAtr) == 1)
+   {
+      double rawRisk = sRates[0].high - sRates[0].low;
+      sEmaVal   = sEma[0];
+      sGapPts   = sRates[0].low - sEma[0];
+      sRangePts = rawRisk;
+      sNoTouch  = (sRates[0].low > sEma[0] && sRates[0].close > sEma[0]);
+      sAtrMult = (rawRisk > 0.0 && sAtr[0] > 0.0) ? (rawRisk / sAtr[0]) : 0.0;
+      sAtrOk   = (sAtr[0] > 0.0) &&
+                 (InpEaMinAtrMult <= 0.0 || rawRisk >= InpEaMinAtrMult * sAtr[0]) &&
+                 (InpEaMaxAtrMult <= 0.0 || rawRisk <= InpEaMaxAtrMult * sAtr[0]);
+      sBodyPct = (rawRisk > 0.0) ? (MathAbs(sRates[0].close - sRates[0].open) / rawRisk) : 0.0;
+      sBodyOk  = (InpEaMinBodyPct <= 0.0 || sBodyPct >= InpEaMinBodyPct);
+      if(!sNoTouch) sStatus = "WAIT_EMA";
+      else if(!sAtrOk) sStatus = "FAIL_ATR";
+      else if(!sBodyOk) sStatus = "FAIL_BODY";
+      else sStatus = "PASS";
+
+      if(allowNewEntries && sRates[0].time != eaLastShortBar && sNoTouch)
+      {
+         eaLastShortBar = sRates[0].time;
+         if(rawRisk > 0 && sAtrOk && sBodyOk)
+         {
+            CancelEaOrdersByComment(sym, "SELL");
+            double entry = NormalizeDouble(sRates[0].low, digits);
+            double sl = NormalizeDouble(sRates[0].high + InpEaSpreadPts + InpEaSlCushionR * rawRisk, digits);
+            double tp = NormalizeDouble((sRates[0].low - rawRisk * InpEaRewardRisk) + InpEaSpreadPts + InpEaTpTrimR * rawRisk, digits);
+            double lots = MathMax(minLot, MathFloor((InpEaRiskUsd / MathMax(1e-6, MathAbs(entry - sl))) / lotStep) * lotStep);
+            if(tp < entry && sl > entry && eaTrade.SellStop(lots, entry, sym, sl, tp, ORDER_TIME_GTC, 0, "EMA5-EA-SELL"))
+            {
+               eaShortExpTime = sRates[0].time + PeriodSeconds(shortTf) * (InpEaExpiryBars + 1);
+               Alert("BTC Lab EA: SELL_STOP ", DoubleToString(lots, 2), " ", sym, " @ ", DoubleToString(entry, digits), " SL ", DoubleToString(sl, digits), " TP ", DoubleToString(tp, digits));
+            }
+         }
+      }
+   }
+   MqlRates sLiveR[];
+   double sLiveEma[];
+   if(CopyRates(sym, shortTf, 0, 1, sLiveR) == 1 && CopyBuffer(eaShortHandle, 0, 0, 1, sLiveEma) == 1)
+   {
+      double lr = sLiveR[0].high - sLiveR[0].low;
+      sLiveNoTouch = (sLiveR[0].low > sLiveEma[0] && sLiveR[0].close > sLiveEma[0]);
+      sLiveBodyPct = (lr > 0.0) ? (MathAbs(sLiveR[0].close - sLiveR[0].open) / lr) : 0.0;
+   }
+
+   // Evaluate Buy TF closed bar + live bar telemetry
+   bool bNoTouch = false, bAtrOk = false, bBodyOk = false, bLiveNoTouch = false;
+   double bEmaVal = 0.0, bGapPts = 0.0, bRangePts = 0.0, bAtrMult = 0.0, bBodyPct = 0.0, bLiveBodyPct = 0.0;
+   string bStatus = "WAIT";
+   int bSecsLeft = MathMax(0, PeriodSeconds(buyTf) - (int)(TimeCurrent() % PeriodSeconds(buyTf)));
+   MqlRates bRates[];
+   double bEma[], bAtr[];
+   if(CopyRates(sym, buyTf, 1, 1, bRates) == 1 && CopyBuffer(eaBuyHandle, 0, 1, 1, bEma) == 1 && CopyBuffer(eaBuyAtrHandle, 0, 1, 1, bAtr) == 1)
+   {
+      double rawRisk = bRates[0].high - bRates[0].low;
+      bEmaVal   = bEma[0];
+      bGapPts   = bEma[0] - bRates[0].high;
+      bRangePts = rawRisk;
+      bNoTouch  = (bRates[0].high < bEma[0] && bRates[0].close < bEma[0]);
+      bAtrMult = (rawRisk > 0.0 && bAtr[0] > 0.0) ? (rawRisk / bAtr[0]) : 0.0;
+      bAtrOk   = (bAtr[0] > 0.0) &&
+                 (InpEaMinAtrMult <= 0.0 || rawRisk >= InpEaMinAtrMult * bAtr[0]) &&
+                 (InpEaMaxAtrMult <= 0.0 || rawRisk <= InpEaMaxAtrMult * bAtr[0]);
+      bBodyPct = (rawRisk > 0.0) ? (MathAbs(bRates[0].close - bRates[0].open) / rawRisk) : 0.0;
+      bBodyOk  = (InpEaMinBodyPct <= 0.0 || bBodyPct >= InpEaMinBodyPct);
+      if(!bNoTouch) bStatus = "WAIT_EMA";
+      else if(!bAtrOk) bStatus = "FAIL_ATR";
+      else if(!bBodyOk) bStatus = "FAIL_BODY";
+      else bStatus = "PASS";
+
+      if(allowNewEntries && bRates[0].time != eaLastBuyBar && bNoTouch)
+      {
+         eaLastBuyBar = bRates[0].time;
+         if(rawRisk > 0 && bAtrOk && bBodyOk)
+         {
+            CancelEaOrdersByComment(sym, "BUY");
+            double entry = NormalizeDouble(bRates[0].high + InpEaSpreadPts, digits);
+            double sl = NormalizeDouble(bRates[0].low - InpEaSlCushionR * rawRisk, digits);
+            double tp = NormalizeDouble(bRates[0].high + rawRisk * InpEaRewardRisk - InpEaTpTrimR * rawRisk, digits);
+            double lots = MathMax(minLot, MathFloor((InpEaRiskUsd / MathMax(1e-6, MathAbs(entry - sl))) / lotStep) * lotStep);
+            if(tp > entry && sl < entry && eaTrade.BuyStop(lots, entry, sym, sl, tp, ORDER_TIME_GTC, 0, "EMA5-EA-BUY"))
+            {
+               eaBuyExpTime = bRates[0].time + PeriodSeconds(buyTf) * (InpEaExpiryBars + 1);
+               Alert("BTC Lab EA: BUY_STOP ", DoubleToString(lots, 2), " ", sym, " @ ", DoubleToString(entry, digits), " SL ", DoubleToString(sl, digits), " TP ", DoubleToString(tp, digits));
+            }
+         }
+      }
+   }
+   MqlRates bLiveR[];
+   double bLiveEma[];
+   if(CopyRates(sym, buyTf, 0, 1, bLiveR) == 1 && CopyBuffer(eaBuyHandle, 0, 0, 1, bLiveEma) == 1)
+   {
+      double lr = bLiveR[0].high - bLiveR[0].low;
+      bLiveNoTouch = (bLiveR[0].high < bLiveEma[0] && bLiveR[0].close < bLiveEma[0]);
+      bLiveBodyPct = (lr > 0.0) ? (MathAbs(bLiveR[0].close - bLiveR[0].open) / lr) : 0.0;
+   }
+
+   string orderSummary = "NONE";
+   for(int i = 0; i < OrdersTotal(); i++)
+   {
+      ulong tk = OrderGetTicket(i);
+      if(tk == 0 || OrderGetString(ORDER_SYMBOL) != sym) continue;
+      ulong magic = (ulong)OrderGetInteger(ORDER_MAGIC);
+      string cmt = OrderGetString(ORDER_COMMENT);
+      if(!IsEaTag(magic, cmt)) continue;
+      bool isSellOrd = (OrderGetInteger(ORDER_TYPE) == ORDER_TYPE_SELL_STOP);
+      if(isSellOrd) sStatus = "ARMED"; else bStatus = "ARMED";
+      orderSummary = StringFormat("ARMED %s %.2f @ %s", isSellOrd ? "SELL_STOP" : "BUY_STOP", OrderGetDouble(ORDER_VOLUME_CURRENT), DoubleToString(OrderGetDouble(ORDER_PRICE_OPEN), digits));
+      break;
+   }
+
+   string windowState = eaStoppedToday ? "STOPPED_TODAY" : (eaManualPause ? "PAUSED" : (isWeekend ? "WEEKEND_SKIP" : (!inSession ? "OUT_SESSION" : (dailyBlocked ? "DAILY_CAP" : "ACTIVE"))));
+
+   string hudP1 = StringFormat(
+      "{\"enabled\":true,\"windowState\":\"%s\",\"entriesToday\":%d,\"maxEntries\":%d,\"lossesToday\":%d,\"maxLosses\":%d,\"winsToday\":%d,\"beToday\":%d,\"openToday\":%d,\"realizedNetToday\":%.2f,\"floatPnlToday\":%.2f,\"posFloatR\":%.2f,\"liveSpreadPts\":%.2f",
+      windowState, entriesToday, InpEaDailyMax, lossesToday, InpEaDailyMaxLosses, winsToday, beToday, openToday, realizedNetToday, floatPnlToday, posFloatR, liveSpreadPts
+   );
+   string hudP2 = StringFormat(
+      ",\"sNoTouch\":%s,\"sAtrMult\":%.2f,\"sAtrOk\":%s,\"sBodyPct\":%.1f,\"sBodyOk\":%s,\"sStatus\":\"%s\",\"sLiveNoTouch\":%s,\"sLiveBodyPct\":%.1f,\"sSecsLeft\":%d",
+      sNoTouch ? "true" : "false", sAtrMult, sAtrOk ? "true" : "false", sBodyPct * 100.0, sBodyOk ? "true" : "false", sStatus, sLiveNoTouch ? "true" : "false", sLiveBodyPct * 100.0, sSecsLeft
+   );
+   string hudP3 = StringFormat(
+      ",\"bNoTouch\":%s,\"bAtrMult\":%.2f,\"bAtrOk\":%s,\"bBodyPct\":%.1f,\"bBodyOk\":%s,\"bStatus\":\"%s\",\"bLiveNoTouch\":%s,\"bLiveBodyPct\":%.1f,\"bSecsLeft\":%d,\"orderSummary\":\"%s\",\"posSummary\":\"%s\",\"lockTrigR\":%.2f,\"lockProfitR\":%.2f",
+      bNoTouch ? "true" : "false", bAtrMult, bAtrOk ? "true" : "false", bBodyPct * 100.0, bBodyOk ? "true" : "false", bStatus, bLiveNoTouch ? "true" : "false", bLiveBodyPct * 100.0, bSecsLeft,
+      JsonEscape(orderSummary), JsonEscape(posSummary), InpEaProfitLockTrigR, InpEaProfitLockR
+   );
+   string hudP4 = StringFormat(
+      ",\"sEmaVal\":%.2f,\"sGapPts\":%.2f,\"sRangePts\":%.2f,\"bEmaVal\":%.2f,\"bGapPts\":%.2f,\"bRangePts\":%.2f,\"eaPaused\":%s,\"eaStoppedToday\":%s}",
+      sEmaVal, sGapPts, sRangePts, bEmaVal, bGapPts, bRangePts,
+      eaManualPause ? "true" : "false", eaStoppedToday ? "true" : "false"
+   );
+   eaHudJson = hudP1 + hudP2 + hudP3 + hudP4;
+
+   UpdateChartHud(
+      windowState, entriesToday, winsToday, lossesToday, beToday, openToday,
+      realizedNetToday, floatPnlToday, liveSpreadPts,
+      sNoTouch, sEmaVal, sGapPts, sRangePts, sAtrMult, sAtrOk, sBodyPct, sBodyOk, sStatus,
+      sLiveNoTouch, sLiveBodyPct, sSecsLeft,
+      bNoTouch, bEmaVal, bGapPts, bRangePts, bAtrMult, bAtrOk, bBodyPct, bBodyOk, bStatus,
+      bLiveNoTouch, bLiveBodyPct, bSecsLeft,
+      orderSummary, posSummary, posFloatR
+   );
+}
+
 int OnInit()
 {
+   eaTrade.SetExpertMagicNumber(InpEaMagic);
    EventSetMillisecondTimer(InpTimerMs);
+   RunFiveEmaEa();
    WriteStateJson();
    WriteFundingPipsM1Snapshots();
+   WriteFundingPipsM1HistoryBackfill(true);
    return(INIT_SUCCEEDED);
 }
 
 void OnDeinit(const int reason)
 {
    EventKillTimer();
+   DeleteChartHud();
 }
 
 void OnTimer()
 {
+   RunFiveEmaEa();
    ProcessCommandIfPresent();
    WriteStateJson();
    WriteFundingPipsM1Snapshots();
+   WriteFundingPipsM1HistoryBackfill(false);
 }
 
 void OnTick()
 {
+   RunFiveEmaEa();
    WriteStateJson();
 }
 //+------------------------------------------------------------------+

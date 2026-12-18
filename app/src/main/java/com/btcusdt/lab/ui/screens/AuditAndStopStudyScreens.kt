@@ -69,7 +69,7 @@ fun AuditScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
-                    .padding(horizontal = 6.dp),
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onOpenDrawer, modifier = Modifier.size(48.dp)) {
@@ -113,8 +113,8 @@ fun AuditScreen(
                             Text(rec.title, style = MaterialTheme.typography.titleSmall, color = lab.accentCyan, modifier = Modifier.weight(1f))
                             Icon(Icons.Default.VerifiedUser, contentDescription = "Audited record", tint = lab.bullish, modifier = Modifier.size(16.dp))
                         }
-                        Text(rec.presetId, fontFamily = MonoFont, fontSize = 10.5.sp, color = lab.textMuted)
-                        Text("SHA-256: ${rec.scriptSha256}", fontFamily = MonoFont, fontSize = 9.5.sp, color = lab.textMuted)
+                        Text(rec.presetId, fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
+                        Text("SHA-256: ${rec.scriptSha256}", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
                         HorizontalDivider(color = lab.subtleBorder, modifier = Modifier.padding(vertical = 4.dp))
                         MetricKeyValueRow("Date Window", rec.dateRange)
                         MetricKeyValueRow("Reporting Net / Broker Net", "${fmtUsd(rec.reportedNet)} / ${fmtUsd(rec.brokerNet)}", lab.bullish)
@@ -170,7 +170,7 @@ fun AuditScreen(
                             )
                             AnimatedVisibility(visible = showCorrections) {
                                 Column(
-                                    modifier = Modifier.padding(top = 10.dp),
+                                    modifier = Modifier.padding(top = 12.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     prov.corrections.forEach { c ->
@@ -181,18 +181,18 @@ fun AuditScreen(
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Column(modifier = Modifier.padding(8.dp)) {
-                                                Text("${c.utc}  (${c.ist})", fontFamily = MonoFont, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = lab.textPrimary)
+                                                Text("${c.utc}  (${c.ist})", fontFamily = MonoFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = lab.textPrimary)
                                                 if (c.originalOhlc.size == 4 && c.correctedOhlc.size == 4) {
                                                     Text(
                                                         "Orig: ${c.originalOhlc.joinToString("/") { fmtPrice(it) }}",
                                                         fontFamily = MonoFont,
-                                                        fontSize = 9.5.sp,
+                                                        fontSize = 11.sp,
                                                         color = lab.bearish
                                                     )
                                                     Text(
                                                         "Corr: ${c.correctedOhlc.joinToString("/") { fmtPrice(it) }}",
                                                         fontFamily = MonoFont,
-                                                        fontSize = 9.5.sp,
+                                                        fontSize = 11.sp,
                                                         color = lab.bullish
                                                     )
                                                 }

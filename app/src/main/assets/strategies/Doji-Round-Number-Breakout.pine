@@ -1,0 +1,159 @@
+//@version=6
+strategy("Doji Round Number Breakout", overlay = true, pyramiding = 0, max_labels_count = 500)
+
+// ── Doji detection ───────────────────────────────────────────────────────────
+string signalTf       = input.timeframe("240", "Doji timeframe", group = "Doji")
+float maxBodyPct      = input.float(10.0, "Maximum body (% of candle range)", minval = 0.1, maxval = 50, step = 0.1, group = "Doji")
+float minWickPct      = input.float(5.0, "Minimum upper and lower wick (% of range)", minval = 0, maxval = 49, step = 0.1, group = "Doji")
+
+// Request the previous, fully closed source-timeframe candle. This avoids using
+// a still-forming 4H or daily candle on lower chart timeframes.
+[dojiO, dojiH, dojiL, dojiC, dojiT] = request.security(syminfo.tickerid, signalTf, [open[1], high[1], low[1], close[1], time[1]], lookahead = barmerge.lookahead_on)
+float sourceRange = dojiH - dojiL
+float bodySize = math.abs(dojiC - dojiO)
+float upperWick = dojiH - math.max(dojiO, dojiC)
+float lowerWick = math.min(dojiO, dojiC) - dojiL
+bool validRange = not na(sourceRange) and sourceRange > 0
+bool isDoji = validRange and bodySize <= sourceRange * maxBodyPct / 100 and upperWick >= sourceRange * minWickPct / 100 and lowerWick >= sourceRange * minWickPct / 100
+bool newSourceCandle = not na(dojiT) and ta.change(dojiT) != 0
+bool newDojiSignal = newSourceCandle and isDoji
+
+// ── Round-number breakout levels ────────────────────────────────────────────
+float roundStep = input.float(100.0, "Round-number interval (price units)", minval = 0.0000001, step = 1, group = "Entries")
+float entryOffset = input.float(10.0, "Entry offset beyond round number (price units)", minval = 0, step = 0.1, group = "Entries")
+int setupLifeBars = input.int(20, "Setup expires after chart bars", minval = 1, group = "Entries")
+bool rearmAfterExit = input.bool(true, "Re-arm after an exit while setup is active", group = "Entries")
+
+// Strictly above/below the close, including when the close is exactly on a grid level.
+float upperRound = (math.floor(dojiC / roundStep) + 1) * roundStep
+float lowerRound = (math.ceil(dojiC / roundStep) - 1) * roundStep
+float buyStop = upperRound + entryOffset
+float sellStop = lowerRound - entryOffset
+
+// ── Risk and exits ──────────────────────────────────────────────────────────
+float stopDistance = input.float(10.0, "Fixed stop distance (price units)", minval = 0.0000001, step = 0.1, group = "Risk / exits")
+string targetMode = input.string("Doji wick", "Profit target", options = ["Doji wick", "Risk multiple", "Trailing only"], group = "Risk / exits")
+float rewardRisk = input.float(2.0, "Target R multiple", minval = 0.1, step = 0.1, group = "Risk / exits")
+bool moveToBreakeven = input.bool(true, "Move stop to breakeven", group = "Risk / exits")
+float breakevenTrigger = input.float(10.0, "Breakeven trigger (price units)", minval = 0.0000001, step = 0.1, group = "Risk / exits")
+float breakevenPlus = input.float(0.0, "Breakeven offset (price units)", step = 0.1, group = "Risk / exits")
+bool useTrailingStop = input.bool(true, "Use trailing stop", group = "Risk / exits")
+float trailTrigger = input.float(20.0, "Trail activation profit (price units)", minval = 0.0000001, step = 0.1, group = "Risk / exits")
+float trailDistance = input.float(10.0, "Trailing distance (price units)", minval = 0.0000001, step = 0.1, group = "Risk / exits")
+
+// ── Daily limit ─────────────────────────────────────────────────────────────
+int maxTradesPerDay = input.int(5, "Maximum entries per exchange day", minval = 1, group = "Trade limits")
+
+// Setup state is retained through a position so an optional re-entry can use
+// the same Doji levels after a stop/target exit.
+var bool setupActive = false
+var int setupBar = na
+var float setupHigh = na
+var float setupLow = na
+var float longLevel = na
+var float shortLevel = na
+var int entriesToday = 0
+var int dayKey = na
+var float bestSinceEntry = na
+var float worstSinceEntry = na
+
+int currentDay = year(time) * 10000 + month(time) * 100 + dayofmonth(time)
+if na(dayKey) or currentDay != dayKey
+    dayKey := currentDay
+    entriesToday := 0
+
+bool openedPosition = strategy.position_size != 0 and strategy.position_size[1] == 0
+bool closedPosition = strategy.position_size == 0 and strategy.position_size[1] != 0
+if openedPosition
+    entriesToday += 1
+    bestSinceEntry := strategy.position_size > 0 ? high : low
+    worstSinceEntry := strategy.position_size > 0 ? low : high
+if closedPosition
+    bestSinceEntry := na
+    worstSinceEntry := na
+
+if newDojiSignal and strategy.position_size == 0
+    strategy.cancel("Long")
+    strategy.cancel("Short")
+    setupActive := true
+    setupBar := bar_index
+    setupHigh := dojiH
+    setupLow := dojiL
+    longLevel := buyStop
+    shortLevel := sellStop
+
+bool expired = setupActive and not na(setupBar) and bar_index - setupBar > setupLifeBars
+if expired
+    strategy.cancel("Long")
+    strategy.cancel("Short")
+    setupActive := false
+
+bool canPlaceEntries = setupActive and entriesToday < maxTradesPerDay and (strategy.position_size == 0) and (not closedPosition or rearmAfterExit)
+// Orders are paired as OCO: whichever side fills cancels the other side.
+if canPlaceEntries
+    strategy.entry("Long", strategy.long, stop = longLevel, oca_name = "Doji breakout", oca_type = strategy.oca.cancel)
+    strategy.entry("Short", strategy.short, stop = shortLevel, oca_name = "Doji breakout", oca_type = strategy.oca.cancel)
+else if strategy.position_size != 0
+    strategy.cancel("Long")
+    strategy.cancel("Short")
+
+// Track the most favorable and adverse prices since entry for trailing / BE stops.
+if strategy.position_size > 0
+    bestSinceEntry := na(bestSinceEntry) ? high : math.max(bestSinceEntry, high)
+    worstSinceEntry := na(worstSinceEntry) ? low : math.min(worstSinceEntry, low)
+if strategy.position_size < 0
+    bestSinceEntry := na(bestSinceEntry) ? low : math.min(bestSinceEntry, low)
+    worstSinceEntry := na(worstSinceEntry) ? high : math.max(worstSinceEntry, high)
+
+float longStop = na
+float shortStop = na
+float longTarget = na
+float shortTarget = na
+if strategy.position_size > 0
+    float entryPrice = strategy.position_avg_price
+    longStop := entryPrice - stopDistance
+    if moveToBreakeven and bestSinceEntry >= entryPrice + breakevenTrigger
+        longStop := math.max(longStop, entryPrice + breakevenPlus)
+    if useTrailingStop and bestSinceEntry >= entryPrice + trailTrigger
+        longStop := math.max(longStop, bestSinceEntry - trailDistance)
+    if targetMode == "Doji wick"
+        longTarget := setupHigh > entryPrice ? setupHigh : na
+    else if targetMode == "Risk multiple"
+        longTarget := entryPrice + stopDistance * rewardRisk
+    strategy.exit("Long exit", from_entry = "Long", stop = longStop, limit = longTarget)
+if strategy.position_size < 0
+    float entryPrice = strategy.position_avg_price
+    shortStop := entryPrice + stopDistance
+    if moveToBreakeven and bestSinceEntry <= entryPrice - breakevenTrigger
+        shortStop := math.min(shortStop, entryPrice - breakevenPlus)
+    if useTrailingStop and bestSinceEntry <= entryPrice - trailTrigger
+        shortStop := math.min(shortStop, bestSinceEntry + trailDistance)
+    if targetMode == "Doji wick"
+        shortTarget := setupLow < entryPrice ? setupLow : na
+    else if targetMode == "Risk multiple"
+        shortTarget := entryPrice - stopDistance * rewardRisk
+    strategy.exit("Short exit", from_entry = "Short", stop = shortStop, limit = shortTarget)
+
+if closedPosition and not rearmAfterExit
+    setupActive := false
+
+plot(setupActive ? longLevel : na, "Long breakout order", color = color.new(color.lime, 0), style = plot.style_linebr)
+plot(setupActive ? shortLevel : na, "Short breakout order", color = color.new(color.red, 0), style = plot.style_linebr)
+plot(strategy.position_size != 0 ? strategy.position_avg_price : na, "Filled entry price", color = color.blue, linewidth = 2, style = plot.style_linebr)
+plot(strategy.position_size > 0 ? longStop : strategy.position_size < 0 ? shortStop : na, "Active stop", color = color.orange, linewidth = 2, style = plot.style_linebr)
+plot(strategy.position_size > 0 ? longTarget : strategy.position_size < 0 ? shortTarget : na, "Active target", color = color.aqua, linewidth = 2, style = plot.style_linebr)
+
+// Plot the Doji marker one chart bar back: the signal is confirmed as the next
+// source-timeframe candle begins, so the prior bar is the completed trigger bar.
+plotshape(newDojiSignal, title = "Confirmed Doji trigger candle", style = shape.diamond, location = location.abovebar, color = color.yellow, size = size.small, text = "DOJI", offset = -1)
+plotshape(openedPosition and strategy.position_size > 0, title = "Long entry fill", style = shape.labelup, location = location.belowbar, color = color.lime, textcolor = color.black, text = "LONG", size = size.tiny)
+plotshape(openedPosition and strategy.position_size < 0, title = "Short entry fill", style = shape.labeldown, location = location.abovebar, color = color.red, textcolor = color.white, text = "SHORT", size = size.tiny)
+
+// Add price labels at the strategy emulator's actual reported fill prices.
+if openedPosition
+    string entryText = (strategy.position_size > 0 ? "LONG ENTRY\n" : "SHORT ENTRY\n") + str.tostring(strategy.position_avg_price, format.mintick)
+    label.new(bar_index, strategy.position_avg_price, entryText, style = strategy.position_size > 0 ? label.style_label_up : label.style_label_down, color = strategy.position_size > 0 ? color.lime : color.red, textcolor = strategy.position_size > 0 ? color.black : color.white, size = size.tiny)
+if closedPosition and strategy.closedtrades > 0
+    float lastExitPrice = strategy.closedtrades.exit_price(strategy.closedtrades - 1)
+    string exitText = "EXIT\n" + str.tostring(lastExitPrice, format.mintick)
+    label.new(bar_index, lastExitPrice, exitText, style = strategy.position_size[1] > 0 ? label.style_label_down : label.style_label_up, color = color.silver, textcolor = color.black, size = size.tiny)
