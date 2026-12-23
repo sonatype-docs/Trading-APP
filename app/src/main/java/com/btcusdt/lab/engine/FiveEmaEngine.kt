@@ -100,30 +100,33 @@ object FiveEmaEngine {
         val stepMs = tf * 60_000L
         if (minuteArchive != null && minuteArchive.size > 0) {
             val n = minuteArchive.size
-            val cap = (n / tf + 16).coerceAtLeast(16)
-            val oMs = LongArray(cap)
-            val op = DoubleArray(cap)
-            val hi = DoubleArray(cap)
-            val lo = DoubleArray(cap)
-            val cl = DoubleArray(cap)
-            val scale = minuteArchive.priceScale.toDouble()
+            // Keep the aggregation primitive-only. Boxed ArrayList<Double> values for a
+            // multi-year M1 archive can exceed the Android heap during live refresh.
+            var cap = (n / tf + 16).coerceAtLeast(16)
+            var oMs = LongArray(cap)
+            var op = DoubleArray(cap)
+            var hi = DoubleArray(cap)
+            var lo = DoubleArray(cap)
+            var cl = DoubleArray(cap)
+            var vo = DoubleArray(cap)
             var count = 0
             var curBucket = Long.MIN_VALUE
             var curO = 0.0; var curH = 0.0; var curL = 0.0; var curC = 0.0
-
-            fun ensureCap(idx: Int) {
-                if (idx < oMs.size) return
-                // Dynamic growth not needed if cap is exact, but guard anyway
-            }
-
-            val oList = ArrayList<Long>(cap)
-            val opList = ArrayList<Double>(cap)
-            val hiList = ArrayList<Double>(cap)
-            val loList = ArrayList<Double>(cap)
-            val clList = ArrayList<Double>(cap)
-            val voList = ArrayList<Double>(cap)
+            val scale = minuteArchive.priceScale.toDouble()
             val tVols = minuteArchive.tickVolumes
             var curV = 0.0
+
+            fun ensureCapacity() {
+                if (count < cap) return
+                val next = (cap * 2).coerceAtMost(n.coerceAtLeast(cap + 1))
+                oMs = oMs.copyOf(next)
+                op = op.copyOf(next)
+                hi = hi.copyOf(next)
+                lo = lo.copyOf(next)
+                cl = cl.copyOf(next)
+                vo = vo.copyOf(next)
+                cap = next
+            }
 
             for (i in 0 until n) {
                 val ms = minuteArchive.openMs[i]
@@ -135,7 +138,9 @@ object FiveEmaEngine {
                 val mV = if (tVols != null && i < tVols.size) tVols[i].toDouble() else 1.0
                 if (bucket != curBucket) {
                     if (curBucket != Long.MIN_VALUE) {
-                        oList.add(curBucket); opList.add(curO); hiList.add(curH); loList.add(curL); clList.add(curC); voList.add(curV)
+                        ensureCapacity()
+                        oMs[count] = curBucket; op[count] = curO; hi[count] = curH
+                        lo[count] = curL; cl[count] = curC; vo[count] = curV; count++
                     }
                     curBucket = bucket; curO = mO; curH = mH; curL = mL; curC = mC; curV = mV
                 } else {
@@ -146,9 +151,14 @@ object FiveEmaEngine {
                 }
             }
             if (curBucket != Long.MIN_VALUE) {
-                oList.add(curBucket); opList.add(curO); hiList.add(curH); loList.add(curL); clList.add(curC); voList.add(curV)
+                ensureCapacity()
+                oMs[count] = curBucket; op[count] = curO; hi[count] = curH
+                lo[count] = curL; cl[count] = curC; vo[count] = curV; count++
             }
-            return BarSeries(oList.toLongArray(), opList.toDoubleArray(), hiList.toDoubleArray(), loList.toDoubleArray(), clList.toDoubleArray(), voList.toDoubleArray())
+            return BarSeries(
+                oMs.copyOf(count), op.copyOf(count), hi.copyOf(count),
+                lo.copyOf(count), cl.copyOf(count), vo.copyOf(count)
+            )
         }
         if (hourly.isEmpty()) return BarSeries(LongArray(0), DoubleArray(0), DoubleArray(0), DoubleArray(0), DoubleArray(0), DoubleArray(0))
         return BarSeries(
@@ -193,10 +203,19 @@ object FiveEmaEngine {
         val istHour = (((ms + 19_800_000L) / 3_600_000L) % 24L).toInt()
         return when (filter) {
             "LDN_NY" -> istHour in 12..22
+            "LDN_NY_14_22" -> istHour in 14..21
             "LONDON" -> istHour in 12..17
             "NY" -> istHour in 18..23
             else -> true
         }
+    }
+
+    private fun isAllowedDay(ms: Long, allowedDays: String): Boolean {
+        val spec = allowedDays.trim()
+        if (spec.isEmpty()) return true
+        val d = Math.floorDiv(ms + 19_800_000L, 86_400_000L)
+        val dow = (((d + 4) % 7 + 7) % 7).toInt() // 0=Sun..6=Sat
+        return ",$spec,".contains(",$dow,")
     }
 
     fun simulateLegs(
@@ -401,7 +420,7 @@ object FiveEmaEngine {
                     val dailyOk = (cfg.dailyMaxEntries <= 0 || dayEntries < cfg.dailyMaxEntries) &&
                         (cfg.dailyMaxLosses <= 0 || dayLosses < cfg.dailyMaxLosses)
                     val wkndOk = !cfg.weekdaysOnly || !isWeekendMs(ms)
-                    if (dailyOk && wkndOk && inSession(ms, cfg.sessionFilter)) {
+                    if (dailyOk && wkndOk && inSession(ms, cfg.sessionFilter) && isAllowedDay(ms, cfg.allowedDays)) {
                         val triggered = if (pendingDir > 0) h >= pendingTrigger else l <= pendingTrigger
                         if (triggered) {
                             val actualEntry = if (pendingDir > 0) max(o, pendingTrigger) else min(o, pendingTrigger)
@@ -507,7 +526,7 @@ object FiveEmaEngine {
             while (sIdx < shortBars.size && shortBars.openMs[sIdx] + shortStepMs <= currentCloseMs) {
                 val e = shortEma[sIdx]
                 val sigCloseMs = shortBars.openMs[sIdx] + shortStepMs - 1L
-                val sessOk = inSession(sigCloseMs, cfg.sessionFilter) && (!cfg.weekdaysOnly || !isWeekendMs(sigCloseMs))
+                val sessOk = inSession(sigCloseMs, cfg.sessionFilter) && isAllowedDay(sigCloseMs, cfg.allowedDays) && (!cfg.weekdaysOnly || !isWeekendMs(sigCloseMs))
                 if (posDir == 0 && sessOk && cfg.shortsEnabled && !e.isNaN() && shortBars.low[sIdx] > e && shortBars.close[sIdx] > e) {
                     val atrV = if (sIdx < shortAtr.size) shortAtr[sIdx] else 0.0
                     val volV = if (sIdx < shortBars.volume.size) shortBars.volume[sIdx] else 0.0
@@ -536,7 +555,7 @@ object FiveEmaEngine {
             while (bIdx < buyBars.size && buyBars.openMs[bIdx] + buyStepMs <= currentCloseMs) {
                 val e = buyEma[bIdx]
                 val sigCloseMs = buyBars.openMs[bIdx] + buyStepMs - 1L
-                val sessOk = inSession(sigCloseMs, cfg.sessionFilter) && (!cfg.weekdaysOnly || !isWeekendMs(sigCloseMs))
+                val sessOk = inSession(sigCloseMs, cfg.sessionFilter) && isAllowedDay(sigCloseMs, cfg.allowedDays) && (!cfg.weekdaysOnly || !isWeekendMs(sigCloseMs))
                 if (posDir == 0 && sessOk && cfg.longsEnabled && !e.isNaN() && buyBars.high[bIdx] < e && buyBars.close[bIdx] < e) {
                     val atrV = if (bIdx < buyAtr.size) buyAtr[bIdx] else 0.0
                     val volV = if (bIdx < buyBars.volume.size) buyBars.volume[bIdx] else 0.0
@@ -904,7 +923,7 @@ object FiveEmaEngine {
                         val dailyOk = (cfg.dailyMaxEntries <= 0 || dayEntries < cfg.dailyMaxEntries) &&
                             (cfg.dailyMaxLosses <= 0 || dayLosses < cfg.dailyMaxLosses)
                         val wkndOk = !cfg.weekdaysOnly || !isWeekendMs(ms)
-                        if (dailyOk && wkndOk && (sessionAll || inSession(ms, cfg.sessionFilter))) {
+                        if (dailyOk && wkndOk && (sessionAll || inSession(ms, cfg.sessionFilter)) && isAllowedDay(ms, cfg.allowedDays)) {
                             val triggered = if (pendingDir > 0) h >= pendingTrigger else l <= pendingTrigger
                             if (triggered) {
                                 val actualEntry = if (pendingDir > 0) max(o, pendingTrigger) else min(o, pendingTrigger)
@@ -976,7 +995,7 @@ object FiveEmaEngine {
             while (sIdx < sSize && sMs[sIdx] + shortStepMs <= closeNowMs) {
                 val e = shortEma[sIdx]
                 val sigCloseMs = sMs[sIdx] + shortStepMs - 1L
-                val sessOk = (sessionAll || inSession(sigCloseMs, cfg.sessionFilter)) && (!cfg.weekdaysOnly || !isWeekendMs(sigCloseMs))
+                val sessOk = (sessionAll || inSession(sigCloseMs, cfg.sessionFilter)) && isAllowedDay(sigCloseMs, cfg.allowedDays) && (!cfg.weekdaysOnly || !isWeekendMs(sigCloseMs))
                 if (posDir == 0 && sessOk && cfg.shortsEnabled && !e.isNaN() && sLow[sIdx] > e && sClose[sIdx] > e) {
                     val lo = sLow[sIdx]; val hi = sHigh[sIdx]; val risk = hi - lo
                     var pass = risk > 1e-6
@@ -1016,7 +1035,7 @@ object FiveEmaEngine {
             while (bIdx < bSize && bMs[bIdx] + buyStepMs <= closeNowMs) {
                 val e = buyEma[bIdx]
                 val sigCloseMs = bMs[bIdx] + buyStepMs - 1L
-                val sessOk = (sessionAll || inSession(sigCloseMs, cfg.sessionFilter)) && (!cfg.weekdaysOnly || !isWeekendMs(sigCloseMs))
+                val sessOk = (sessionAll || inSession(sigCloseMs, cfg.sessionFilter)) && isAllowedDay(sigCloseMs, cfg.allowedDays) && (!cfg.weekdaysOnly || !isWeekendMs(sigCloseMs))
                 if (posDir == 0 && sessOk && cfg.longsEnabled && !e.isNaN() && bHigh[bIdx] < e && bClose[bIdx] < e) {
                     val hi = bHigh[bIdx]; val lo = bLow[bIdx]; val risk = hi - lo
                     var pass = risk > 1e-6
@@ -1091,11 +1110,19 @@ object FiveEmaEngine {
         val rrs = parseDoubleTokens(cfg.rrRange, listOf(2.0, 3.0, 4.0, 5.0, 6.0)).size.toLong()
         val expiries = parseIntTokens(cfg.pendingExpiryRange, listOf(1, 3, 5)).size.toLong()
         val dirs = parseStrTokens(cfg.directionsRange, listOf("BOTH")).size.toLong()
-        val moveBes = parseBoolTokens(cfg.moveBeRange, listOf(false, true)).size.toLong()
-        val enTrails = parseBoolTokens(cfg.enableTrailRange, listOf(false)).size.toLong()
+        val moveBeValues = parseBoolTokens(cfg.moveBeRange, listOf(false, true))
+        val beRs = parseDoubleTokens(cfg.beTriggerRRange, listOf(1.0, 2.0)).size.toLong()
+        val moveBes = moveBeValues.count { !it }.toLong() + moveBeValues.count { it }.toLong() * beRs
+        val trailValues = parseBoolTokens(cfg.enableTrailRange, listOf(false))
+        val trailStarts = parseDoubleTokens(cfg.trailStartRRange, listOf(1.0)).size.toLong()
+        val trailDists = parseDoubleTokens(cfg.trailingDistRange, listOf(1.0)).size.toLong()
+        val enTrails = trailValues.count { !it }.toLong() + trailValues.count { it }.toLong() * trailStarts * trailDists
         val sessions = parseStrTokens(cfg.sessionFiltersRange, listOf("ALL", "LDN_NY")).size.toLong()
         val dailyCaps = parseIntTokens(cfg.dailyMaxEntriesRange, listOf(3, 5, 8)).size.toLong()
-        val htfTrends = parseBoolTokens(cfg.htfTrendRange, listOf(false)).size.toLong()
+        val htfTrendValues = parseBoolTokens(cfg.htfTrendRange, listOf(false))
+        val htfTfs = parseIntTokens(cfg.htfTimeframesRange, listOf(60)).size.toLong()
+        val htfEmas = parseIntTokens(cfg.htfEmaLengthsRange, listOf(100)).size.toLong()
+        val htfTrends = htfTrendValues.count { !it }.toLong() + htfTrendValues.count { it }.toLong() * htfTfs * htfEmas
         val maxLosses = parseIntTokens(cfg.dailyMaxLossesRange, listOf(0)).size.toLong()
         val slReentries = parseIntTokens(cfg.slReentryCandlesRange, listOf(0, 1, 2)).map { it.coerceIn(0, 5) }.distinct().size.toLong()
         return emas * tfPairs * rrs * expiries * dirs * moveBes * enTrails * sessions * dailyCaps * htfTrends * maxLosses * slReentries
@@ -1137,21 +1164,21 @@ object FiveEmaEngine {
         )
 
         val budget = cfg.budget.coerceIn(1, 50000)
+        val moveBeSpace = moveBes.sumOf { if (it) beRs.size.toLong() else 1L }
+        val trailSpace = enTrails.sumOf { if (it) trStarts.size.toLong() * trDists.size else 1L }
+        val htfSpace = htfTrends.sumOf { if (it) htfTfs.size.toLong() * htfEmas.size else 1L }
         val totalSpace = emas.size.toLong() * tfPairs.size * rrs.size * expiries.size *
-            dirs.size * moveBes.size * enTrails.size * sessions.size * dailyCaps.size *
-            htfTrends.size * maxLosses.size * slReentries.size
+            dirs.size * moveBeSpace * trailSpace * sessions.size * dailyCaps.size *
+            htfSpace * maxLosses.size * slReentries.size
         val sampled = ArrayList<Combo>(budget)
         val rng = java.util.Random(42L)
         if (totalSpace <= budget) {
             for (em in emas) for ((sTf, bTf) in tfPairs) for (rr in rrs) for (ex in expiries)
-                for (dr in dirs) for (beOn in moveBes) for (trOn in enTrails)
-                    for (sf in sessions) for (dc in dailyCaps)
-                        for (htfOn in htfTrends) for (ml in maxLosses) for (reC in slReentries) {
-                            val beR = if (beOn) beRs[rng.nextInt(beRs.size)] else 1.0
-                            val trS = if (trOn) trStarts[rng.nextInt(trStarts.size)] else 1.0
-                            val trD = if (trOn) trDists[rng.nextInt(trDists.size)] else 1.0
-                            val hTf = if (htfOn) htfTfs[rng.nextInt(htfTfs.size)] else 60
-                            val hEm = if (htfOn) htfEmas[rng.nextInt(htfEmas.size)] else 100
+                for (dr in dirs) for (beOn in moveBes) for (beR in (if (beOn) beRs else listOf(1.0)))
+                    for (trOn in enTrails) for (trS in (if (trOn) trStarts else listOf(1.0))) for (trD in (if (trOn) trDists else listOf(1.0)))
+                        for (sf in sessions) for (dc in dailyCaps)
+                            for (htfOn in htfTrends) for (hTf in (if (htfOn) htfTfs else listOf(60))) for (hEm in (if (htfOn) htfEmas else listOf(100)))
+                                for (ml in maxLosses) for (reC in slReentries) {
                             sampled.add(Combo(em, sTf, bTf, rr, ex, dr, beOn, beR, trOn, trS, trD, sf, dc, htfOn, hTf, hEm, ml, reC))
                             if (sampled.size >= budget) break
                         }
@@ -1343,8 +1370,9 @@ object FiveEmaEngine {
     fun defaultSpreadFor(symbol: MarketSymbol): Double = when (symbol) {
         MarketSymbol.BTCUSDT -> 20.0
         MarketSymbol.XAUUSD -> 0.25
+        MarketSymbol.XAGUSD -> 0.03
         MarketSymbol.NAS100 -> 1.5
-        else -> 1.0
+        MarketSymbol.US500 -> 0.5
     }
 
     fun encodeConfigComment(sym: MarketSymbol, cfg: FiveEmaConfig): String {
@@ -1371,6 +1399,8 @@ object FiveEmaEngine {
             put("end", cfg.endDate)
             put("m1", cfg.useIntrabar1m)
             put("wknd", cfg.weekdaysOnly)
+            put("tick", cfg.tickSize)
+            put("commission", cfg.commissionPercent)
             put("spread", cfg.spreadPoints)
             put("sf", cfg.sessionFilter)
             put("maxSpPct", cfg.maxSpreadPctOfRisk)
@@ -1420,6 +1450,8 @@ object FiveEmaEngine {
                 endDate = o.optString("end", ""),
                 useIntrabar1m = o.optBoolean("m1", true),
                 weekdaysOnly = o.optBoolean("wknd", false),
+                tickSize = o.optDouble("tick", 0.01),
+                commissionPercent = o.optDouble("commission", 0.0),
                 spreadPoints = o.optDouble("spread", defaultSpreadFor(sym)),
                 sessionFilter = o.optString("sf", "ALL"),
                 maxSpreadPctOfRisk = o.optDouble("maxSpPct", 0.0),

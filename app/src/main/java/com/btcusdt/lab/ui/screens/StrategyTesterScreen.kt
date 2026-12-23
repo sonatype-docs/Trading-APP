@@ -1542,6 +1542,14 @@ private fun PerformanceTab(
             val weakHours = remember(hourBuckets, overallPf) {
                 hourBuckets.filter { it.trades >= 5 && (it.netPnl < 0.0 || it.profitFactor < overallPf * 0.85) }.map { it.startHour }.toSet()
             }
+            val lossHotspotDays = remember(adv.dayOfWeekMatrix) {
+                adv.dayOfWeekMatrix.filter { it.losses > 0 }
+                    .sortedWith(compareByDescending<com.btcusdt.lab.model.DayOfWeekRow> { it.losses }.thenByDescending { it.maxLossStreak })
+            }
+            val lossHotspotHours = remember(hourBuckets) {
+                hourBuckets.filter { it.losses > 0 }
+                    .sortedWith(compareByDescending<com.btcusdt.lab.engine.HourBucketRow> { it.losses }.thenByDescending { it.maxLossStreak })
+            }
             val macroCompare = remember(basePositions) {
                 com.btcusdt.lab.engine.EconomicCalendar.compareNewsVsClean(basePositions)
             }
@@ -1634,6 +1642,31 @@ private fun PerformanceTab(
                         }
                     }
 
+                    if (lossHotspotDays.isNotEmpty() || lossHotspotHours.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = lab.warningAmber.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, lab.warningAmber.copy(alpha = 0.35f))
+                        ) {
+                            Column(modifier = Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("LOSS HOTSPOTS · ENTRY TIME", fontFamily = MonoFont, fontSize = 10.sp, color = lab.warningAmber)
+                                if (lossHotspotDays.isNotEmpty()) {
+                                    Text(
+                                        "Days: " + lossHotspotDays.take(3).joinToString("  ") { "${it.day} ${it.losses}L / ${it.maxLossStreak}LS / WR ${fmtPct(it.winRate, 0)}" },
+                                        fontFamily = MonoFont, fontSize = 10.sp, color = lab.textSecondary
+                                    )
+                                }
+                                if (lossHotspotHours.isNotEmpty()) {
+                                    Text(
+                                        "2H IST: " + lossHotspotHours.take(3).joinToString("  ") { "${it.startHour}-${it.endHour} ${it.losses}L / ${it.maxLossStreak}LS / WR ${fmtPct(it.winRate, 0)}" },
+                                        fontFamily = MonoFont, fontSize = 10.sp, color = lab.textSecondary
+                                    )
+                                }
+                                Text("L = losing positions · LS = longest consecutive losing streak in that bucket. Tap a day or 2H window below to exclude it.", fontSize = 10.sp, color = lab.textMuted)
+                            }
+                        }
+                    }
+
                     // 2. Interactive Weekday Filter Pills
                     Text("WEEKDAYS (TAP TO EXCLUDE)", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textMuted)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1641,7 +1674,7 @@ private fun PerformanceTab(
                             val isExcl = d.day in excludedDaysSet
                             val isWeak = d.day in weakDays
                             SelectablePill(
-                                label = "${d.day} ${fmtRatio(d.profitFactor)}",
+                                label = "${d.day} WR ${fmtPct(d.winRate, 0)} · ${d.losses}L/${d.maxLossStreak}LS",
                                 selected = !isExcl,
                                 onClick = {
                                     val nextDays = if (isExcl) excludedDaysSet - d.day else excludedDaysSet + d.day
@@ -1660,7 +1693,7 @@ private fun PerformanceTab(
                                 val isExcl = hb.startHour in excludedHoursSet
                                 val isWeak = hb.startHour in weakHours
                                 SelectablePill(
-                                    label = "${hb.startHour}-${hb.startHour + 2} (${fmtRatio(hb.profitFactor)})",
+                                    label = "${hb.startHour}-${hb.endHour} WR ${fmtPct(hb.winRate, 0)} · ${hb.losses}L/${hb.maxLossStreak}LS",
                                     selected = !isExcl,
                                     onClick = {
                                         val nextHrs = if (isExcl) excludedHoursSet - hb.startHour else excludedHoursSet + hb.startHour

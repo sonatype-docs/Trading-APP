@@ -208,7 +208,8 @@ object PriceTouchNotifier {
         context: Context,
         currentPrice: Double,
         drawings: List<VelaDrawing>,
-        tokyoSnapshot: TokyoAlertSnapshot?
+        tokyoSnapshot: TokyoAlertSnapshot?,
+        tokyoAlertsEnabled: Boolean = false
     ) {
         val prev = prevPrice
         prevPrice = currentPrice
@@ -274,7 +275,7 @@ object PriceTouchNotifier {
         }
 
         // 2. Active Zone B/C Entry Levels
-        tokyoSnapshot?.orders?.forEach { ord ->
+        if (tokyoAlertsEnabled) tokyoSnapshot?.orders?.forEach { ord ->
             if (ord.entryPrice in lo..hi) {
                 tryAlert(
                     "zone_${tokyoSnapshot.formedMs}_${ord.zone}",
@@ -299,16 +300,34 @@ object PriceTouchNotifier {
         "OCA_CANCEL", "NEWS_PAUSE", "NEWS_RESUME",
         "DRY_PLACE", "DRY_PARTIAL", "DRY_BE", "DRY_CLOSE", "DRY_CANCEL",
         "NW_PLAN", "NW_PLACED", "NW_BE", "DRY_NW",
-        "LS_PLACED", "LS_SL_TRAIL", "LS_SL_BE"
+        "LS_PLACED", "LS_SL_TRAIL", "LS_SL_BE",
+        "EMA5_PLACED", "ENTRY_FOUND", "ENTRY_FILLED", "BE_TRIGGERED", "TP_HIT", "SL_HIT", "BE_CLOSED", "AUTO_RESUMED"
     )
 
-    fun notifyAutoEvents(context: Context, events: List<com.btcusdt.lab.model.Mt5AutoEvent>) {
+    private val FOUR_ZONE_ONLY_KINDS = setOf("MARGIN_ARM", "PARTIAL_TP", "CARRY_CLOSE", "OCA_CANCEL", "DRY_PARTIAL")
+    private val NO_WICK_ONLY_KINDS = setOf("NW_PLAN", "NW_PLACED", "NW_BE", "DRY_NW")
+    private val LIQ_SWEEP_ONLY_KINDS = setOf("LS_PLACED", "LS_SL_TRAIL", "LS_SL_BE")
+    private val FIVE_EMA_ONLY_KINDS = setOf("EMA5_PLACED")
+
+    fun notifyAutoEvents(
+        context: Context,
+        events: List<com.btcusdt.lab.model.Mt5AutoEvent>,
+        activeRunnerTypes: Set<String> = emptySet()
+    ) {
         if (!isEnabled(context)) return
+        val normalized = activeRunnerTypes.map { it.uppercase() }.toSet()
         events.take(8).forEach { ev ->
-            if (ev.kind in ALERTABLE_AUTO_KINDS) {
-                val key = "${ev.timeIst}_${ev.kind}_${ev.message}"
-                notifyAutoEvent(context, key, "BTC Lab Auto • ${ev.kind}", ev.message)
+            if (ev.kind !in ALERTABLE_AUTO_KINDS) return@forEach
+            val blocked = when {
+                ev.kind in FOUR_ZONE_ONLY_KINDS -> "FOUR_ZONE" !in normalized
+                ev.kind in NO_WICK_ONLY_KINDS -> "NO_WICK" !in normalized
+                ev.kind in LIQ_SWEEP_ONLY_KINDS -> "LIQUIDITY_SWEEP" !in normalized
+                ev.kind in FIVE_EMA_ONLY_KINDS -> "FIVE_EMA" !in normalized
+                else -> false
             }
+            if (blocked) return@forEach
+            val key = "${ev.timeIst}_${ev.kind}_${ev.message}"
+            notifyAutoEvent(context, key, "BTC Lab Auto • ${ev.kind}", ev.message)
         }
     }
 

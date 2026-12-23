@@ -104,6 +104,27 @@ fun fmtPct(value: Double, decimals: Int = 2): String = "%.${decimals}f%%".format
 
 fun fmtRatio(value: Double): String = "%.2f".format(Locale.US, value)
 
+/** Keep chart drawing bounded while retaining the high/low shape of each interval. */
+private fun downsampleEquityPoints(points: List<EquityPoint>, maxPoints: Int = 600): List<EquityPoint> {
+    if (points.size <= maxPoints) return points
+    val target = maxPoints.coerceAtLeast(16)
+    val interior = (target - 2).coerceAtLeast(1)
+    val bucketSize = (points.size - 2).toDouble() / interior
+    val sampled = ArrayList<EquityPoint>(target + 2)
+    sampled += points.first()
+    for (bucket in 0 until interior) {
+        val start = 1 + (bucket * bucketSize).toInt()
+        val endExclusive = (1 + ((bucket + 1) * bucketSize).toInt()).coerceAtMost(points.size - 1)
+        if (start >= endExclusive) continue
+        val window = points.subList(start, endExclusive)
+        // Preserve excursions rather than simply dropping peaks and troughs.
+        sampled += window.minBy { it.reportedEquity }
+        sampled += window.maxBy { it.reportedEquity }
+    }
+    sampled += points.last()
+    return sampled.distinctBy { it.timeMs }.sortedBy { it.timeMs }
+}
+
 @Composable
 fun KpiCard(
     title: String,
@@ -296,6 +317,7 @@ fun EquityDrawdownChart(
         .height(190.dp)
 ) {
     val lab = LocalLabColors.current
+    val renderPoints = remember(points) { downsampleEquityPoints(points) }
     Card(
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
@@ -315,7 +337,7 @@ fun EquityDrawdownChart(
                 }
             }
             Spacer(Modifier.height(8.dp))
-            if (points.size < 2) {
+            if (renderPoints.size < 2) {
                 LabEmptyState(
                     icon = Icons.Outlined.Info,
                     title = "No curve data for current filter",
@@ -332,7 +354,7 @@ fun EquityDrawdownChart(
                     var minEq = 0.0
                     var maxEq = 0.0
                     var maxDd = 1.0
-                    for (p in points) {
+                    for (p in renderPoints) {
                         if (p.reportedEquity < minEq) minEq = p.reportedEquity
                         if (p.reportedEquity > maxEq) maxEq = p.reportedEquity
                         if (p.brokerEquity < minEq) minEq = p.brokerEquity
@@ -340,7 +362,7 @@ fun EquityDrawdownChart(
                         if (p.drawdown > maxDd) maxDd = p.drawdown
                     }
                     val span = (maxEq - minEq).coerceAtLeast(100.0)
-                    fun xFor(i: Int) = (i.toFloat() / (points.size - 1)) * w
+                    fun xFor(i: Int) = (i.toFloat() / (renderPoints.size - 1)) * w
                     fun yEq(v: Double) = eqHeight - (((v - minEq) / span).toFloat() * (eqHeight - 8f)) - 4f
 
                     // Subtle grid lines
@@ -355,7 +377,7 @@ fun EquityDrawdownChart(
                     // Reported equity path + area fill
                     val eqPath = Path()
                     val fillPath = Path()
-                    points.forEachIndexed { idx, p ->
+                    renderPoints.forEachIndexed { idx, p ->
                         val x = xFor(idx)
                         val y = yEq(p.reportedEquity)
                         if (idx == 0) {
@@ -383,7 +405,7 @@ fun EquityDrawdownChart(
                     // Broker net overlay
                     if (showBrokerOverlay) {
                         val brPath = Path()
-                        points.forEachIndexed { idx, p ->
+                        renderPoints.forEachIndexed { idx, p ->
                             val x = xFor(idx)
                             val y = yEq(p.brokerEquity)
                             if (idx == 0) brPath.moveTo(x, y) else brPath.lineTo(x, y)
@@ -394,7 +416,7 @@ fun EquityDrawdownChart(
                     // Drawdown area below
                     val ddPath = Path()
                     ddPath.moveTo(0f, ddTop)
-                    points.forEachIndexed { idx, p ->
+                    renderPoints.forEachIndexed { idx, p ->
                         val x = xFor(idx)
                         val y = ddTop + ((p.drawdown / maxDd).toFloat().coerceIn(0f, 1f) * ddHeight)
                         ddPath.lineTo(x, y)
@@ -420,6 +442,8 @@ fun DualEquityChart(
         .height(160.dp)
 ) {
     val lab = LocalLabColors.current
+    val renderPrimary = remember(primaryPoints) { downsampleEquityPoints(primaryPoints) }
+    val renderSecondary = remember(secondaryPoints) { downsampleEquityPoints(secondaryPoints) }
     Card(
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
@@ -438,7 +462,7 @@ fun DualEquityChart(
                 }
             }
             Spacer(Modifier.height(8.dp))
-            if (primaryPoints.size < 2 && secondaryPoints.size < 2) {
+            if (renderPrimary.size < 2 && renderSecondary.size < 2) {
                 Box(modifier, contentAlignment = Alignment.Center) {
                     Text("Run simulation to view comparison curves", style = MaterialTheme.typography.bodySmall, color = lab.textMuted)
                 }
@@ -446,7 +470,7 @@ fun DualEquityChart(
                 Canvas(modifier = modifier) {
                     val w = size.width
                     val h = size.height
-                    val allVals = primaryPoints.map { it.reportedEquity } + secondaryPoints.map { it.reportedEquity }
+                    val allVals = renderPrimary.map { it.reportedEquity } + renderSecondary.map { it.reportedEquity }
                     val minV = (allVals.minOrNull() ?: 0.0).coerceAtMost(0.0)
                     val maxV = (allVals.maxOrNull() ?: 100.0).coerceAtLeast(100.0)
                     val span = (maxV - minV).coerceAtLeast(100.0)
@@ -464,8 +488,8 @@ fun DualEquityChart(
 
                     val zeroY = h - (((0.0 - minV) / span).toFloat() * (h - 12f)) - 6f
                     drawLine(lab.gridLine, Offset(0f, zeroY), Offset(w, zeroY), strokeWidth = 1.2f)
-                    drawCurve(secondaryPoints, lab.accentCyan, 1.8f)
-                    drawCurve(primaryPoints, lab.bullish, 2.5f)
+                    drawCurve(renderSecondary, lab.accentCyan, 1.8f)
+                    drawCurve(renderPrimary, lab.bullish, 2.5f)
                 }
             }
         }

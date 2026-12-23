@@ -87,15 +87,31 @@ fun FiveEmaScreen(
     onApplyCandidate: (FiveEmaCandidateResult, WorkspaceDestination) -> Unit,
     onLoadCandidate: (FiveEmaCandidateResult) -> Unit,
     onSaveCandidate: (FiveEmaCandidateResult) -> Unit = {},
-    onDeleteSaved: (String) -> Unit = {}
+    onDeleteSaved: (String) -> Unit = {},
+    onUpdateRuleLabExpiry: (Int) -> Unit = {},
+    onRunRuleLab: () -> Unit = {},
+    onRunRuleLabAll: () -> Unit = {},
+    onCancelRuleLab: () -> Unit = {},
+    onSelectRuleLabRow: (String) -> Unit = {},
+    onSelectVerdictGoal: (com.btcusdt.lab.engine.FiveEmaRuleLabEngine.VerdictGoal) -> Unit = {},
+    onSelectLeaderboardEntry: (com.btcusdt.lab.engine.FiveEmaRuleLabEngine.AssetLeaderboardEntry) -> Unit = {},
+    onApplyRuleLabRow: (com.btcusdt.lab.engine.FiveEmaRuleLabEngine.RuleLabRow) -> Unit = {},
+    onAskRuleLabCoach: (String) -> Unit = {},
+    onClearRuleLabChat: () -> Unit = {}
 ) {
     val lab = LocalLabColors.current
     val cfg = state.fiveEmaConfig
     val mCfg = state.fiveEmaMatrixConfig
+    var activeSubTab by rememberSaveable { mutableStateOf("SETUP") } // SETUP | RULE_LAB | AI_COACH
     var showInputs by rememberSaveable { mutableStateOf(true) }
     var showMatrixInputs by rememberSaveable { mutableStateOf(false) }
     var sortKey by rememberSaveable { mutableStateOf("VAL_PF") }
     var visibleCount by rememberSaveable { mutableStateOf(100) }
+    var showResultFilters by rememberSaveable { mutableStateOf(false) }
+    var minTradesText by rememberSaveable { mutableStateOf("") }
+    var minValPfText by rememberSaveable { mutableStateOf("") }
+    var maxValDdText by rememberSaveable { mutableStateOf("") }
+    var minHoldoutPnlText by rememberSaveable { mutableStateOf("") }
     var detailCand by remember { mutableStateOf<FiveEmaCandidateResult?>(null) }
     val totalCombos = remember(mCfg) { com.btcusdt.lab.engine.FiveEmaEngine.countMatrixCombinations(mCfg) }
     val effectiveRuns = minOf(totalCombos, mCfg.budget.coerceIn(1, 50000).toLong())
@@ -129,7 +145,9 @@ fun FiveEmaScreen(
                     }
                     HorizontalDivider(color = lab.subtleBorder)
                     Text("All: ${c.all.trades} trd • PF ${String.format(Locale.US, "%.2f", c.all.pf)} • WR ${String.format(Locale.US, "%.1f", c.all.winRate)}% • DD $${String.format(Locale.US, "%.0f", c.all.dd)}", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textPrimary)
-                    Text("Train: $${String.format(Locale.US, "%.0f", c.train.pnl)} | Val: $${String.format(Locale.US, "%.0f", c.validation.pnl)} | Hold: $${String.format(Locale.US, "%.0f", c.holdout.pnl)}", fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
+                    Text("Train: $${String.format(Locale.US, "%.0f", c.train.pnl)} • PF ${String.format(Locale.US, "%.2f", c.train.pf)} • DD $${String.format(Locale.US, "%.0f", c.train.dd)}", fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
+                    Text("Validation: $${String.format(Locale.US, "%.0f", c.validation.pnl)} • PF ${String.format(Locale.US, "%.2f", c.validation.pf)} • WR ${String.format(Locale.US, "%.1f", c.validation.winRate)}% • DD $${String.format(Locale.US, "%.0f", c.validation.dd)} • ${c.validation.maxLosses}L", fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
+                    Text("Holdout: $${String.format(Locale.US, "%.0f", c.holdout.pnl)} • PF ${String.format(Locale.US, "%.2f", c.holdout.pf)} • WR ${String.format(Locale.US, "%.1f", c.holdout.winRate)}% • DD $${String.format(Locale.US, "%.0f", c.holdout.dd)} • ${c.holdout.maxLosses}L", fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan)
                 }
             },
             confirmButton = {
@@ -140,13 +158,25 @@ fun FiveEmaScreen(
         )
     }
 
-    val sortedResults = remember(state.fiveEmaResults, sortKey) {
+    val filteredResults = remember(state.fiveEmaResults, minTradesText, minValPfText, maxValDdText, minHoldoutPnlText) {
+        val minTrades = minTradesText.toIntOrNull() ?: 0
+        val minValPf = minValPfText.toDoubleOrNull() ?: Double.NEGATIVE_INFINITY
+        val maxValDd = maxValDdText.toDoubleOrNull() ?: Double.POSITIVE_INFINITY
+        val minHoldoutPnl = minHoldoutPnlText.toDoubleOrNull() ?: Double.NEGATIVE_INFINITY
+        state.fiveEmaResults.filter {
+            it.all.trades >= minTrades &&
+                it.validation.pf >= minValPf &&
+                it.validation.dd <= maxValDd &&
+                it.holdout.pnl >= minHoldoutPnl
+        }
+    }
+    val sortedResults = remember(filteredResults, sortKey) {
         when (sortKey) {
-            "NET" -> state.fiveEmaResults.sortedByDescending { it.all.pnl }
-            "ALL_PF" -> state.fiveEmaResults.sortedByDescending { it.all.pf }
-            "DD" -> state.fiveEmaResults.sortedBy { it.all.dd }
-            "WR" -> state.fiveEmaResults.sortedByDescending { it.all.winRate }
-            else -> state.fiveEmaResults
+            "NET" -> filteredResults.sortedByDescending { it.all.pnl }
+            "ALL_PF" -> filteredResults.sortedByDescending { it.all.pf }
+            "DD" -> filteredResults.sortedBy { it.all.dd }
+            "WR" -> filteredResults.sortedByDescending { it.all.winRate }
+            else -> filteredResults
         }
     }
 
@@ -177,6 +207,49 @@ fun FiveEmaScreen(
             }
         }
         HorizontalDivider(color = lab.subtleBorder)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = LabSpacing.lg, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SelectablePill("Setup & Sweep", activeSubTab == "SETUP", { activeSubTab = "SETUP" }, lab.accentCyan)
+            SelectablePill("Rule Lab (Pure)", activeSubTab == "RULE_LAB", { activeSubTab = "RULE_LAB" }, lab.bullish)
+            SelectablePill("AI Coach", activeSubTab == "AI_COACH", { activeSubTab = "AI_COACH" }, lab.tokyoPurple)
+        }
+        HorizontalDivider(color = lab.subtleBorder)
+
+        if (activeSubTab == "RULE_LAB") {
+            FiveEmaRuleLabTab(
+                state = state,
+                onSelectSymbol = onSelectSymbol,
+                onUpdateExpiry = onUpdateRuleLabExpiry,
+                onRunRuleLab = onRunRuleLab,
+                onRunRuleLabAll = onRunRuleLabAll,
+                onCancelRun = onCancelRuleLab,
+                onSelectRow = onSelectRuleLabRow,
+                onSelectVerdictGoal = onSelectVerdictGoal,
+                onSelectLeaderboardEntry = onSelectLeaderboardEntry,
+                onApplyRowToConfig = { row ->
+                    onApplyRuleLabRow(row)
+                    activeSubTab = "SETUP"
+                },
+                onOpenChatWithQuestion = { q ->
+                    activeSubTab = "AI_COACH"
+                    onAskRuleLabCoach(q)
+                }
+            )
+            return@Column
+        }
+        if (activeSubTab == "AI_COACH") {
+            FiveEmaAiCoachTab(
+                state = state,
+                onAskQuestion = onAskRuleLabCoach,
+                onClearChat = onClearRuleLabChat,
+                onJumpToRuleLab = { activeSubTab = "RULE_LAB" }
+            )
+            return@Column
+        }
 
         LazyColumn(
             modifier = Modifier
@@ -186,6 +259,72 @@ fun FiveEmaScreen(
             contentPadding = PaddingValues(LabSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(LabSpacing.md)
         ) {
+            item {
+                val masterCfg = com.btcusdt.lab.model.FiveEmaConfig(
+                    emaLength = 5,
+                    shortTimeframeMinutes = 15,
+                    buyTimeframeMinutes = 60,
+                    longsEnabled = true,
+                    shortsEnabled = true,
+                    rewardRisk = 4.0,
+                    pendingExpiry = 2,
+                    dailyMaxEntries = 1,
+                    dailyMaxLosses = 1,
+                    riskPerTrade = 20.0,
+                    quantityStep = 0.01,
+                    spreadPoints = 1.5,
+                    weekdaysOnly = true,
+                    sessionFilter = "LDN_NY_14_22",
+                    allowedDays = "3,4,5",
+                    useIntrabar1m = true,
+                    moveStopToBreakEven = false,
+                    beOverrideMode = "PROFIT_LOCK",
+                    beLockTriggerR = 2.0,
+                    beLockProfitR = 1.5,
+                    minAtrMult = 0.0,
+                    maxAtrMult = 0.0,
+                    minBodyPct = 0.0
+                )
+                fun loadMaster() {
+                    onSelectSymbol(MarketSymbol.NAS100)
+                    onUpdateConfig { masterCfg }
+                }
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+                    border = BorderStroke(1.dp, lab.bullish.copy(alpha = 0.55f))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "LIVE MASTER • NDX100 (NAS100) • 5 EMA",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = lab.bullish,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "15m Short / 60m Long • exp2 • 1:4.0 RR • Lock +1.5R @ +2.0R • 1/day • 14:00–22:00 IST • Wed–Fri • \$20R • spread 1.5",
+                            fontFamily = MonoFont,
+                            fontSize = 11.sp,
+                            color = lab.textPrimary
+                        )
+                        Text(
+                            "5Y Verified (0.5pt slip): 741 trd • 38.3% WR • PF 1.26 (Val 1.32 / Hold 1.38) • +\$2,426 (\$20R) • DD \$259 • 10L/5W • 5/5 yrs green",
+                            fontFamily = MonoFont,
+                            fontSize = 10.sp,
+                            color = lab.accentCyan
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { loadMaster() }, modifier = Modifier.weight(1f)) { Text("Load", fontSize = 11.sp) }
+                            OutlinedButton(onClick = { loadMaster(); onRunSingle(WorkspaceDestination.STRATEGY_TESTER) }, modifier = Modifier.weight(1f)) { Text("Tester", fontSize = 11.sp) }
+                            Button(
+                                onClick = { loadMaster(); onRunSingle(WorkspaceDestination.MARKET) },
+                                colors = ButtonDefaults.buttonColors(containerColor = lab.bullish, contentColor = lab.panelBg),
+                                modifier = Modifier.weight(1f)
+                            ) { Text("NAS Chart", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                        }
+                    }
+                }
+            }
             // Ticker Selector
             item {
                 Card(
@@ -364,7 +503,7 @@ fun FiveEmaScreen(
                             Column {
                                 Text("5 EMA Parameter Matrix", style = MaterialTheme.typography.titleSmall, color = lab.textPrimary)
                                 Text(
-                                    "Combos: ${java.text.NumberFormat.getIntegerInstance(Locale.US).format(totalCombos)} • Run: ${java.text.NumberFormat.getIntegerInstance(Locale.US).format(effectiveRuns)} • 1M SL/TP",
+                                    "Search space: ${java.text.NumberFormat.getIntegerInstance(Locale.US).format(totalCombos)} • Budget: ${java.text.NumberFormat.getIntegerInstance(Locale.US).format(effectiveRuns)} • 1M SL/TP",
                                     fontFamily = MonoFont, fontSize = 11.sp, color = lab.accentCyan
                                 )
                             }
@@ -379,6 +518,16 @@ fun FiveEmaScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     EmaNumField("RR Ratios", mCfg.rrRange, Modifier.weight(1.2f), isText = true) { v -> onUpdateMatrixConfig { it.copy(rrRange = v) } }
                                     EmaNumField("Expiry Bars", mCfg.pendingExpiryRange, Modifier.weight(1f), isText = true) { v -> onUpdateMatrixConfig { it.copy(pendingExpiryRange = v) } }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    EmaNumField("Directions", mCfg.directionsRange, Modifier.weight(1f), isText = true) { v -> onUpdateMatrixConfig { it.copy(directionsRange = v) } }
+                                    EmaNumField("BE On/Off", mCfg.moveBeRange, Modifier.weight(1f), isText = true) { v -> onUpdateMatrixConfig { it.copy(moveBeRange = v) } }
+                                    EmaNumField("BE Trigger R", mCfg.beTriggerRRange, Modifier.weight(1f), isText = true) { v -> onUpdateMatrixConfig { it.copy(beTriggerRRange = v) } }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    EmaNumField("Trail On/Off", mCfg.enableTrailRange, Modifier.weight(1f), isText = true) { v -> onUpdateMatrixConfig { it.copy(enableTrailRange = v) } }
+                                    EmaNumField("Trail Start R", mCfg.trailStartRRange, Modifier.weight(1f), isText = true) { v -> onUpdateMatrixConfig { it.copy(trailStartRRange = v) } }
+                                    EmaNumField("Trail Dist R", mCfg.trailingDistRange, Modifier.weight(1f), isText = true) { v -> onUpdateMatrixConfig { it.copy(trailingDistRange = v) } }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     EmaNumField("Daily Caps", mCfg.dailyMaxEntriesRange, Modifier.weight(1f), isText = true) { v -> onUpdateMatrixConfig { it.copy(dailyMaxEntriesRange = v) } }
@@ -425,27 +574,21 @@ fun FiveEmaScreen(
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Saved 5 EMA Presets (${savedFiveEma.size})", style = MaterialTheme.typography.titleSmall, color = lab.accentCyan)
                             savedFiveEma.forEach { s ->
-                                val emaVal = Regex("EMA=(\\d+)").find(s.code)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                                val sTf = Regex("ShortTF=(\\d+)").find(s.code)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                                val bTf = Regex("BuyTF=(\\d+)").find(s.code)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                                val rrVal = Regex("RR=([0-9.]+)").find(s.code)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
-                                val expVal = Regex("Expiry=(\\d+)").find(s.code)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                                val dMax = Regex("DailyMax=(\\d+)").find(s.code)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                                val savedCfg = com.btcusdt.lab.engine.FiveEmaEngine.decodeConfigComment(s.code)?.second
                                 fun loadIntoCfg() {
                                     onUpdateConfig { cur ->
-                                        cur.copy(
-                                            emaLength = emaVal ?: cur.emaLength,
-                                            shortTimeframeMinutes = sTf ?: cur.shortTimeframeMinutes,
-                                            buyTimeframeMinutes = bTf ?: cur.buyTimeframeMinutes,
-                                            rewardRisk = rrVal ?: cur.rewardRisk,
-                                            pendingExpiry = expVal ?: cur.pendingExpiry,
-                                            dailyMaxEntries = dMax ?: cur.dailyMaxEntries
-                                        )
+                                        savedCfg ?: cur
                                     }
                                 }
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(s.name, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, color = lab.textPrimary)
                                     Text(s.subtitle, fontFamily = MonoFont, fontSize = 11.sp, color = lab.textSecondary)
+                                    if (savedCfg != null) {
+                                        Text(
+                                            "EMA${savedCfg.emaLength} • ${savedCfg.shortTimeframeMinutes}/${savedCfg.buyTimeframeMinutes}m • ${savedCfg.rewardRisk}R • ${savedCfg.sessionFilter} • ${savedCfg.dailyMaxEntries}/day",
+                                            fontFamily = MonoFont, fontSize = 10.sp, color = lab.accentCyan
+                                        )
+                                    }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         OutlinedButton(onClick = { loadIntoCfg() }, modifier = Modifier.weight(1f)) { Text("Load", fontSize = 11.sp) }
                                         OutlinedButton(onClick = { loadIntoCfg(); onRunSingle(WorkspaceDestination.STRATEGY_TESTER) }, modifier = Modifier.weight(1f)) { Text("Tester", fontSize = 11.sp) }
@@ -466,8 +609,22 @@ fun FiveEmaScreen(
                         listOf("VAL_PF" to "Val PF", "NET" to "Net P&L", "ALL_PF" to "All PF", "DD" to "Lowest DD", "WR" to "Win Rate").forEach { (k, lbl) ->
                             SelectablePill(label = lbl, selected = sortKey == k, onClick = { sortKey = k })
                         }
+                            SelectablePill(label = if (showResultFilters) "Hide Filters" else "Filters", selected = showResultFilters, onClick = { showResultFilters = !showResultFilters }, lab.tokyoPurple)
                     }
                 }
+                    if (showResultFilters) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Result filters · ${sortedResults.size}/${state.fiveEmaResults.size} presets", fontFamily = MonoFont, fontSize = 10.sp, color = lab.textSecondary)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                    EmaNumField("Min trades", minTradesText, Modifier.width(110.dp), isText = true) { minTradesText = it }
+                                    EmaNumField("Min val PF", minValPfText, Modifier.width(110.dp), isText = true) { minValPfText = it }
+                                    EmaNumField("Max val DD", maxValDdText, Modifier.width(110.dp), isText = true) { maxValDdText = it }
+                                    EmaNumField("Min hold P&L", minHoldoutPnlText, Modifier.width(125.dp), isText = true) { minHoldoutPnlText = it }
+                                }
+                            }
+                        }
+                    }
                 items(sortedResults.take(visibleCount), key = { "ema5_${it.rank}_${it.name}" }) { cand ->
                     Card(
                         shape = RoundedCornerShape(10.dp),

@@ -3155,16 +3155,7 @@ fun MarketChartScreen(
                 }
             }
 
-            // 3b. Extreme-Right Super-Compact 2-Column Live Rules & Day-Stats HUD (flush beside 64dp price axis, below Scripts row)
-            if (!state.isChartFullscreen) {
-                LiveRulesHudOverlay(
-                    state = state,
-                    candles = candles,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 56.dp, end = 65.dp)
-                )
-            }
+            // 3b. LiveRulesHudOverlay removed for a clean unobstructed chart.
 
             // 4. Left-Edge Collapsible Vela Drawing Toolbar + Slim Expand Handle
             if (!state.showDrawingToolbar) {
@@ -4279,8 +4270,14 @@ private fun ChartScriptSettingsModalSheet(
     val parsedInputs = remember(script.pineCode) {
         if (script.pineCode.isNotBlank()) PineInputParser.parsePineInputs(script.pineCode) else emptyList()
     }
+    val nativeFiveEma = remember(script.pineCode) {
+        com.btcusdt.lab.engine.FiveEmaEngine.decodeConfigComment(script.pineCode)
+    }
     var editedValues by remember(script.id, script.pineCode) {
         mutableStateOf(parsedInputs.associate { it.variable to it.value })
+    }
+    var nativeValues by remember(script.id, script.pineCode) {
+        mutableStateOf(nativeFiveEma?.second?.let { fiveEmaChartValues(it) }.orEmpty())
     }
     var showSource by remember { mutableStateOf(false) }
 
@@ -4386,6 +4383,42 @@ private fun ChartScriptSettingsModalSheet(
                 }
             }
 
+            if (nativeFiveEma != null) {
+                HorizontalDivider(color = lab.subtleBorder)
+                Text("Native 5 EMA Inputs", style = MaterialTheme.typography.titleSmall, color = lab.accentCyan)
+                Text("These values are simulated by the native 1-minute engine, then reflected in Strategy Tester.", style = MaterialTheme.typography.labelSmall, color = lab.textSecondary)
+                val numericFields = listOf(
+                    "emaLength" to "EMA length", "shortTimeframeMinutes" to "Short timeframe (minutes)",
+                    "buyTimeframeMinutes" to "Buy timeframe (minutes)", "rewardRisk" to "Target R", "pendingExpiry" to "Pending expiry (bars)",
+                    "breakEvenTriggerR" to "Break-even trigger R",
+                    "dailyMaxEntries" to "Daily max entries", "spreadPoints" to "Spread (points)", "sessionFilter" to "Session filter",
+                    "maxSpreadPctOfRisk" to "Max spread / risk", "minAtrMult" to "Min ATR multiplier", "maxAtrMult" to "Max ATR multiplier",
+                    "htfTimeframeMinutes" to "HTF timeframe (minutes)", "htfEmaLength" to "HTF EMA length", "minEmaGapAtr" to "Min EMA gap ATR",
+                    "minBodyPct" to "Min body %", "dailyMaxLosses" to "Daily max losses", "minVolMult" to "Min volume multiplier",
+                    "slReentryCandles" to "SL re-entry candles"
+                )
+                numericFields.forEach { (key, label) ->
+                    OutlinedTextField(
+                        value = nativeValues[key].orEmpty(),
+                        onValueChange = { nativeValues = nativeValues + (key to it) },
+                        label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                listOf(
+                    "longsEnabled" to "Longs enabled", "shortsEnabled" to "Shorts enabled",
+                    "moveStopToBreakEven" to "Move stop to break-even", "enableTrailingStop" to "Trailing stop",
+                    "useHtfTrend" to "Use HTF trend"
+                ).forEach { (key, label) ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, style = MaterialTheme.typography.bodySmall, color = lab.textPrimary)
+                        Switch(
+                            checked = nativeValues[key].equals("true", ignoreCase = true),
+                            onCheckedChange = { nativeValues = nativeValues + (key to it.toString()) }
+                        )
+                    }
+                }
+            }
+
             if (script.pineCode.isNotBlank()) {
                 OutlinedButton(
                     onClick = { showSource = !showSource },
@@ -4417,9 +4450,9 @@ private fun ChartScriptSettingsModalSheet(
                 OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
                     Text("Close")
                 }
-                if (parsedInputs.isNotEmpty()) {
+                if (parsedInputs.isNotEmpty() || nativeFiveEma != null) {
                     Button(
-                        onClick = { onApply(editedValues) },
+                        onClick = { onApply(if (nativeFiveEma != null) nativeValues else editedValues) },
                         colors = ButtonDefaults.buttonColors(containerColor = lab.accentCyan, contentColor = Color.Black),
                         modifier = Modifier.weight(1.4f)
                     ) {
@@ -4430,6 +4463,23 @@ private fun ChartScriptSettingsModalSheet(
         }
     }
 }
+
+private fun fiveEmaChartValues(cfg: com.btcusdt.lab.model.FiveEmaConfig): Map<String, String> = mapOf(
+    "emaLength" to cfg.emaLength.toString(), "shortTimeframeMinutes" to cfg.shortTimeframeMinutes.toString(),
+    "buyTimeframeMinutes" to cfg.buyTimeframeMinutes.toString(), "longsEnabled" to cfg.longsEnabled.toString(),
+    "shortsEnabled" to cfg.shortsEnabled.toString(), "rewardRisk" to cfg.rewardRisk.toString(),
+    "pendingExpiry" to cfg.pendingExpiry.toString(), "dailyMaxEntries" to cfg.dailyMaxEntries.toString(),
+    "moveStopToBreakEven" to cfg.moveStopToBreakEven.toString(), "breakEvenTriggerR" to cfg.breakEvenTriggerR.toString(),
+    "enableTrailingStop" to cfg.enableTrailingStop.toString(), "trailStartR" to cfg.trailStartR.toString(),
+    "trailingDistance" to cfg.trailingDistance.toString(), "spreadPoints" to cfg.spreadPoints.toString(),
+    "sessionFilter" to cfg.sessionFilter, "maxSpreadPctOfRisk" to cfg.maxSpreadPctOfRisk.toString(),
+    "minAtrMult" to cfg.minAtrMult.toString(), "maxAtrMult" to cfg.maxAtrMult.toString(),
+    "useHtfTrend" to cfg.useHtfTrend.toString(), "htfTimeframeMinutes" to cfg.htfTimeframeMinutes.toString(),
+    "htfEmaLength" to cfg.htfEmaLength.toString(), "minEmaGapAtr" to cfg.minEmaGapAtr.toString(),
+    "minBodyPct" to cfg.minBodyPct.toString(), "dailyMaxLosses" to cfg.dailyMaxLosses.toString(),
+    "minVolMult" to cfg.minVolMult.toString(), "slReentryCandles" to cfg.slReentryCandles.toString(),
+    "startDate" to cfg.startDate, "endDate" to cfg.endDate
+)
 
 @Composable
 private fun LayerToggleRow(

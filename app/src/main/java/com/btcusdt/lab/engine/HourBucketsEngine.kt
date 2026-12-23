@@ -22,12 +22,28 @@ data class HourBucketRow(
     val winRate: Double,
     val profitFactor: Double,
     val netPnl: Double,
-    val brokerNet: Double
+    val brokerNet: Double,
+    val maxLossStreak: Int = 0
 )
 
 object HourBucketsEngine {
     val HOUR_BUCKET_SIZES = listOf(1, 2, 3, 4, 6)
     val ALL_HOURS: Set<Int> = (0..23).toSet()
+
+    private fun maxLossStreak(positions: List<AccountedPosition>): Int {
+        var current = 0
+        var longest = 0
+        positions.sortedBy { it.exitMs }.forEach { p ->
+            if (!p.isCountedInWinRate) return@forEach
+            if (p.isLoss) {
+                current++
+                if (current > longest) longest = current
+            } else {
+                current = 0
+            }
+        }
+        return longest
+    }
 
     fun entryHour(entryMs: Long, tz: TimezoneMode): Int {
         val offset = if (tz == TimezoneMode.IST) ZoneOffset.ofHoursMinutes(5, 30) else ZoneOffset.UTC
@@ -81,7 +97,8 @@ object HourBucketsEngine {
                 winRate = wr,
                 profitFactor = pf,
                 netPnl = selected.sumOf { it.reportedPnl },
-                brokerNet = selected.sumOf { it.brokerPnl }
+                brokerNet = selected.sumOf { it.brokerPnl },
+                maxLossStreak = maxLossStreak(selected)
             )
         }
     }

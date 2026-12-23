@@ -747,14 +747,19 @@ class MetaApiClient {
             val sinceParam = if (sinceMs != null && sinceMs > 0L) "&sinceMs=$sinceMs" else ""
             val conn = (java.net.URL("$url/mt5/candles?symbol=$symbol&step=$stepMinutes&limit=$limit$sinceParam").openConnection() as java.net.HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 8_000
-                readTimeout = 20_000
+                connectTimeout = 10_000
+                readTimeout = 35_000
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Accept-Encoding", "gzip")
                 if (cfg.token.isNotBlank()) setRequestProperty("auth-token", cfg.token)
             }
             try {
                 val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
-                val body = stream.bufferedReader().readText()
+                val rawStream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+                val stream = if ("gzip".equals(conn.contentEncoding, ignoreCase = true)) {
+                    java.util.zip.GZIPInputStream(rawStream)
+                } else rawStream
+                val body = stream.bufferedReader().use { it.readText() }
                 if (code !in 200..299) error("HTTP $code: $body")
                 val payload = JSONObject(body)
                 require(payload.optString("source") == "mt5_ea") {
@@ -865,8 +870,12 @@ class MetaApiClient {
             try {
                 require(conn.responseCode == 200) { "MT5 live bar unavailable" }
                 val j = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                require(j.optString("source") == "mt5_ea" && j.optString("server") == "FundingPips-SIM1" && j.optString("symbol") == symbol)
-                val b = j.optJSONObject("liveBar") ?: error("MT5 live bar missing")
+                val respSym = j.optString("symbol")
+                val symOk = respSym == symbol || (symbol == "NAS100" && respSym == "NDX100") || (symbol == "NDX100" && respSym == "NAS100")
+                require(j.optString("source") == "mt5_ea" && j.optString("server") == "FundingPips-SIM1" && symOk)
+                val b = j.optJSONObject("liveBar")
+                    ?: j.optJSONArray("bars")?.let { arr -> if (arr.length() > 0) arr.optJSONObject(arr.length() - 1) else null }
+                    ?: error("MT5 live bar missing")
                 val t = b.getLong("openMs")
                 val o = b.getDouble("open"); val h = b.getDouble("high")
                 val l = b.getDouble("low"); val c = b.getDouble("close")

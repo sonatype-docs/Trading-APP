@@ -37,6 +37,21 @@ import kotlin.math.sqrt
  */
 object TradeAccounting {
 
+    private fun maxLossStreak(positions: List<AccountedPosition>): Int {
+        var current = 0
+        var longest = 0
+        positions.sortedBy { it.exitMs }.forEach { p ->
+            if (!p.isCountedInWinRate) return@forEach
+            if (p.isLoss) {
+                current++
+                if (current > longest) longest = current
+            } else {
+                current = 0
+            }
+        }
+        return longest
+    }
+
     private fun isBeComment(comment: String?): Boolean {
         val c = (comment ?: "").trim().uppercase()
         return c == "BE" || c.contains("BREAKEVEN") || c.startsWith("BE ")
@@ -682,7 +697,8 @@ object TradeAccounting {
                 losses = l,
                 net = list.sumOf { it.reportedPnl },
                 winRate = if (dec > 0) w * 100.0 / dec else 0.0,
-                profitFactor = if (gl > 0) gp / gl else if (gp > 0) 99.9 else 0.0
+                profitFactor = if (gl > 0) gp / gl else if (gp > 0) 99.9 else 0.0,
+                maxLossStreak = maxLossStreak(list)
             )
         }
 

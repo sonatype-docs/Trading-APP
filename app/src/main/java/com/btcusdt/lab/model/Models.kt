@@ -19,7 +19,8 @@ enum class WorkspaceDestination(val label: String, val shortLabel: String) {
     TOKYO_ALERTS("Tokyo Alerts", "Alerts"),
     VELA("Vela", "Vela"),
     AUDIT("Strategy Audit", "Audit"),
-    PINE_VIEWER("Pine Code Viewer", "Pine Code")
+    PINE_VIEWER("Pine Code Viewer", "Pine Code"),
+    STRATEGY_ADVISOR("Strategy Advisor", "Advisor")
 }
 
 enum class Timeframe(
@@ -261,7 +262,8 @@ data class DayOfWeekRow(
     val losses: Int,
     val net: Double,
     val winRate: Double,
-    val profitFactor: Double
+    val profitFactor: Double,
+    val maxLossStreak: Int = 0
 )
 
 @Immutable
@@ -371,6 +373,57 @@ data class StrategyStats(
     val monthlyRows: List<PeriodRow>,
     val advanced: AdvancedStats = AdvancedStats()
 )
+
+enum class AdvisorStage(val label: String) {
+    BE("Break-even"),
+    SL_TP("SL / TP tuning"),
+    TIME_FILTER("Days / hours")
+}
+
+@Immutable
+data class StrategyAdvisorConfig(
+    val stages: List<AdvisorStage> = AdvisorStage.entries.toList(),
+    val beModes: List<String> = listOf("NONE", "NO_BE", "PROFIT_LOCK"),
+    val beTriggersR: List<Double> = listOf(1.5, 2.0, 3.0),
+    val beProfitR: List<Double> = listOf(0.5, 1.0),
+    val slCushionsR: List<Double> = listOf(0.0, 0.10, 0.20),
+    val tpTrimsR: List<Double> = listOf(0.0, 0.10, 0.20),
+    val excludedDays: List<Set<String>> = listOf(emptySet(), setOf("Mon"), setOf("Tue"), setOf("Wed"), setOf("Thu"), setOf("Fri")),
+    val excludedHours: List<Set<Int>> = listOf(emptySet(), setOf(0), setOf(2), setOf(4), setOf(6), setOf(8), setOf(10), setOf(12), setOf(14), setOf(16), setOf(18), setOf(20), setOf(22)),
+    val maxCandidates: Int = 120,
+    val minTrades: Int = 20,
+    val ddWeight: Double = 3.0,
+    val lossStreakWeight: Double = 2.0,
+    val winRateWeight: Double = 1.0,
+    val netWeight: Double = 1.0,
+    val smoothnessWeight: Double = 1.5
+)
+
+@Immutable
+data class StrategyAdvisorResult(
+    val id: String,
+    val symbol: MarketSymbol,
+    val stageOrder: List<AdvisorStage>,
+    val beMode: String,
+    val beTriggerR: Double,
+    val beProfitR: Double,
+    val slCushionR: Double,
+    val tpTrimR: Double,
+    val excludedDays: Set<String>,
+    val excludedHours: Set<Int>,
+    val trades: Int,
+    val netPnl: Double,
+    val winRate: Double,
+    val profitFactor: Double,
+    val maxDrawdown: Double,
+    val maxLossStreak: Int,
+    val curveSmoothness: Double,
+    val score: Double,
+    val createdAtMs: Long = System.currentTimeMillis()
+) {
+    val shortOrder: String get() = stageOrder.joinToString(" → ") { it.label }
+    val title: String get() = "${symbol.displayPair} · ${shortOrder}"
+}
 
 @Immutable
 data class LayerVisibility(
@@ -1926,6 +1979,7 @@ data class FiveEmaConfig(
     val beOverrideMode: String = "NONE",
     val beLockTriggerR: Double = 2.0,
     val beLockProfitR: Double = 1.5,
+    val allowedDays: String = "",
     val slReentryCandles: Int = 0
 )
 

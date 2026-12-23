@@ -154,7 +154,7 @@ fun Mt5LiveScreen(
     LaunchedEffect(state.openPanicDialogNonce) {
         if (state.openPanicDialogNonce > 0) showPanicConfirm = true
     }
-    var activeTab by rememberSaveable { mutableStateOf("POSITIONS") } // POSITIONS | ORDERS | HISTORY | TRADE
+    var activeTab by rememberSaveable { mutableStateOf("ACCOUNTS") } // ACCOUNTS | POSITIONS | ORDERS | HISTORY | TRADE
     var showToken by remember { mutableStateOf(false) }
     var modifyTarget by remember { mutableStateOf<Mt5Position?>(null) }
     var modifyOrderTarget by remember { mutableStateOf<Mt5PendingOrder?>(null) }
@@ -488,6 +488,7 @@ fun Mt5LiveScreen(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    SelectablePill("Accounts (4)", activeTab == "ACCOUNTS", accentColor = lab.accentCyan, onClick = { activeTab = "ACCOUNTS" })
                     SelectablePill("Live (${snap.positions.size})", activeTab == "POSITIONS", accentColor = lab.bullish, onClick = { activeTab = "POSITIONS" })
                     SelectablePill("Pending (${snap.orders.size})", activeTab == "ORDERS", accentColor = lab.warningAmber, onClick = { activeTab = "ORDERS" })
                     SelectablePill("History ($closedTradeCount)", activeTab == "HISTORY", accentColor = lab.accentCyan, onClick = { activeTab = "HISTORY" })
@@ -497,13 +498,16 @@ fun Mt5LiveScreen(
             }
 
             when (activeTab) {
+                "ACCOUNTS" -> {
+                    item { Mt5AccountsOverviewSection(cfg = cfg) }
+                }
                 "POSITIONS" -> {
                     if (snap.positions.isEmpty()) {
                         item {
                             LabEmptyState(
                                 icon = Icons.Default.CandlestickChart,
                                 title = "No open MT5 positions",
-                                guidance = if (isConnected) "Combo 111 EA is monitoring BTCUSD M5/M30 trigger closes." else "Connect the local bridge to stream open positions.",
+                                guidance = if (isConnected) "NDX100 Master EA is monitoring M15/H1 (14:00–22:00 IST, Wed–Fri)." else "Connect the local bridge to stream open positions.",
                                 ctaLabel = "Sync Now",
                                 onCta = onSyncNow
                             )

@@ -107,6 +107,7 @@ fun iconForDestination(dest: WorkspaceDestination): ImageVector = when (dest) {
     WorkspaceDestination.VELA -> Icons.Default.CandlestickChart
     WorkspaceDestination.AUDIT -> Icons.Default.VerifiedUser
     WorkspaceDestination.PINE_VIEWER -> Icons.Default.Code
+    WorkspaceDestination.STRATEGY_ADVISOR -> Icons.Default.Analytics
     WorkspaceDestination.MT5_LIVE -> Icons.Default.AccountBalanceWallet
 }
 
@@ -514,7 +515,8 @@ fun LabDrawerSheet(
                             "MT5 Live" to WorkspaceDestination.MT5_LIVE,
                             "5 EMA" to WorkspaceDestination.FIVE_EMA,
                             "Saved" to WorkspaceDestination.SAVED_STRATEGIES,
-                            "Matrix" to WorkspaceDestination.MATRIX
+                            "Matrix" to WorkspaceDestination.MATRIX,
+                            "Advisor" to WorkspaceDestination.STRATEGY_ADVISOR
                         ).forEach { (lbl, dst) ->
                             SelectablePill(label = lbl, selected = state.destination == dst, onClick = { onSelectDestination(dst) })
                         }
@@ -526,6 +528,7 @@ fun LabDrawerSheet(
                 "CORE WORKSPACE" to listOf(
                     WorkspaceDestination.MARKET,
                     WorkspaceDestination.STRATEGY_TESTER,
+                    WorkspaceDestination.STRATEGY_ADVISOR,
                     WorkspaceDestination.SAVED_STRATEGIES,
                     WorkspaceDestination.MT5_LIVE,
                     WorkspaceDestination.JOURNAL
@@ -589,6 +592,7 @@ fun LabDrawerSheet(
                         WorkspaceDestination.VELA -> "Clean"
                         WorkspaceDestination.AUDIT -> "5Y"
                         WorkspaceDestination.PINE_VIEWER -> "${state.pineAssets.size} files"
+                        WorkspaceDestination.STRATEGY_ADVISOR -> "${state.strategyAdvisorResults.size} ranked"
                     }
                     Surface(
                         shape = RoundedCornerShape(12.dp),

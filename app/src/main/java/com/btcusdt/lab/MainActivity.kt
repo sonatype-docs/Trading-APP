@@ -66,6 +66,7 @@ import com.btcusdt.lab.ui.screens.OptimizerScreen
 import com.btcusdt.lab.ui.screens.PineViewerScreen
 import com.btcusdt.lab.ui.screens.ResearchScreen
 import com.btcusdt.lab.ui.screens.StrategyTesterScreen
+import com.btcusdt.lab.ui.screens.StrategyAdvisorScreen
 import com.btcusdt.lab.ui.screens.TokyoAlertsScreen
 import com.btcusdt.lab.ui.screens.VelaScreen
 import com.btcusdt.lab.ui.theme.BtcLabTheme
@@ -482,6 +483,16 @@ private fun BtcLabRoot(viewModel: MainViewModel) {
                         onApplyTlNativeRow = viewModel::applyTlNativePresetOnSymbol,
                         onSaveComboStrategy = viewModel::saveCurrentComboStrategy
                     )
+                    WorkspaceDestination.STRATEGY_ADVISOR -> StrategyAdvisorScreen(
+                        state = state,
+                        onOpenDrawer = openDrawer,
+                        onUpdateConfig = viewModel::updateStrategyAdvisorConfig,
+                        onRun = viewModel::runStrategyAdvisor,
+                        onCancel = viewModel::cancelStrategyAdvisor,
+                        onApply = viewModel::applyStrategyAdvisorPreset,
+                        onSave = viewModel::saveStrategyAdvisorPreset,
+                        onDelete = viewModel::deleteStrategyAdvisorPreset
+                    )
                     WorkspaceDestination.RESEARCH -> ResearchScreen(
                         state = state,
                         onOpenDrawer = openDrawer,
@@ -575,7 +586,17 @@ private fun BtcLabRoot(viewModel: MainViewModel) {
                             viewModel.showSnackbar("Loaded '${cand.name}' inputs")
                         },
                         onSaveCandidate = viewModel::saveFiveEmaCandidate,
-                        onDeleteSaved = viewModel::deleteCustomPineScript
+                        onDeleteSaved = viewModel::deleteCustomPineScript,
+                        onUpdateRuleLabExpiry = viewModel::updateRuleLabExpiry,
+                        onRunRuleLab = viewModel::runFiveEmaRuleLab,
+                        onRunRuleLabAll = viewModel::runFiveEmaRuleLabAllAssetsAndExpiries,
+                        onCancelRuleLab = viewModel::cancelFiveEmaRuleLab,
+                        onSelectRuleLabRow = viewModel::selectRuleLabRow,
+                        onSelectVerdictGoal = viewModel::selectRuleLabVerdictGoal,
+                        onSelectLeaderboardEntry = viewModel::selectRuleLabLeaderboardEntry,
+                        onApplyRuleLabRow = viewModel::applyRuleLabRowToConfig,
+                        onAskRuleLabCoach = viewModel::askRuleLabCoach,
+                        onClearRuleLabChat = viewModel::clearRuleLabChat
                     )
                     WorkspaceDestination.SAVED_STRATEGIES -> com.btcusdt.lab.ui.screens.SavedStrategiesScreen(
                         state = state,

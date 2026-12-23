@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>BTC Lab Desktop</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">◈</span><span>BTC Lab</span><small>Desktop</small></div>
+    <div class="market-controls">
+      <select id="symbol"><option>BTCUSD</option><option>XAUUSD</option><option>XAGUSD</option><option>NDX100</option><option>SPX500</option></select>
+      <select id="timeframe"><option value="1">1m</option><option value="5">5m</option><option value="15">15m</option><option value="30">30m</option><option value="60">1H</option><option value="240">4H</option><option value="D">1D</option></select>
+      <span id="live-pill" class="pill offline">Checking MT5…</span>
+    </div>
+    <div class="top-actions"><button id="refresh" class="icon-btn" title="Refresh">↻</button><button id="theme" class="icon-btn" title="Theme">☼</button></div>
+  </header>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <button class="nav-item active" data-page="market">▦ <span>Market</span></button>
+      <button class="nav-item" data-page="strategy">◫ <span>Strategy</span></button>
+      <button class="nav-item" data-page="ema">∿ <span>5 EMA</span></button>
+      <button class="nav-item" data-page="saved">★ <span>Saved Strategies</span></button>
+      <button class="nav-item" data-page="mt5">⇄ <span>MT5 Live</span></button>
+      <div class="sidebar-spacer"></div><div class="connection"><span id="connection-dot"></span><span id="connection-text">Bridge offline</span></div>
+    </aside>
+    <main id="main" class="main"></main>
+  </div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

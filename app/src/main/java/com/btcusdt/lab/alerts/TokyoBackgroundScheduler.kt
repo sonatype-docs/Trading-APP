@@ -208,6 +208,30 @@ object TokyoBackgroundScheduler {
         }
     }
 
+    fun updateActiveRunnerTypesCache(context: Context, runners: List<com.btcusdt.lab.model.Mt5AutoRunner>) {
+        val active = runners.filter { it.enabled }.map { it.strategyType.uppercase() }.distinct()
+        context.applicationContext.getSharedPreferences(WATCHDOG_PREFS, Context.MODE_PRIVATE)
+            .edit().putString("active_runner_types", active.joinToString(",")).apply()
+        val nm = context.applicationContext.getSystemService(NotificationManager::class.java)
+        if ("FOUR_ZONE" !in active) {
+            nm?.cancel(41800)
+            nm?.cancel(41804)
+            nm?.cancel(41806)
+        }
+        if ("NO_WICK" !in active) {
+            nm?.cancel(41807)
+        }
+    }
+
+    fun getActiveRunnerTypesCache(context: Context): Set<String> {
+        val raw = context.applicationContext.getSharedPreferences(WATCHDOG_PREFS, Context.MODE_PRIVATE)
+            .getString("active_runner_types", null).orEmpty()
+        return raw.split(',').map { it.trim().uppercase() }.filter { it.isNotEmpty() }.toSet()
+    }
+
+    fun isRunnerTypeActiveInCache(context: Context, strategyType: String): Boolean =
+        strategyType.uppercase() in getActiveRunnerTypesCache(context)
+
     fun scheduleAll(context: Context) {
         val appCtx = context.applicationContext
         ensureChannel(appCtx)
@@ -273,9 +297,16 @@ object TokyoBackgroundScheduler {
             am.cancel(preHealthIntent)
         }
 
-        if (!cfg.enabled) {
+        val fourZoneActive = isRunnerTypeActiveInCache(appCtx, "FOUR_ZONE")
+        if (!cfg.enabled || !fourZoneActive) {
             am.cancel(formIntent)
             am.cancel(weekendIntent)
+            // Remove any previously posted Tokyo/Four-Zone alerts when this
+            // script is not active; EMA-only mode must stay silent on zones.
+            val nm = appCtx.getSystemService(NotificationManager::class.java)
+            nm?.cancel(41800)
+            nm?.cancel(41804)
+            nm?.cancel(41806)
             return
         }
 
@@ -348,12 +379,13 @@ object TokyoBackgroundScheduler {
             return msg to null
         }
 
-        // Mac is OFFLINE or MT5 disconnected -> compute 10:30-12:30 IST Gap B/C Manual Ticket on phone!
+        // Mac is OFFLINE or MT5 disconnected. Tokyo B/C fallback is strictly
+        // opt-in; the EMA advisor must never generate zone notifications.
         val formedMs = TokyoPlanEngine.latestClosedWeekdayFormation(nowMs)
         val startMs = formedMs - 480L * 60_000L
-        val m1 = brokerM1(loader, 1500).filter { it.openTimeMs in startMs until formedMs }
+        val m1 = if (tokyoCfg.enabled) brokerM1(loader, 1500).filter { it.openTimeMs in startMs until formedMs } else emptyList()
         val alertSnap = runCatching {
-            if (m1.size == 480) TokyoPlanEngine.computeSnapshot(m1, formedMs, nowMs, tokyoCfg) else null
+            if (tokyoCfg.enabled && m1.size == 480) TokyoPlanEngine.computeSnapshot(m1, formedMs, nowMs, tokyoCfg) else null
         }.getOrNull()
         if (alertSnap != null) {
             loader.saveTokyoSnapshot(alertSnap)
@@ -385,7 +417,7 @@ object TokyoBackgroundScheduler {
         appCtx.getSharedPreferences(WATCHDOG_PREFS, Context.MODE_PRIVATE)
             .edit().putString("last_status", statusMsg).apply()
 
-        if (forceNotifyOnOffline && PriceTouchNotifier.isEnabled(appCtx)) {
+        if (forceNotifyOnOffline && tokyoCfg.enabled && PriceTouchNotifier.isEnabled(appCtx)) {
             PriceTouchNotifier.ensureChannel(appCtx)
             val intent = Intent(appCtx, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -410,7 +442,16 @@ object TokyoBackgroundScheduler {
         val autoSt = if (mt5Cfg.useLocalBridge && mt5Cfg.localBridgeUrl.isNotBlank()) {
             runCatching { MetaApiClient().fetchAutoStatus(mt5Cfg) }.getOrNull()
         } else null
-        if (autoSt != null && autoSt.runners.none { it.strategyType.equals("NO_WICK", ignoreCase = true) && it.enabled }) {
+        if (autoSt != null) {
+            updateActiveRunnerTypesCache(appCtx, autoSt.runners)
+        }
+        val noWickActive = if (autoSt != null) {
+            autoSt.runners.any { it.strategyType.equals("NO_WICK", ignoreCase = true) && it.enabled }
+        } else {
+            isRunnerTypeActiveInCache(appCtx, "NO_WICK")
+        }
+        if (!noWickActive) {
+            appCtx.getSystemService(NotificationManager::class.java)?.cancel(41807)
             return
         }
         val macOnline = autoSt != null
@@ -448,7 +489,8 @@ object TokyoBackgroundScheduler {
         val appCtx = context.applicationContext
         val loader = RepoDataLoader(appCtx)
         val cfg = loader.loadTokyoAlertsConfig()
-        if (cfg.enabled) {
+        val fourZoneActive = isRunnerTypeActiveInCache(appCtx, "FOUR_ZONE")
+        if (cfg.enabled && fourZoneActive) {
             val nowMs = System.currentTimeMillis()
             val formedMs = TokyoPlanEngine.latestClosedWeekdayFormation(nowMs)
             val startMs = formedMs - 480L * 60_000L
@@ -496,8 +538,13 @@ object TokyoBackgroundScheduler {
                 }
             }
             snap?.let { PriceTouchNotifier.checkMt5Milestones(appCtx, it) }
-            runCatching { client.fetchAutoStatus(mt5Cfg) }.getOrNull()?.events?.let {
-                PriceTouchNotifier.notifyAutoEvents(appCtx, it)
+            runCatching { client.fetchAutoStatus(mt5Cfg) }.getOrNull()?.let { autoSt ->
+                updateActiveRunnerTypesCache(appCtx, autoSt.runners)
+                PriceTouchNotifier.notifyAutoEvents(
+                    appCtx,
+                    autoSt.events,
+                    autoSt.runners.filter { it.enabled }.map { it.strategyType }.toSet()
+                )
             }
         }
         BtcLabWidgetProvider.updateAllWidgets(appCtx)
@@ -517,7 +564,13 @@ object TokyoBackgroundScheduler {
             if (lastPrice != null) {
                 val drawings = loader.loadUserDrawings("BTCUSDT")
                 val snap = loader.loadTokyoSnapshot()
-                PriceTouchNotifier.checkPriceCrosses(appCtx, lastPrice, drawings, snap)
+                PriceTouchNotifier.checkPriceCrosses(
+                    appCtx,
+                    lastPrice,
+                    drawings,
+                    snap,
+                    loader.loadTokyoAlertsConfig().enabled && isRunnerTypeActiveInCache(appCtx, "FOUR_ZONE")
+                )
                 val customAlerts = loader.loadPriceAlerts("BTCUSDT")
                 if (customAlerts.isNotEmpty()) {
                     val trig = PriceTouchNotifier.checkCustomPriceAlerts(
@@ -546,8 +599,13 @@ object TokyoBackgroundScheduler {
                 }
             }
             snap?.let { PriceTouchNotifier.checkMt5Milestones(appCtx, it) }
-            runCatching { client.fetchAutoStatus(mt5Cfg) }.getOrNull()?.events?.let {
-                PriceTouchNotifier.notifyAutoEvents(appCtx, it)
+            runCatching { client.fetchAutoStatus(mt5Cfg) }.getOrNull()?.let { autoSt ->
+                updateActiveRunnerTypesCache(appCtx, autoSt.runners)
+                PriceTouchNotifier.notifyAutoEvents(
+                    appCtx,
+                    autoSt.events,
+                    autoSt.runners.filter { it.enabled }.map { it.strategyType }.toSet()
+                )
             }
         }
         BtcLabWidgetProvider.updateAllWidgets(appCtx)
@@ -589,6 +647,7 @@ object TokyoBackgroundScheduler {
 
     fun postWeekendReminder(context: Context) {
         if (!canNotify(context)) return
+        if (!RepoDataLoader(context).loadTokyoAlertsConfig().enabled || !isRunnerTypeActiveInCache(context, "FOUR_ZONE")) return
         val prefs = context.getSharedPreferences("btc_lab_alerts_bg", Context.MODE_PRIVATE)
         val cutoffKey = nextWeekendCutoffMs(System.currentTimeMillis() - 3_600_000L).toString()
         if (prefs.getString("last_weekend_key", null) == cutoffKey) return
@@ -682,7 +741,7 @@ class BackgroundTokyoAlertJob : JobService() {
             try {
                 val loader = RepoDataLoader(applicationContext)
                 val cfg = loader.loadTokyoAlertsConfig()
-                if (cfg.enabled) {
+                if (cfg.enabled && TokyoBackgroundScheduler.isRunnerTypeActiveInCache(applicationContext, "FOUR_ZONE")) {
                     val nowMs = System.currentTimeMillis()
                     val formedMs = TokyoPlanEngine.latestClosedWeekdayFormation(nowMs)
                     val startMs = formedMs - 480L * 60_000L
@@ -745,7 +804,13 @@ class BackgroundCandleSyncJob : JobService() {
                     if (lastPrice != null) {
                         val drawings = loader.loadUserDrawings("BTCUSDT")
                         val snap = loader.loadTokyoSnapshot()
-                        PriceTouchNotifier.checkPriceCrosses(applicationContext, lastPrice, drawings, snap)
+                        PriceTouchNotifier.checkPriceCrosses(
+                            applicationContext,
+                            lastPrice,
+                            drawings,
+                            snap,
+                            loader.loadTokyoAlertsConfig().enabled && TokyoBackgroundScheduler.isRunnerTypeActiveInCache(applicationContext, "FOUR_ZONE")
+                        )
                         val customAlerts = loader.loadPriceAlerts("BTCUSDT")
                         if (customAlerts.isNotEmpty()) {
                             val trig = PriceTouchNotifier.checkCustomPriceAlerts(

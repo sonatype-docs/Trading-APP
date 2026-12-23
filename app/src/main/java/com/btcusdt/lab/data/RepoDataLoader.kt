@@ -4,14 +4,18 @@ import android.content.Context
 import android.util.JsonReader
 import android.util.JsonToken
 import com.btcusdt.lab.engine.NoWickMatrixEngine
+import com.btcusdt.lab.engine.FiveEmaEngine
+import com.btcusdt.lab.engine.IndicatorSettings
 import com.btcusdt.lab.engine.StagedMatrixOutput
 import com.btcusdt.lab.model.BoxKind
 import com.btcusdt.lab.model.Candle
 import com.btcusdt.lab.model.CandleCorrectionRecord
 import com.btcusdt.lab.model.AccountedPosition
+import com.btcusdt.lab.model.AdvisorStage
 import com.btcusdt.lab.model.ChartScriptAttachment
 import com.btcusdt.lab.model.PositionOutcome
 import com.btcusdt.lab.model.FiveEmaCandidateResult
+import com.btcusdt.lab.model.FiveEmaConfig
 import com.btcusdt.lab.model.SavedComboStrategy
 import com.btcusdt.lab.model.ChartType
 import com.btcusdt.lab.model.CombinedPresetResult
@@ -59,6 +63,7 @@ import com.btcusdt.lab.model.VelaDrawing
 import com.btcusdt.lab.model.VelaDrawingTool
 import com.btcusdt.lab.model.ZoneParamConfig
 import com.btcusdt.lab.model.ZonePlan
+import com.btcusdt.lab.model.StrategyAdvisorResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -92,6 +97,45 @@ import java.util.zip.ZipInputStream
 class RepoDataLoader(private val context: Context) {
 
     private val prefs = context.getSharedPreferences("btc_lab_prefs", Context.MODE_PRIVATE)
+
+    fun saveFiveEmaSelection(symbol: MarketSymbol, config: FiveEmaConfig) {
+        prefs.edit()
+            .putString("five_ema_selection_v1", FiveEmaEngine.encodeConfigComment(symbol, config))
+            .apply()
+    }
+
+    fun loadFiveEmaSelection(): Pair<MarketSymbol, FiveEmaConfig>? {
+        val raw = prefs.getString("five_ema_selection_v1", null) ?: return null
+        return FiveEmaEngine.decodeConfigComment(raw)
+    }
+
+    fun saveIndicatorSettings(settings: IndicatorSettings) {
+        prefs.edit().putString("indicator_settings_v1", JSONObject().apply {
+            put("vwap", settings.showVwap); put("bb", settings.showBollinger); put("st", settings.showSupertrend)
+            put("atr", settings.showAtrBands); put("rsi", settings.showRsi); put("macd", settings.showMacd)
+            put("k", settings.showStochastic); put("custom", settings.showCustomEmas); put("sma", settings.showSma)
+            put("emaLengths", JSONArray(settings.customEmaLengths)); put("smaLen", settings.smaLength)
+            put("bbLen", settings.bbLength); put("bbMult", settings.bbMult); put("rsiLen", settings.rsiLength)
+            put("stPeriod", settings.supertrendPeriod); put("stMult", settings.supertrendMult)
+        }.toString()).apply()
+    }
+
+    fun loadIndicatorSettings(): IndicatorSettings {
+        val raw = prefs.getString("indicator_settings_v1", null) ?: return IndicatorSettings()
+        return runCatching {
+            val o = JSONObject(raw)
+            val a = o.optJSONArray("emaLengths")
+            val lengths = if (a == null) listOf(5, 20, 50, 200) else (0 until a.length()).map { a.optInt(it) }.filter { it >= 2 }.ifEmpty { listOf(5, 20, 50, 200) }
+            IndicatorSettings(
+                showVwap = o.optBoolean("vwap"), showBollinger = o.optBoolean("bb"), showSupertrend = o.optBoolean("st"),
+                showAtrBands = o.optBoolean("atr"), showRsi = o.optBoolean("rsi"), showMacd = o.optBoolean("macd"),
+                showStochastic = o.optBoolean("k"), showCustomEmas = o.optBoolean("custom"), customEmaLengths = lengths,
+                showSma = o.optBoolean("sma"), smaLength = o.optInt("smaLen", 20), bbLength = o.optInt("bbLen", 20),
+                bbMult = o.optDouble("bbMult", 2.0), rsiLength = o.optInt("rsiLen", 14),
+                supertrendPeriod = o.optInt("stPeriod", 10), supertrendMult = o.optDouble("stMult", 3.0)
+            )
+        }.getOrDefault(IndicatorSettings())
+    }
 
     // --- Persisted user preferences ---
 
@@ -2967,6 +3011,48 @@ class RepoDataLoader(private val context: Context) {
                 )
             }
         }.getOrDefault(emptyList())
+    }
+
+    fun loadStrategyAdvisorResults(): List<StrategyAdvisorResult> {
+        val raw = prefs.getString("strategy_advisor_results_v1", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.getJSONObject(i)
+                val order = o.optJSONArray("order")?.let { a ->
+                    (0 until a.length()).mapNotNull { AdvisorStage.entries.firstOrNull { s -> s.name == a.optString(it) } }
+                } ?: return@mapNotNull null
+                StrategyAdvisorResult(
+                    id = o.getString("id"), symbol = MarketSymbol.valueOf(o.getString("symbol")),
+                    stageOrder = order, beMode = o.optString("beMode", "NONE"),
+                    beTriggerR = o.optDouble("beTriggerR", 0.0), beProfitR = o.optDouble("beProfitR", 0.0),
+                    slCushionR = o.optDouble("slCushionR", 0.0), tpTrimR = o.optDouble("tpTrimR", 0.0),
+                    excludedDays = o.optString("days", "").split(',').filter { it.isNotBlank() }.toSet(),
+                    excludedHours = o.optString("hours", "").split(',').mapNotNull { it.toIntOrNull() }.toSet(),
+                    trades = o.optInt("trades", 0), netPnl = o.optDouble("netPnl", 0.0),
+                    winRate = o.optDouble("winRate", 0.0), profitFactor = o.optDouble("profitFactor", 0.0),
+                    maxDrawdown = o.optDouble("maxDrawdown", 0.0), maxLossStreak = o.optInt("maxLossStreak", 0),
+                    curveSmoothness = o.optDouble("curveSmoothness", 0.0), score = o.optDouble("score", 0.0),
+                    createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis())
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveStrategyAdvisorResults(list: List<StrategyAdvisorResult>) {
+        val arr = JSONArray()
+        list.take(50).forEach { r ->
+            arr.put(JSONObject().apply {
+                put("id", r.id); put("symbol", r.symbol.name); put("order", JSONArray(r.stageOrder.map { it.name }))
+                put("beMode", r.beMode); put("beTriggerR", r.beTriggerR); put("beProfitR", r.beProfitR)
+                put("slCushionR", r.slCushionR); put("tpTrimR", r.tpTrimR)
+                put("days", r.excludedDays.joinToString(",")); put("hours", r.excludedHours.joinToString(","))
+                put("trades", r.trades); put("netPnl", r.netPnl); put("winRate", r.winRate); put("profitFactor", r.profitFactor)
+                put("maxDrawdown", r.maxDrawdown); put("maxLossStreak", r.maxLossStreak); put("curveSmoothness", r.curveSmoothness)
+                put("score", r.score); put("createdAtMs", r.createdAtMs)
+            })
+        }
+        prefs.edit().putString("strategy_advisor_results_v1", arr.toString()).apply()
     }
 
 

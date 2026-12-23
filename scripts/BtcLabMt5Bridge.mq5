@@ -9,27 +9,34 @@
 #include <Trade\Trade.mqh>
 
 input int InpTimerMs = 500; // Poll interval (ms)
-input bool InpFiveEmaEaEnabled = true; // 0ms EA-side Combo 111 EMA10 5/30m 5.0R
+input bool InpFiveEmaEaEnabled = true; // 0ms EA-side NAS Master 5 EMA 15/60m 4.0R LOCK+1.5@2.0
+input string InpEaSymbol = "NDX100"; // Trading symbol
 input double InpEaRiskUsd = 20.0; // Fixed risk per trade ($)
-input int InpEaEmaLen = 10; // EMA length
-input int InpEaShortTfMin = 5; // Short timeframe (minutes)
-input int InpEaBuyTfMin = 30; // Buy timeframe (minutes)
-input double InpEaRewardRisk = 5.0; // Target R:R
-input int InpEaExpiryBars = 1; // Pending order expiry (bars)
-input int InpEaDailyMax = 8; // Max entries per IST day
-input int InpEaDailyMaxLosses = 4; // Max SL losses per IST day
-input double InpEaSpreadPts = 20.0; // Spread points
-input double InpEaSlCushionR = 0.05; // SL cushion (+R)
+input double InpEaMinLotRiskBufferUsd = 5.0; // Allow broker minimum lot up to risk + buffer
+input int InpEaEmaLen = 5; // EMA length
+input int InpEaShortTfMin = 15; // Short timeframe (minutes)
+input int InpEaBuyTfMin = 60; // Buy timeframe (minutes)
+input double InpEaRewardRisk = 4.0; // Target R:R
+input int InpEaExpiryBars = 2; // Pending order expiry (bars)
+input int InpEaDailyMax = 1; // Max entries per IST day
+input int InpEaDailyMaxLosses = 1; // Max SL losses per IST day
+input double InpEaSpreadPts = 1.5; // Assumed spread in symbol price units
+input double InpEaSlCushionR = 0.0; // SL cushion (+R)
 input double InpEaTpTrimR = 0.0; // TP trim (-R)
-input double InpEaMinAtrMult = 0.30; // Min candle risk (x ATR14)
-input double InpEaMaxAtrMult = 3.00; // Max candle risk (x ATR14)
-input double InpEaMinBodyPct = 0.65; // Min body % of candle range
+input double InpEaMinAtrMult = 0.0; // Min candle risk (x ATR14, 0 = off)
+input double InpEaMaxAtrMult = 0.0; // Max candle risk (x ATR14, 0 = off)
+input double InpEaMinBodyPct = 0.0; // Min body % of candle range (0 = off)
 input bool InpEaWeekdaysOnly = true; // Skip Sat/Sun (IST)
-input bool InpEaAllHours = true; // Trade all 24h (false = LDN_NY only)
+input bool InpEaAllHours = false; // Trade all 24h (false = use IST hour window)
+input int InpEaSessionStartHourIst = 14; // Session start hour IST (inclusive)
+input int InpEaSessionEndHourIst = 22; // Session end hour IST (exclusive, cancels pending)
+input string InpEaAllowedDays = "3,4,5"; // Allowed IST weekdays (0=Sun..6=Sat, e.g. 3,4,5 = Wed-Fri)
 input double InpEaBeTriggerR = 0.0; // 0R BE trigger (0 = off, straight to Profit-Lock)
 input double InpEaProfitLockTrigR = 2.0; // Profit-Lock trigger (R)
 input double InpEaProfitLockR = 1.50; // Profit-Lock SL offset (+R)
-input ulong InpEaMagic = 51030; // EA Magic Number (Combo 111)
+input ulong InpEaMagic = 51560; // EA Magic Number (NAS Master 15/60m 4.0R LOCK+1.5@2.0)
+input int InpHistoryDays = 1825; // MT5 deal history exported to the desktop panel (5 years)
+input int InpHistoryMaxDeals = 5000; // Safety cap for the exported deal list
 
 int eaShortHandle = INVALID_HANDLE;
 int eaBuyHandle = INVALID_HANDLE;
@@ -316,15 +323,18 @@ void WriteStateJson()
    }
    ordJson += "]";
 
-   // 30-day deal history
+   // Historical deal feed for the desktop panel. Keep this read-only export broad
+   // enough to cover the requested five-year review while bounding the JSON size.
    string dealJson = "\"deals\":[";
    datetime nowT = TimeCurrent() + 3600;
-   datetime fromT = TimeCurrent() - 30 * 86400;
+   int historyDays = MathMax(1, InpHistoryDays);
+   int historyMax = MathMax(100, InpHistoryMaxDeals);
+   datetime fromT = TimeCurrent() - historyDays * 86400;
    if(HistorySelect(fromT, nowT))
    {
       int dTotal = HistoryDealsTotal();
       int count = 0;
-      for(int i = dTotal - 1; i >= 0 && count < 150; i--)
+      for(int i = dTotal - 1; i >= 0 && count < historyMax; i--)
       {
          ulong dTicket = HistoryDealGetTicket(i);
          if(dTicket == 0) continue;
@@ -471,6 +481,27 @@ ENUM_TIMEFRAMES EaTfFromMinutes(int m)
 bool IsEaTag(ulong magic, string cmt)
 {
    return (magic == InpEaMagic || StringFind(cmt, "EMA5-EA") >= 0);
+}
+
+// Size from the broker's actual contract/tick-value model. The broker minimum
+// lot may exceed base risk only inside the explicit small buffer.
+double EaLotsForRisk(ENUM_ORDER_TYPE orderType, string sym, double entry, double sl)
+{
+   double minLot = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
+   double maxLot = SymbolInfoDouble(sym, SYMBOL_VOLUME_MAX);
+   double lotStep = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP);
+   if(minLot <= 0.0 || maxLot <= 0.0 || lotStep <= 0.0 || entry <= 0.0 || sl <= 0.0) return 0.0;
+   double oneLotPnl = 0.0;
+   if(!OrderCalcProfit(orderType, sym, 1.0, entry, sl, oneLotPnl)) return 0.0;
+   double lossPerLot = MathAbs(oneLotPnl);
+   if(lossPerLot <= 0.0) return 0.0;
+   double rawLots = InpEaRiskUsd / lossPerLot;
+   if(rawLots < minLot && lossPerLot * minLot > InpEaRiskUsd + MathMax(0.0, InpEaMinLotRiskBufferUsd)) return 0.0;
+   double lots = MathFloor(rawLots / lotStep + 1e-9) * lotStep;
+   if(rawLots < minLot) lots = minLot;
+   lots = MathMin(maxLot, lots);
+   if(lots < minLot) return 0.0;
+   return NormalizeDouble(lots, 8);
 }
 
 void CountTodayEaStats(
@@ -643,16 +674,16 @@ void UpdateChartHud(
    int decided = winsToday + lossesToday;
    double wr = (decided > 0) ? (winsToday * 100.0 / decided) : 0.0;
 
-   DrawHudLine("BtcHud_L0",  xC1, 10, StringFormat("111 %s | 5m %s | 30m %s", windowState, sTimer, bTimer), (windowState == "ACTIVE") ? cHead : cFail, 8);
-   DrawHudLine("BtcHud_L1",  xC1, 26, "RULES   5m S      | 30m B", cMuted, 7);
-   DrawHudLine("BtcHud_L2",  xC1, 40, StringFormat("EMA10  %.0f | %.0f", sEmaVal, bEmaVal), cText, 7);
+   DrawHudLine("BtcHud_L0",  xC1, 10, StringFormat("%s %s | %dm %s | %dm %s", InpEaSymbol, windowState, InpEaShortTfMin, sTimer, InpEaBuyTfMin, bTimer), (windowState == "ACTIVE") ? cHead : cFail, 8);
+   DrawHudLine("BtcHud_L1",  xC1, 26, StringFormat("RULES   %dm S     | %dm B", InpEaShortTfMin, InpEaBuyTfMin), cMuted, 7);
+   DrawHudLine("BtcHud_L2",  xC1, 40, StringFormat("EMA%d   %.1f | %.1f", InpEaEmaLen, sEmaVal, bEmaVal), cText, 7);
    DrawHudLine("BtcHud_L3",  xC1, 54, StringFormat("Gap    %+.0f%s | %+.0f%s", sGapPts, (sNoTouch ? " OK" : " WT"), bGapPts, (bNoTouch ? " OK" : " WT")), (sNoTouch || bNoTouch) ? cPass : cMuted, 7);
    DrawHudLine("BtcHud_L4",  xC1, 68, StringFormat("ATR    %.2fx(%s)|%.2fx(%s)", sAtrMult, sAtrOk ? "OK" : "NO", bAtrMult, bAtrOk ? "OK" : "NO"), (sAtrOk && bAtrOk) ? cPass : cText, 7);
    DrawHudLine("BtcHud_L5",  xC1, 82, StringFormat("Body   %.0f%%(%s) | %.0f%%(%s)", sBodyPct * 100.0, sBodyOk ? "OK" : "NO", bBodyPct * 100.0, bBodyOk ? "OK" : "NO"), (sBodyOk || bBodyOk) ? cWarn : cFail, 7);
    DrawHudLine("BtcHud_L6",  xC1, 96, StringFormat("Close  %-6s  | %-6s", sStatus, bStatus), (sStatus == "ARMED" || bStatus == "ARMED" || sStatus == "PASS" || bStatus == "PASS") ? cPass : cText, 7);
    DrawHudLine("BtcHud_L7",  xC1, 110, StringFormat("Live   %s%.0f%%  | %s%.0f%%", sLiveNoTouch ? "PASS " : "WAIT ", sLiveBodyPct * 100.0, bLiveNoTouch ? "PASS " : "WAIT ", bLiveBodyPct * 100.0), (sLiveNoTouch || bLiveNoTouch) ? cWarn : cMuted, 7);
 
-   DrawHudLine("BtcHud_R0",  xC2, 10, StringFormat("Sprd %.0f | Bal $%.0f", spreadPts, AccountInfoDouble(ACCOUNT_BALANCE)), cText, 8);
+   DrawHudLine("BtcHud_R0",  xC2, 10, StringFormat("Sprd %.1f | Bal $%.0f", spreadPts, AccountInfoDouble(ACCOUNT_BALANCE)), cText, 8);
    DrawHudLine("BtcHud_R1",  xC2, 26, "TODAY (IST) STATS", cMuted, 7);
    DrawHudLine("BtcHud_R2",  xC2, 40, StringFormat("Trd %d/%d | Loss %d/%d", entriesToday, InpEaDailyMax, lossesToday, InpEaDailyMaxLosses), cText, 7);
    DrawHudLine("BtcHud_R3",  xC2, 54, StringFormat("W/L/BE %d/%d/%d (%.0f%%)", winsToday, lossesToday, beToday, wr), cText, 7);
@@ -683,10 +714,20 @@ void CancelEaOrdersByComment(string sym, string matchSub)
    }
 }
 
+bool IsAllowedEaDay(int dow)
+{
+   string spec = InpEaAllowedDays;
+   StringTrimLeft(spec);
+   StringTrimRight(spec);
+   if(spec == "") return true;
+   string dStr = IntegerToString(dow);
+   return (StringFind("," + spec + ",", "," + dStr + ",") >= 0);
+}
+
 void RunFiveEmaEa()
 {
    if(!InpFiveEmaEaEnabled) return;
-   string sym = "BTCUSD";
+   string sym = InpEaSymbol;
    if(!SymbolSelect(sym, true)) return;
    ENUM_TIMEFRAMES shortTf = EaTfFromMinutes(InpEaShortTfMin);
    ENUM_TIMEFRAMES buyTf   = EaTfFromMinutes(InpEaBuyTfMin);
@@ -701,9 +742,9 @@ void RunFiveEmaEa()
    MqlDateTime dt;
    TimeToStruct(istNow, dt);
 
-   bool isWeekend = InpEaWeekdaysOnly && (dt.day_of_week == 0 || dt.day_of_week == 6);
+   bool isWeekend = !IsAllowedEaDay(dt.day_of_week) || (InpEaWeekdaysOnly && (dt.day_of_week == 0 || dt.day_of_week == 6));
    int mDay = dt.hour * 60 + dt.min;
-   bool inSession = InpEaAllHours || (mDay >= 13 * 60 && mDay <= 23 * 60 + 30);
+   bool inSession = InpEaAllHours || (dt.hour >= InpEaSessionStartHourIst && dt.hour < InpEaSessionEndHourIst);
    string todayIstStr = StringFormat("%04d-%02d-%02d", dt.year, dt.mon, dt.day);
    bool eaManualPause = false, eaStoppedToday = false;
    ReadEaPauseFlags(todayIstStr, eaManualPause, eaStoppedToday);
@@ -726,7 +767,7 @@ void RunFiveEmaEa()
    double askNow = SymbolInfoDouble(sym, SYMBOL_ASK);
    double liveSpreadPts = (bidNow > 0.0 && askNow >= bidNow) ? (askNow - bidNow) : 0.0;
 
-   // Manage open EA position: instant live-tick Profit-Lock (+2.00R -> +1.50R) and optional 0R BE
+   // Manage open EA position: instant live-tick Profit-Lock and optional BE
    bool hasOpen = false;
    double floatPnlToday = 0.0;
    double posFloatR = 0.0;
@@ -788,11 +829,13 @@ void RunFiveEmaEa()
       bool isSellOrd = (StringFind(cmt, "SELL") >= 0 || OrderGetInteger(ORDER_TYPE) == ORDER_TYPE_SELL_STOP);
       datetime sideExp = isSellOrd ? eaShortExpTime : eaBuyExpTime;
       if(sideExp <= 0 && InpEaExpiryBars > 0)
-         sideExp = setupT + PeriodSeconds(isSellOrd ? shortTf : buyTf) * InpEaExpiryBars;
+         sideExp = setupT + PeriodSeconds(isSellOrd ? shortTf : buyTf) * (InpEaExpiryBars + 1);
       if(hasOpen || isWeekend || !inSession || dailyBlocked || eaPausedNow || (sideExp > 0 && TimeCurrent() >= sideExp))
          eaTrade.OrderDelete(tk);
    }
 
+   // Match the backtest: spread is the configured fixed execution assumption,
+   // not a second live-spread filter.
    bool allowNewEntries = (!hasOpen && !isWeekend && inSession && !dailyBlocked && !eaPausedNow);
 
    // Evaluate Short TF closed bar + live bar telemetry
@@ -829,7 +872,7 @@ void RunFiveEmaEa()
             double entry = NormalizeDouble(sRates[0].low, digits);
             double sl = NormalizeDouble(sRates[0].high + InpEaSpreadPts + InpEaSlCushionR * rawRisk, digits);
             double tp = NormalizeDouble((sRates[0].low - rawRisk * InpEaRewardRisk) + InpEaSpreadPts + InpEaTpTrimR * rawRisk, digits);
-            double lots = MathMax(minLot, MathFloor((InpEaRiskUsd / MathMax(1e-6, MathAbs(entry - sl))) / lotStep) * lotStep);
+            double lots = EaLotsForRisk(ORDER_TYPE_SELL, sym, entry, sl);
             if(tp < entry && sl > entry && eaTrade.SellStop(lots, entry, sym, sl, tp, ORDER_TIME_GTC, 0, "EMA5-EA-SELL"))
             {
                eaShortExpTime = sRates[0].time + PeriodSeconds(shortTf) * (InpEaExpiryBars + 1);
@@ -881,7 +924,7 @@ void RunFiveEmaEa()
             double entry = NormalizeDouble(bRates[0].high + InpEaSpreadPts, digits);
             double sl = NormalizeDouble(bRates[0].low - InpEaSlCushionR * rawRisk, digits);
             double tp = NormalizeDouble(bRates[0].high + rawRisk * InpEaRewardRisk - InpEaTpTrimR * rawRisk, digits);
-            double lots = MathMax(minLot, MathFloor((InpEaRiskUsd / MathMax(1e-6, MathAbs(entry - sl))) / lotStep) * lotStep);
+            double lots = EaLotsForRisk(ORDER_TYPE_BUY, sym, entry, sl);
             if(tp > entry && sl < entry && eaTrade.BuyStop(lots, entry, sym, sl, tp, ORDER_TIME_GTC, 0, "EMA5-EA-BUY"))
             {
                eaBuyExpTime = bRates[0].time + PeriodSeconds(buyTf) * (InpEaExpiryBars + 1);
