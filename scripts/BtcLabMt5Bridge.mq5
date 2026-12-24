@@ -3,7 +3,7 @@
 //|     Exports live MT5 state to JSON & executes local bridge cmds  |
 //+------------------------------------------------------------------+
 #property copyright "BTC Lab"
-#property version   "1.01"
+#property version   "1.10"
 #property strict
 
 #include <Trade\Trade.mqh>
@@ -11,7 +11,7 @@
 input int InpTimerMs = 500; // Poll interval (ms)
 input bool InpFiveEmaEaEnabled = true; // 0ms EA-side NAS Master 5 EMA 15/60m 4.0R LOCK+1.5@2.0
 input string InpEaSymbol = "NDX100"; // Trading symbol
-input double InpEaRiskUsd = 20.0; // Fixed risk per trade ($)
+input double InpEaRiskUsd = 100.0; // Fixed risk per trade ($) — 100K #1 Master default
 input double InpEaMinLotRiskBufferUsd = 5.0; // Allow broker minimum lot up to risk + buffer
 input int InpEaEmaLen = 5; // EMA length
 input int InpEaShortTfMin = 15; // Short timeframe (minutes)
@@ -35,6 +35,38 @@ input double InpEaBeTriggerR = 0.0; // 0R BE trigger (0 = off, straight to Profi
 input double InpEaProfitLockTrigR = 2.0; // Profit-Lock trigger (R)
 input double InpEaProfitLockR = 1.50; // Profit-Lock SL offset (+R)
 input ulong InpEaMagic = 51560; // EA Magic Number (NAS Master 15/60m 4.0R LOCK+1.5@2.0)
+
+// Parallel Runner 2: NDX100 60m Structural-SL Liquidity Sweep (HTF 60m EMA50)
+input bool InpLiqSweepEaEnabled = true; // Parallel 60m Structural-SL Liquidity Sweep runner
+input string InpLiqSymbol = "NDX100"; // Liq Sweep symbol
+input double InpLiqRiskUsd = 100.0; // Liq Sweep risk per trade ($) — 100K #1 Master default
+input int InpLiqHtfEmaLen = 50; // Liq Sweep HTF 60m EMA length
+input bool InpLiqStrictInside = false; // Strict inside close (false = >=/<=)
+input double InpLiqRewardRisk = 5.0; // Liq Sweep target R:R
+input int InpLiqExpiryBars = 1; // Liq Sweep pending order expiry (60m bars)
+input int InpLiqDailyMax = 2; // Liq Sweep max entries per IST day
+input bool InpLiqStopAfterWin = true; // Liq Sweep stop day after 1 win
+input double InpLiqSpreadPts = 1.5; // Liq Sweep assumed spread (price units)
+input double InpLiqProfitLockTrigR = 2.0; // Liq Sweep Profit-Lock trigger (R)
+input double InpLiqProfitLockR = 1.50; // Liq Sweep Profit-Lock SL offset (+R)
+input ulong InpLiqMagic = 60501; // Liq Sweep Magic Number (distinct from 5 EMA)
+
+// Parallel Runner 3: NDX100 15m NY Open ORB Breakout (H1 EMA20, OPP SL, 3.0R, Lock +1.5R@2.0R)
+input bool InpOrbEaEnabled = true; // Parallel 15m NY Open ORB runner
+input string InpOrbSymbol = "NDX100"; // NY ORB symbol
+input double InpOrbRiskUsd = 100.0; // NY ORB risk per trade ($) — 100K #1 Master default
+input int InpOrbRangeMin = 15; // Opening Range duration (minutes from 09:30 NY)
+input int InpOrbSigTfMin = 15; // Signal timeframe (minutes)
+input int InpOrbHtfEmaLen = 20; // HTF H1 EMA length
+input double InpOrbRewardRisk = 3.0; // NY ORB target R:R
+input int InpOrbExpiryBars = 1; // Pending order expiry (bars)
+input int InpOrbDailyMax = 2; // Max entries per NY day
+input bool InpOrbStopAfterWin = true; // Stop NY day after 1 win
+input double InpOrbSpreadPts = 1.5; // Assumed spread (price units)
+input double InpOrbProfitLockTrigR = 2.0; // Profit-Lock trigger (R)
+input double InpOrbProfitLockR = 1.50; // Profit-Lock SL offset (+R)
+input ulong InpOrbMagic = 60502; // NY ORB Magic Number (distinct from 51560 & 60501)
+
 input int InpHistoryDays = 1825; // MT5 deal history exported to the desktop panel (5 years)
 input int InpHistoryMaxDeals = 5000; // Safety cap for the exported deal list
 
@@ -42,15 +74,36 @@ int eaShortHandle = INVALID_HANDLE;
 int eaBuyHandle = INVALID_HANDLE;
 int eaShortAtrHandle = INVALID_HANDLE;
 int eaBuyAtrHandle = INVALID_HANDLE;
+int liqHtfEmaHandle = INVALID_HANDLE;
+int orbHtfEmaHandle = INVALID_HANDLE;
 datetime eaLastShortBar = 0;
 datetime eaLastBuyBar = 0;
 datetime eaShortExpTime = 0;
 datetime eaBuyExpTime = 0;
+datetime liqLastBar = 0;
+datetime liqExpTime = 0;
+datetime orbLastBar = 0;
+datetime orbExpTime = 0;
 string   eaHudJson = "{}";
+string   liqStatusText = "WAIT";
+string   orbStatusText = "WAIT";
+double   ema5LiveRiskHud = 7.5;
+string   liqStateHud = "WAIT";
+string   liqWaitHud = "H1 Sweep+EMA50";
+double   liqRiskHud = 7.5;
+int      liqEntriesHud = 0, liqWinsHud = 0, liqLossesHud = 0, liqOpenHud = 0;
+double   liqRealizedHud = 0.0, liqFloatHud = 0.0;
+string   orbStateHud = "WAIT_NY";
+string   orbWaitHud = "NY 09:30 Open";
+double   orbRiskHud = 7.5;
+int      orbEntriesHud = 0, orbWinsHud = 0, orbLossesHud = 0, orbOpenHud = 0;
+double   orbRealizedHud = 0.0, orbFloatHud = 0.0;
 datetime eaLastHudDraw = 0;
 
 CTrade trade;
 CTrade eaTrade;
+CTrade liqTrade;
+CTrade orbTrade;
 string stateFile = "btc_lab_mt5_state.json";
 string stateTmp  = "btc_lab_mt5_state.tmp";
 string cmdFile   = "btc_lab_mt5_cmd.json";
@@ -221,10 +274,26 @@ bool HasJsonNum(string json, string key)
    return ((ch >= '0' && ch <= '9') || ch == '-' || ch == '+');
 }
 
-void ReadEaPauseFlags(string todayIstStr, bool &outManualPause, bool &outStoppedToday)
+void ReadEaPauseFlags(
+   string todayIstStr,
+   bool &outManualPause,
+   bool &outStoppedToday,
+   bool &outEma5Enabled,
+   double &outEma5RiskUsd,
+   bool &outLiqEnabled,
+   double &outLiqRiskUsd,
+   bool &outOrbEnabled,
+   double &outOrbRiskUsd
+)
 {
    outManualPause = false;
    outStoppedToday = false;
+   outEma5Enabled = InpFiveEmaEaEnabled;
+   outEma5RiskUsd = InpEaRiskUsd;
+   outLiqEnabled = InpLiqSweepEaEnabled;
+   outLiqRiskUsd = InpLiqRiskUsd;
+   outOrbEnabled = InpOrbEaEnabled;
+   outOrbRiskUsd = InpOrbRiskUsd;
    string ctrlFile = "btc_lab_ea_control.json";
    if(!FileIsExist(ctrlFile)) return;
    int fh = FileOpen(ctrlFile, FILE_READ | FILE_TXT | FILE_ANSI);
@@ -236,12 +305,69 @@ void ReadEaPauseFlags(string todayIstStr, bool &outManualPause, bool &outStopped
       raw += FileReadString(fh);
    }
    FileClose(fh);
-   StringToLower(raw);
-   if(StringFind(raw, "\"paused\":true") >= 0 || StringFind(raw, "\"paused\": true") >= 0)
+   string lower = raw;
+   StringToLower(lower);
+   if(StringFind(lower, "\"paused\":true") >= 0 || StringFind(lower, "\"paused\": true") >= 0)
       outManualPause = true;
-   string pDate = ExtractJsonStr(raw, "pausedate");
+   string pDate = ExtractJsonStr(lower, "pausedate");
    if(pDate != "" && todayIstStr != "" && pDate == todayIstStr)
       outStoppedToday = true;
+   if(StringFind(lower, "\"ema5enabled\":false") >= 0 || StringFind(lower, "\"ema5enabled\": false") >= 0)
+      outEma5Enabled = false;
+   else if(StringFind(lower, "\"ema5enabled\":true") >= 0 || StringFind(lower, "\"ema5enabled\": true") >= 0)
+      outEma5Enabled = true;
+   if(StringFind(lower, "\"liqenabled\":false") >= 0 || StringFind(lower, "\"liqenabled\": false") >= 0)
+      outLiqEnabled = false;
+   else if(StringFind(lower, "\"liqenabled\":true") >= 0 || StringFind(lower, "\"liqenabled\": true") >= 0)
+      outLiqEnabled = true;
+   if(HasJsonNum(lower, "ema5riskusd"))
+   {
+      double r = ExtractJsonNum(lower, "ema5riskusd");
+      if(r >= 1.0 && r <= 10000.0) outEma5RiskUsd = r;
+   }
+   if(HasJsonNum(lower, "liqriskusd"))
+   {
+      double r = ExtractJsonNum(lower, "liqriskusd");
+      if(r >= 1.0 && r <= 10000.0) outLiqRiskUsd = r;
+   }
+   if(StringFind(lower, "\"orbenabled\":false") >= 0 || StringFind(lower, "\"orbenabled\": false") >= 0)
+      outOrbEnabled = false;
+   else if(StringFind(lower, "\"orbenabled\":true") >= 0 || StringFind(lower, "\"orbenabled\": true") >= 0)
+      outOrbEnabled = true;
+   if(HasJsonNum(lower, "orbriskusd"))
+   {
+      double r = ExtractJsonNum(lower, "orbriskusd");
+      if(r >= 1.0 && r <= 10000.0) outOrbRiskUsd = r;
+   }
+}
+
+bool IsOrbTag(ulong magic, string cmt)
+{
+   return (magic == InpOrbMagic || StringFind(cmt, "ORB15-EA") >= 0);
+}
+
+bool IsLiqTag(ulong magic, string cmt)
+{
+   return (magic == InpLiqMagic || StringFind(cmt, "LIQ60-EA") >= 0);
+}
+
+double EaLotsForRiskCustom(ENUM_ORDER_TYPE orderType, string sym, double entry, double sl, double riskUsd)
+{
+   double minLot = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
+   double maxLot = SymbolInfoDouble(sym, SYMBOL_VOLUME_MAX);
+   double lotStep = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP);
+   if(minLot <= 0.0 || maxLot <= 0.0 || lotStep <= 0.0 || entry <= 0.0 || sl <= 0.0 || riskUsd <= 0.0) return 0.0;
+   double oneLotPnl = 0.0;
+   if(!OrderCalcProfit(orderType, sym, 1.0, entry, sl, oneLotPnl)) return 0.0;
+   double lossPerLot = MathAbs(oneLotPnl);
+   if(lossPerLot <= 0.0) return 0.0;
+   double rawLots = riskUsd / lossPerLot;
+   if(rawLots < minLot && lossPerLot * minLot > riskUsd + MathMax(0.0, InpEaMinLotRiskBufferUsd)) return 0.0;
+   double lots = MathFloor(rawLots / lotStep + 1e-9) * lotStep;
+   if(rawLots < minLot) lots = minLot;
+   lots = MathMin(maxLot, lots);
+   if(lots < minLot) return 0.0;
+   return NormalizeDouble(lots, 8);
 }
 
 void WriteStateJson()
@@ -487,21 +613,7 @@ bool IsEaTag(ulong magic, string cmt)
 // lot may exceed base risk only inside the explicit small buffer.
 double EaLotsForRisk(ENUM_ORDER_TYPE orderType, string sym, double entry, double sl)
 {
-   double minLot = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
-   double maxLot = SymbolInfoDouble(sym, SYMBOL_VOLUME_MAX);
-   double lotStep = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP);
-   if(minLot <= 0.0 || maxLot <= 0.0 || lotStep <= 0.0 || entry <= 0.0 || sl <= 0.0) return 0.0;
-   double oneLotPnl = 0.0;
-   if(!OrderCalcProfit(orderType, sym, 1.0, entry, sl, oneLotPnl)) return 0.0;
-   double lossPerLot = MathAbs(oneLotPnl);
-   if(lossPerLot <= 0.0) return 0.0;
-   double rawLots = InpEaRiskUsd / lossPerLot;
-   if(rawLots < minLot && lossPerLot * minLot > InpEaRiskUsd + MathMax(0.0, InpEaMinLotRiskBufferUsd)) return 0.0;
-   double lots = MathFloor(rawLots / lotStep + 1e-9) * lotStep;
-   if(rawLots < minLot) lots = minLot;
-   lots = MathMin(maxLot, lots);
-   if(lots < minLot) return 0.0;
-   return NormalizeDouble(lots, 8);
+   return EaLotsForRiskCustom(orderType, sym, entry, sl, InpEaRiskUsd);
 }
 
 void CountTodayEaStats(
@@ -653,14 +765,26 @@ void UpdateChartHud(
       ObjectSetInteger(0, bgName, OBJPROP_SELECTABLE, false);
       ObjectSetInteger(0, bgName, OBJPROP_HIDDEN, true);
    }
-   int panelW = 420;
+   int panelW = 540;
    ObjectSetInteger(0, bgName, OBJPROP_XDISTANCE, panelW + 4);
    ObjectSetInteger(0, bgName, OBJPROP_YDISTANCE, 6);
    ObjectSetInteger(0, bgName, OBJPROP_XSIZE, panelW);
-   ObjectSetInteger(0, bgName, OBJPROP_YSIZE, 122);
+   ObjectSetInteger(0, bgName, OBJPROP_YSIZE, 178);
 
-   int xC1 = panelW - 2;
-   int xC2 = 200;
+   // Clear old unused row labels if resizing from previous HUD layout
+   string oldNames[] = {"BtcHud_L8", "BtcHud_L9", "BtcHud_R0", "BtcHud_R1", "BtcHud_R2", "BtcHud_R3", "BtcHud_R4", "BtcHud_R5", "BtcHud_R6", "BtcHud_R7"};
+   for(int k = 0; k < ArraySize(oldNames); k++)
+      if(ObjectFind(0, oldNames[k]) >= 0) ObjectDelete(0, oldNames[k]);
+
+   // Columns (distances from RIGHT edge for CORNER_RIGHT_UPPER)
+   int xColPreset = panelW - 4;
+   int xColState  = panelW - 60;
+   int xColTrd    = panelW - 134;
+   int xColPnl    = panelW - 180;
+   int xColRisk   = panelW - 252;
+   int xColWait   = panelW - 302;
+   int xRightHalf = 225;
+
    color cHead  = C'137,220,235';
    color cText  = C'205,214,244';
    color cPass  = C'166,227,161';
@@ -670,29 +794,111 @@ void UpdateChartHud(
 
    string sTimer = StringFormat("%02d:%02d", sSecsLeft / 60, sSecsLeft % 60);
    string bTimer = StringFormat("%02d:%02d", bSecsLeft / 60, bSecsLeft % 60);
-   double totalNet = realizedNetToday + floatPnlToday;
-   int decided = winsToday + lossesToday;
-   double wr = (decided > 0) ? (winsToday * 100.0 / decided) : 0.0;
 
-   DrawHudLine("BtcHud_L0",  xC1, 10, StringFormat("%s %s | %dm %s | %dm %s", InpEaSymbol, windowState, InpEaShortTfMin, sTimer, InpEaBuyTfMin, bTimer), (windowState == "ACTIVE") ? cHead : cFail, 8);
-   DrawHudLine("BtcHud_L1",  xC1, 26, StringFormat("RULES   %dm S     | %dm B", InpEaShortTfMin, InpEaBuyTfMin), cMuted, 7);
-   DrawHudLine("BtcHud_L2",  xC1, 40, StringFormat("EMA%d   %.1f | %.1f", InpEaEmaLen, sEmaVal, bEmaVal), cText, 7);
-   DrawHudLine("BtcHud_L3",  xC1, 54, StringFormat("Gap    %+.0f%s | %+.0f%s", sGapPts, (sNoTouch ? " OK" : " WT"), bGapPts, (bNoTouch ? " OK" : " WT")), (sNoTouch || bNoTouch) ? cPass : cMuted, 7);
-   DrawHudLine("BtcHud_L4",  xC1, 68, StringFormat("ATR    %.2fx(%s)|%.2fx(%s)", sAtrMult, sAtrOk ? "OK" : "NO", bAtrMult, bAtrOk ? "OK" : "NO"), (sAtrOk && bAtrOk) ? cPass : cText, 7);
-   DrawHudLine("BtcHud_L5",  xC1, 82, StringFormat("Body   %.0f%%(%s) | %.0f%%(%s)", sBodyPct * 100.0, sBodyOk ? "OK" : "NO", bBodyPct * 100.0, bBodyOk ? "OK" : "NO"), (sBodyOk || bBodyOk) ? cWarn : cFail, 7);
-   DrawHudLine("BtcHud_L6",  xC1, 96, StringFormat("Close  %-6s  | %-6s", sStatus, bStatus), (sStatus == "ARMED" || bStatus == "ARMED" || sStatus == "PASS" || bStatus == "PASS") ? cPass : cText, 7);
-   DrawHudLine("BtcHud_L7",  xC1, 110, StringFormat("Live   %s%.0f%%  | %s%.0f%%", sLiveNoTouch ? "PASS " : "WAIT ", sLiveBodyPct * 100.0, bLiveNoTouch ? "PASS " : "WAIT ", bLiveBodyPct * 100.0), (sLiveNoTouch || bLiveNoTouch) ? cWarn : cMuted, 7);
+   // Combined 3-strategy today totals
+   int totEntries  = entriesToday + liqEntriesHud + orbEntriesHud;
+   int totWins     = winsToday + liqWinsHud + orbWinsHud;
+   int totLosses   = lossesToday + liqLossesHud + orbLossesHud;
+   int totOpen     = openToday + liqOpenHud + orbOpenHud;
+   double totReal  = realizedNetToday + liqRealizedHud + orbRealizedHud;
+   double totFloat = floatPnlToday + liqFloatHud + orbFloatHud;
+   double totNet   = totReal + totFloat;
+   int totDecided  = totWins + totLosses;
+   string wrStr    = (totDecided > 0) ? StringFormat("%.0f%%", totWins * 100.0 / totDecided) : "--";
 
-   DrawHudLine("BtcHud_R0",  xC2, 10, StringFormat("Sprd %.1f | Bal $%.0f", spreadPts, AccountInfoDouble(ACCOUNT_BALANCE)), cText, 8);
-   DrawHudLine("BtcHud_R1",  xC2, 26, "TODAY (IST) STATS", cMuted, 7);
-   DrawHudLine("BtcHud_R2",  xC2, 40, StringFormat("Trd %d/%d | Loss %d/%d", entriesToday, InpEaDailyMax, lossesToday, InpEaDailyMaxLosses), cText, 7);
-   DrawHudLine("BtcHud_R3",  xC2, 54, StringFormat("W/L/BE %d/%d/%d (%.0f%%)", winsToday, lossesToday, beToday, wr), cText, 7);
-   DrawHudLine("BtcHud_R4",  xC2, 68, StringFormat("Net %s$%.2f (Open %d)", (totalNet >= 0 ? "+" : "-"), MathAbs(totalNet), openToday), (totalNet >= 0 ? cPass : cFail), 7);
-   DrawHudLine("BtcHud_R5",  xC2, 82, StringFormat("Rng %.0fp/%.0fp | R$%.0f", sRangePts, bRangePts, InpEaRiskUsd), cMuted, 7);
-   string execL = (posSummary != "NONE") ? posSummary : ((orderSummary != "NONE") ? orderSummary : "Wait Trigger");
-   color cExec = (posSummary != "NONE") ? ((floatPnlToday >= 0) ? cPass : cFail) : ((orderSummary != "NONE") ? cWarn : cMuted);
-   DrawHudLine("BtcHud_R6",  xC2, 96, execL, cExec, 7);
-   DrawHudLine("BtcHud_R7",  xC2, 110, StringFormat("Lock +%.2fR@%.1fR | %+.2fR", InpEaProfitLockR, InpEaProfitLockTrigR, posFloatR), cHead, 7);
+   double ema5Net  = realizedNetToday + floatPnlToday;
+   double liqNet   = liqRealizedHud + liqFloatHud;
+   double orbNet   = orbRealizedHud + orbFloatHud;
+
+   string ema5State = (windowState == "ACTIVE") ? "ACTIVE" : ((windowState == "OUT_SESSION") ? "OUT_WIN" : windowState);
+   string ema5Wait  = "";
+   if(posSummary != "NONE") ema5Wait = StringFormat("%s (%+.2fR)", posSummary, posFloatR);
+   else if(orderSummary != "NONE") ema5Wait = orderSummary;
+   else if(windowState == "ACTIVE") ema5Wait = StringFormat("%dm %s (%s) | %dm %s (%s)", InpEaShortTfMin, sTimer, sStatus, InpEaBuyTfMin, bTimer, bStatus);
+   else if(windowState == "OUT_SESSION") ema5Wait = StringFormat("Wed-Fri %02d:00-%02d:00 IST", InpEaSessionStartHourIst, InpEaSessionEndHourIst);
+   else ema5Wait = windowState;
+
+   double bal = AccountInfoDouble(ACCOUNT_BALANCE);
+   double eq  = AccountInfoDouble(ACCOUNT_EQUITY);
+   int activeCnt = ((ema5State != "OFF" && ema5State != "PAUSED" && ema5State != "STOP_DAY") ? 1 : 0)
+                 + ((liqStateHud != "OFF" && liqStateHud != "PAUSED" && liqStateHud != "STOP_DAY") ? 1 : 0)
+                 + ((orbStateHud != "OFF" && orbStateHud != "PAUSED" && orbStateHud != "STOP_DAY") ? 1 : 0);
+   double maxSimRisk = ema5LiveRiskHud + liqRiskHud + orbRiskHud;
+   double curOpenRisk = (openToday > 0 ? ema5LiveRiskHud : 0.0) + (liqOpenHud > 0 ? liqRiskHud : 0.0) + (orbOpenHud > 0 ? orbRiskHud : 0.0);
+
+   color cEma5St = (ema5State == "ACTIVE") ? cPass : ((ema5State == "OUT_WIN" || ema5State == "WEEKEND") ? cWarn : cFail);
+   color cLiqSt  = (liqStateHud == "ACTIVE") ? cPass : ((liqStateHud == "WKND" || liqStateHud == "CAP") ? cWarn : cFail);
+   color cOrbSt  = (orbStateHud == "ACTIVE") ? cPass : ((orbStateHud == "WAIT_NY" || orbStateHud == "WKND" || orbStateHud == "CAP") ? cWarn : cFail);
+
+   // Row 0: Header
+   DrawHudLine("BtcHud_L0", xColPreset, 10, StringFormat("%s  3-STRAT LIVE  |  %d/3 ON", InpEaSymbol, activeCnt), cHead, 8);
+   DrawHudLine("BtcHud_H1", xRightHalf, 10, StringFormat("Sprd %.1f | Bal $%.2f | Eq $%.2f", spreadPts, bal, eq), cText, 8);
+
+   // Row 1: Combined Today (IST) Total Trades + P&L
+   DrawHudLine("BtcHud_L1", xColPreset, 28,
+      StringFormat("TODAY: %d Trd  (%dW/%dL/%dBE | %d Open)  WR %s", totEntries, totWins, totLosses, beToday, totOpen, wrStr),
+      cText, 8);
+   DrawHudLine("BtcHud_T1", xRightHalf, 28,
+      StringFormat("P&L %s$%.2f  (R %s$%.2f | F %s$%.2f)",
+         totNet >= 0 ? "+" : "-", MathAbs(totNet),
+         totReal >= 0 ? "+" : "-", MathAbs(totReal),
+         totFloat >= 0 ? "+" : "-", MathAbs(totFloat)),
+      totNet >= 0 ? cPass : cFail, 8);
+
+   // Row 2: Table column headers
+   DrawHudLine("BtcHud_C0", xColPreset, 48, "PRESET", cMuted, 7);
+   DrawHudLine("BtcHud_C1", xColState,  48, "STATUS", cMuted, 7);
+   DrawHudLine("BtcHud_C2", xColTrd,    48, "TRD", cMuted, 7);
+   DrawHudLine("BtcHud_C3", xColPnl,    48, "P&L TODAY", cMuted, 7);
+   DrawHudLine("BtcHud_C4", xColRisk,   48, "RISK", cMuted, 7);
+   DrawHudLine("BtcHud_C5", xColWait,   48, "WAITING FOR / LIVE", cMuted, 7);
+
+   // Row 3: EMA5
+   DrawHudLine("BtcHud_E0", xColPreset, 66, "EMA5", cText, 7);
+   DrawHudLine("BtcHud_E1", xColState,  66, ema5State, cEma5St, 7);
+   DrawHudLine("BtcHud_E2", xColTrd,    66, StringFormat("%d/%d", entriesToday, InpEaDailyMax), cText, 7);
+   DrawHudLine("BtcHud_E3", xColPnl,    66, StringFormat("%s$%.2f", ema5Net >= 0 ? "+" : "-", MathAbs(ema5Net)), ema5Net > 0 ? cPass : (ema5Net < 0 ? cFail : cMuted), 7);
+   DrawHudLine("BtcHud_E4", xColRisk,   66, StringFormat("$%.1f", ema5LiveRiskHud), cText, 7);
+   DrawHudLine("BtcHud_E5", xColWait,   66, ema5Wait, (posSummary != "NONE" || orderSummary != "NONE") ? cWarn : cMuted, 7);
+
+   // Row 4: LIQ60
+   DrawHudLine("BtcHud_Q0", xColPreset, 84, "LIQ60", cText, 7);
+   DrawHudLine("BtcHud_Q1", xColState,  84, liqStateHud, cLiqSt, 7);
+   DrawHudLine("BtcHud_Q2", xColTrd,    84, StringFormat("%d/%d", liqEntriesHud, InpLiqDailyMax), cText, 7);
+   DrawHudLine("BtcHud_Q3", xColPnl,    84, StringFormat("%s$%.2f", liqNet >= 0 ? "+" : "-", MathAbs(liqNet)), liqNet > 0 ? cPass : (liqNet < 0 ? cFail : cMuted), 7);
+   DrawHudLine("BtcHud_Q4", xColRisk,   84, StringFormat("$%.1f", liqRiskHud), cText, 7);
+   DrawHudLine("BtcHud_Q5", xColWait,   84, liqWaitHud, (StringFind(liqWaitHud, "OPEN") == 0 || StringFind(liqWaitHud, "ARMED") == 0) ? cWarn : cMuted, 7);
+
+   // Row 5: ORB15
+   DrawHudLine("BtcHud_O0", xColPreset, 102, "ORB15", cText, 7);
+   DrawHudLine("BtcHud_O1", xColState,  102, orbStateHud, cOrbSt, 7);
+   DrawHudLine("BtcHud_O2", xColTrd,    102, StringFormat("%d/%d", orbEntriesHud, InpOrbDailyMax), cText, 7);
+   DrawHudLine("BtcHud_O3", xColPnl,    102, StringFormat("%s$%.2f", orbNet >= 0 ? "+" : "-", MathAbs(orbNet)), orbNet > 0 ? cPass : (orbNet < 0 ? cFail : cMuted), 7);
+   DrawHudLine("BtcHud_O4", xColRisk,   102, StringFormat("$%.1f", orbRiskHud), cText, 7);
+   DrawHudLine("BtcHud_O5", xColWait,   102, orbWaitHud, (StringFind(orbWaitHud, "OPEN") == 0 || StringFind(orbWaitHud, "ARMED") == 0) ? cWarn : cMuted, 7);
+
+   // Row 6: EMA5 signal insights (compact)
+   DrawHudLine("BtcHud_L2", xColPreset, 124,
+      StringFormat("EMA%d: %.1f/%0.1f  |  Gap %+.0f(%s)/%+.0f(%s)  |  ATR %.2fx(%s)/%.2fx(%s)",
+         InpEaEmaLen, sEmaVal, bEmaVal,
+         sGapPts, sNoTouch ? "OK" : "WT", bGapPts, bNoTouch ? "OK" : "WT",
+         sAtrMult, sAtrOk ? "OK" : "NO", bAtrMult, bAtrOk ? "OK" : "NO"),
+      cMuted, 7);
+
+   // Row 7: Body / live timers
+   DrawHudLine("BtcHud_L3", xColPreset, 141,
+      StringFormat("Body: %.0f%%(%s)/%.0f%%(%s)  |  Live: %s%.0f%% (%s) / %s%.0f%% (%s)  |  Rng %.0f/%.0fp",
+         sBodyPct * 100.0, sBodyOk ? "OK" : "NO", bBodyPct * 100.0, bBodyOk ? "OK" : "NO",
+         sLiveNoTouch ? "OK " : "WT ", sLiveBodyPct * 100.0, sTimer,
+         bLiveNoTouch ? "OK " : "WT ", bLiveBodyPct * 100.0, bTimer,
+         sRangePts, bRangePts),
+      cMuted, 7);
+
+   // Row 8: Risk & Profit-Lock footer
+   DrawHudLine("BtcHud_L4", xColPreset, 158,
+      StringFormat("Open Risk: $%.1f / $%.1f max  |  Lock +%.1fR@%.1fR  |  Master: 100K#1 | Copy: 100K#2 0.6x",
+         curOpenRisk, maxSimRisk, InpEaProfitLockR, InpEaProfitLockTrigR),
+      cHead, 7);
    if(TimeLocal() - eaLastHudDraw >= 1)
    {
       eaLastHudDraw = TimeLocal();
@@ -747,8 +953,15 @@ void RunFiveEmaEa()
    bool inSession = InpEaAllHours || (dt.hour >= InpEaSessionStartHourIst && dt.hour < InpEaSessionEndHourIst);
    string todayIstStr = StringFormat("%04d-%02d-%02d", dt.year, dt.mon, dt.day);
    bool eaManualPause = false, eaStoppedToday = false;
-   ReadEaPauseFlags(todayIstStr, eaManualPause, eaStoppedToday);
-   bool eaPausedNow = eaManualPause || eaStoppedToday;
+   bool ema5LiveEnabled = InpFiveEmaEaEnabled;
+   double ema5LiveRisk = InpEaRiskUsd;
+   bool liqDummyEnabled = InpLiqSweepEaEnabled;
+   double liqDummyRisk = InpLiqRiskUsd;
+   bool orbDummyEnabled = InpOrbEaEnabled;
+   double orbDummyRisk = InpOrbRiskUsd;
+   ReadEaPauseFlags(todayIstStr, eaManualPause, eaStoppedToday, ema5LiveEnabled, ema5LiveRisk, liqDummyEnabled, liqDummyRisk, orbDummyEnabled, orbDummyRisk);
+   ema5LiveRiskHud = ema5LiveRisk;
+   bool eaPausedNow = eaManualPause || eaStoppedToday || !ema5LiveEnabled;
 
    int entriesToday = 0;
    int lossesToday = 0;
@@ -872,7 +1085,7 @@ void RunFiveEmaEa()
             double entry = NormalizeDouble(sRates[0].low, digits);
             double sl = NormalizeDouble(sRates[0].high + InpEaSpreadPts + InpEaSlCushionR * rawRisk, digits);
             double tp = NormalizeDouble((sRates[0].low - rawRisk * InpEaRewardRisk) + InpEaSpreadPts + InpEaTpTrimR * rawRisk, digits);
-            double lots = EaLotsForRisk(ORDER_TYPE_SELL, sym, entry, sl);
+            double lots = EaLotsForRiskCustom(ORDER_TYPE_SELL, sym, entry, sl, ema5LiveRisk);
             if(tp < entry && sl > entry && eaTrade.SellStop(lots, entry, sym, sl, tp, ORDER_TIME_GTC, 0, "EMA5-EA-SELL"))
             {
                eaShortExpTime = sRates[0].time + PeriodSeconds(shortTf) * (InpEaExpiryBars + 1);
@@ -924,7 +1137,7 @@ void RunFiveEmaEa()
             double entry = NormalizeDouble(bRates[0].high + InpEaSpreadPts, digits);
             double sl = NormalizeDouble(bRates[0].low - InpEaSlCushionR * rawRisk, digits);
             double tp = NormalizeDouble(bRates[0].high + rawRisk * InpEaRewardRisk - InpEaTpTrimR * rawRisk, digits);
-            double lots = EaLotsForRisk(ORDER_TYPE_BUY, sym, entry, sl);
+            double lots = EaLotsForRiskCustom(ORDER_TYPE_BUY, sym, entry, sl, ema5LiveRisk);
             if(tp > entry && sl < entry && eaTrade.BuyStop(lots, entry, sym, sl, tp, ORDER_TIME_GTC, 0, "EMA5-EA-BUY"))
             {
                eaBuyExpTime = bRates[0].time + PeriodSeconds(buyTf) * (InpEaExpiryBars + 1);
@@ -956,7 +1169,7 @@ void RunFiveEmaEa()
       break;
    }
 
-   string windowState = eaStoppedToday ? "STOPPED_TODAY" : (eaManualPause ? "PAUSED" : (isWeekend ? "WEEKEND_SKIP" : (!inSession ? "OUT_SESSION" : (dailyBlocked ? "DAILY_CAP" : "ACTIVE"))));
+   string windowState = eaStoppedToday ? "STOPPED_TODAY" : (eaManualPause ? "PAUSED" : (!ema5LiveEnabled ? "RUNNER_OFF" : (isWeekend ? "WEEKEND_SKIP" : (!inSession ? "OUT_SESSION" : (dailyBlocked ? "DAILY_CAP" : "ACTIVE")))));
 
    string hudP1 = StringFormat(
       "{\"enabled\":true,\"windowState\":\"%s\",\"entriesToday\":%d,\"maxEntries\":%d,\"lossesToday\":%d,\"maxLosses\":%d,\"winsToday\":%d,\"beToday\":%d,\"openToday\":%d,\"realizedNetToday\":%.2f,\"floatPnlToday\":%.2f,\"posFloatR\":%.2f,\"liveSpreadPts\":%.2f",
@@ -972,9 +1185,10 @@ void RunFiveEmaEa()
       JsonEscape(orderSummary), JsonEscape(posSummary), InpEaProfitLockTrigR, InpEaProfitLockR
    );
    string hudP4 = StringFormat(
-      ",\"sEmaVal\":%.2f,\"sGapPts\":%.2f,\"sRangePts\":%.2f,\"bEmaVal\":%.2f,\"bGapPts\":%.2f,\"bRangePts\":%.2f,\"eaPaused\":%s,\"eaStoppedToday\":%s}",
+      ",\"sEmaVal\":%.2f,\"sGapPts\":%.2f,\"sRangePts\":%.2f,\"bEmaVal\":%.2f,\"bGapPts\":%.2f,\"bRangePts\":%.2f,\"eaPaused\":%s,\"eaStoppedToday\":%s,\"liqStatus\":\"%s\",\"orbStatus\":\"%s\"}",
       sEmaVal, sGapPts, sRangePts, bEmaVal, bGapPts, bRangePts,
-      eaManualPause ? "true" : "false", eaStoppedToday ? "true" : "false"
+      eaManualPause ? "true" : "false", eaStoppedToday ? "true" : "false",
+      JsonEscape(liqStatusText), JsonEscape(orbStatusText)
    );
    eaHudJson = hudP1 + hudP2 + hudP3 + hudP4;
 
@@ -989,10 +1203,547 @@ void RunFiveEmaEa()
    );
 }
 
+void CountTodayLiqStats(
+   string sym, datetime gmtNow,
+   int &entriesOut, int &winsOut, int &lossesOut, int &openOut, double &realizedNetOut
+)
+{
+   entriesOut = 0;
+   winsOut = 0;
+   lossesOut = 0;
+   openOut = 0;
+   realizedNetOut = 0.0;
+   datetime istDayStartGmt = ((gmtNow + 19800) / 86400) * 86400 - 19800;
+   int offsetSec = (int)(TimeCurrent() - TimeGMT());
+   datetime dayStartServer = istDayStartGmt + offsetSec;
+
+   ulong posIds[];
+   double posNet[];
+   bool posHasOut[];
+   int posCount = 0;
+
+   if(HistorySelect(dayStartServer, TimeCurrent() + 3600))
+   {
+      int dTotal = HistoryDealsTotal();
+      for(int i = 0; i < dTotal; i++)
+      {
+         ulong dTicket = HistoryDealGetTicket(i);
+         if(dTicket == 0) continue;
+         if(HistoryDealGetString(dTicket, DEAL_SYMBOL) != sym) continue;
+         long entryType = HistoryDealGetInteger(dTicket, DEAL_ENTRY);
+         ulong magic = (ulong)HistoryDealGetInteger(dTicket, DEAL_MAGIC);
+         string cmt = HistoryDealGetString(dTicket, DEAL_COMMENT);
+         ulong pid = (ulong)HistoryDealGetInteger(dTicket, DEAL_POSITION_ID);
+         if(pid == 0) continue;
+         int idx = -1;
+         for(int k = 0; k < posCount; k++) { if(posIds[k] == pid) { idx = k; break; } }
+         double dProfit = HistoryDealGetDouble(dTicket, DEAL_PROFIT);
+         double dCost   = HistoryDealGetDouble(dTicket, DEAL_COMMISSION) + HistoryDealGetDouble(dTicket, DEAL_SWAP);
+         if(entryType == DEAL_ENTRY_IN && IsLiqTag(magic, cmt))
+         {
+            if(idx < 0)
+            {
+               ArrayResize(posIds, posCount + 1);
+               ArrayResize(posNet, posCount + 1);
+               ArrayResize(posHasOut, posCount + 1);
+               posIds[posCount] = pid;
+               posNet[posCount] = dCost;
+               posHasOut[posCount] = false;
+               posCount++;
+            }
+         }
+         else if(entryType == DEAL_ENTRY_OUT && (idx >= 0 || magic == InpLiqMagic))
+         {
+            if(idx < 0)
+            {
+               ArrayResize(posIds, posCount + 1);
+               ArrayResize(posNet, posCount + 1);
+               ArrayResize(posHasOut, posCount + 1);
+               posIds[posCount] = pid;
+               posNet[posCount] = 0.0;
+               posHasOut[posCount] = false;
+               idx = posCount++;
+            }
+            posNet[idx] += dProfit + dCost;
+            posHasOut[idx] = true;
+         }
+      }
+   }
+   entriesOut = posCount;
+   for(int k = 0; k < posCount; k++)
+   {
+      realizedNetOut += posNet[k];
+      if(!posHasOut[k]) { openOut++; continue; }
+      if(posNet[k] > 1e-6) winsOut++;
+      else if(posNet[k] < -1e-6) lossesOut++;
+   }
+   for(int i = 0; i < PositionsTotal(); i++)
+   {
+      ulong pt = PositionGetTicket(i);
+      if(pt == 0 || PositionGetString(POSITION_SYMBOL) != sym) continue;
+      if(!IsLiqTag((ulong)PositionGetInteger(POSITION_MAGIC), PositionGetString(POSITION_COMMENT))) continue;
+      if((datetime)PositionGetInteger(POSITION_TIME) < dayStartServer) continue;
+      ulong pid = (ulong)PositionGetInteger(POSITION_IDENTIFIER);
+      bool seen = false;
+      for(int k = 0; k < posCount; k++) { if(posIds[k] == pid) { seen = true; break; } }
+      if(!seen) { entriesOut++; openOut++; }
+   }
+}
+
+void CancelLiqOrders(string sym)
+{
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+   {
+      ulong tk = OrderGetTicket(i);
+      if(tk == 0 || OrderGetString(ORDER_SYMBOL) != sym) continue;
+      if(!IsLiqTag((ulong)OrderGetInteger(ORDER_MAGIC), OrderGetString(ORDER_COMMENT))) continue;
+      liqTrade.OrderDelete(tk);
+   }
+}
+
+// Parallel Runner 2: NDX100 60m Structural-SL Liquidity Sweep
+// Rules: 60m bar[1] sweeps bar[2] high/low and closes inside (strict=false -> >=/<=)
+// HTF filter: 60m bar[1] close vs 60m EMA50
+// SL: sweep candle wick (+spread on shorts) | TP: 5.0R | Lock +1.5R @ +2.0R
+// Expiry: 1 bar (60m) | Max 2/day, stop after 1W | 00-24 IST Mon-Fri
+void RunLiqSweep60mEa()
+{
+   string sym = InpLiqSymbol;
+   if(!SymbolSelect(sym, true)) return;
+   if(liqHtfEmaHandle == INVALID_HANDLE)
+      liqHtfEmaHandle = iMA(sym, PERIOD_H1, InpLiqHtfEmaLen, 0, MODE_EMA, PRICE_CLOSE);
+   if(liqHtfEmaHandle == INVALID_HANDLE) return;
+
+   datetime gmtNow = TimeGMT();
+   datetime istNow = gmtNow + 19800;
+   MqlDateTime dt;
+   TimeToStruct(istNow, dt);
+   bool isWeekend = (dt.day_of_week == 0 || dt.day_of_week == 6);
+   string todayIstStr = StringFormat("%04d-%02d-%02d", dt.year, dt.mon, dt.day);
+
+   bool manualPause = false, stoppedToday = false;
+   bool ema5LiveOn = InpFiveEmaEaEnabled; double ema5LiveRisk = InpEaRiskUsd;
+   bool liqLiveOn = InpLiqSweepEaEnabled; double liqLiveRisk = InpLiqRiskUsd;
+   bool orbDummyOn = InpOrbEaEnabled; double orbDummyR = InpOrbRiskUsd;
+   ReadEaPauseFlags(todayIstStr, manualPause, stoppedToday, ema5LiveOn, ema5LiveRisk, liqLiveOn, liqLiveRisk, orbDummyOn, orbDummyR);
+   bool liqPaused = manualPause || stoppedToday || !liqLiveOn;
+
+   int entriesToday = 0, winsToday = 0, lossesToday = 0, openToday = 0;
+   double realizedNet = 0.0;
+   CountTodayLiqStats(sym, gmtNow, entriesToday, winsToday, lossesToday, openToday, realizedNet);
+   bool dailyBlocked = (InpLiqDailyMax > 0 && entriesToday >= InpLiqDailyMax) ||
+                       (InpLiqStopAfterWin && winsToday > 0);
+
+   int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   double bidNow = SymbolInfoDouble(sym, SYMBOL_BID);
+   double askNow = SymbolInfoDouble(sym, SYMBOL_ASK);
+
+   // Manage open LIQ60 positions: live-tick Profit-Lock +1.5R @ +2.0R (stays active even if paused)
+   bool hasOpen = false;
+   double liqFloatPnl = 0.0;
+   string openStr = "";
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong pt = PositionGetTicket(i);
+      if(pt == 0 || PositionGetString(POSITION_SYMBOL) != sym) continue;
+      if(!IsLiqTag((ulong)PositionGetInteger(POSITION_MAGIC), PositionGetString(POSITION_COMMENT))) continue;
+      hasOpen = true;
+      liqFloatPnl += PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
+      double ep = PositionGetDouble(POSITION_PRICE_OPEN);
+      double sl = PositionGetDouble(POSITION_SL);
+      double tp = PositionGetDouble(POSITION_TP);
+      long ptype = PositionGetInteger(POSITION_TYPE);
+      double initRisk = (ep > 0.0 && tp > 0.0 && InpLiqRewardRisk > 0.0) ? (MathAbs(tp - ep) / InpLiqRewardRisk) : MathAbs(ep - sl);
+      if(initRisk <= 0.0) continue;
+      double curPrice = (ptype == POSITION_TYPE_BUY) ? bidNow : askNow;
+      double favR = ((ptype == POSITION_TYPE_BUY) ? (curPrice - ep) : (ep - curPrice)) / initRisk;
+      openStr = StringFormat("OPEN %s %+.2fR", (ptype == POSITION_TYPE_BUY ? "B" : "S"), favR);
+      if(InpLiqProfitLockTrigR > 0.0 && favR >= InpLiqProfitLockTrigR)
+      {
+         double lockSl = NormalizeDouble((ptype == POSITION_TYPE_BUY) ? (ep + InpLiqProfitLockR * initRisk) : (ep - InpLiqProfitLockR * initRisk), digits);
+         if((ptype == POSITION_TYPE_BUY && sl < lockSl - _Point) || (ptype == POSITION_TYPE_SELL && (sl == 0.0 || sl > lockSl + _Point)))
+         {
+            if(liqTrade.PositionModify(pt, lockSl, tp))
+               Alert("BTC Lab LIQ60: Profit-Lock +", DoubleToString(InpLiqProfitLockR, 2), "R on ", sym, " SL -> ", DoubleToString(lockSl, digits));
+         }
+      }
+   }
+   if(hasOpen) CancelLiqOrders(sym);
+
+   // Cancel expired / paused / daily-capped / weekend pending LIQ60 orders
+   string armStr = "";
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+   {
+      ulong tk = OrderGetTicket(i);
+      if(tk == 0 || OrderGetString(ORDER_SYMBOL) != sym) continue;
+      if(!IsLiqTag((ulong)OrderGetInteger(ORDER_MAGIC), OrderGetString(ORDER_COMMENT))) continue;
+      datetime setupT = (datetime)OrderGetInteger(ORDER_TIME_SETUP);
+      datetime expT = liqExpTime;
+      if(expT <= 0 && InpLiqExpiryBars > 0) expT = setupT + 3600 * (InpLiqExpiryBars + 1);
+      if(hasOpen || isWeekend || dailyBlocked || liqPaused || (expT > 0 && TimeCurrent() >= expT))
+         liqTrade.OrderDelete(tk);
+      else
+         armStr = StringFormat("ARMED %s@%s", (OrderGetInteger(ORDER_TYPE) == ORDER_TYPE_BUY_STOP ? "B" : "S"), DoubleToString(OrderGetDouble(ORDER_PRICE_OPEN), digits));
+   }
+
+   bool allowNew = (!hasOpen && !isWeekend && !dailyBlocked && !liqPaused);
+   string trendStr = "WT";
+   MqlRates r[];
+   double ema[];
+   if(CopyRates(sym, PERIOD_H1, 1, 2, r) == 2 && CopyBuffer(liqHtfEmaHandle, 0, 1, 1, ema) == 1)
+   {
+      ArraySetAsSeries(r, false);
+      // With CopyRates as-series=false: r[0] = bar[2] (prev), r[1] = bar[1] (just closed)
+      double ph = r[0].high, pl = r[0].low;
+      double hh = r[1].high, ll = r[1].low, cc = r[1].close;
+      double ema50 = ema[0];
+      trendStr = (cc > ema50) ? "UP" : ((cc < ema50) ? "DN" : "EQ");
+      if(allowNew && r[1].time != liqLastBar)
+      {
+         bool inside = InpLiqStrictInside ? (cc > pl && cc < ph) : (cc >= pl && cc <= ph);
+         bool sSw = inside && hh > ph && ll > pl && (cc < ema50) && (ll > pl);
+         bool lSw = inside && ll < pl && hh < ph && (cc > ema50) && (hh < ph);
+         liqLastBar = r[1].time;
+         if(sSw || lSw)
+         {
+            Print("LIQ60 eval bar ", TimeToString(r[1].time), " ", (sSw ? "SHORT" : "LONG"),
+                  " H=", hh, " L=", ll, " C=", cc, " pH=", ph, " pL=", pl, " EMA50=", ema50);
+            CancelLiqOrders(sym);
+            double entry = sSw ? NormalizeDouble(ll, digits) : NormalizeDouble(hh + InpLiqSpreadPts, digits);
+            double sl    = sSw ? NormalizeDouble(hh + InpLiqSpreadPts, digits) : NormalizeDouble(ll, digits);
+            double rpu   = sSw ? (sl - entry) : (entry - sl);
+            double minRiskPts = MathMax(InpLiqSpreadPts * 2.0, entry * 0.0003);
+            if(rpu >= minRiskPts)
+            {
+               double tp = sSw ? NormalizeDouble(entry - rpu * InpLiqRewardRisk, digits)
+                               : NormalizeDouble(entry + rpu * InpLiqRewardRisk, digits);
+               double lots = EaLotsForRiskCustom(sSw ? ORDER_TYPE_SELL : ORDER_TYPE_BUY, sym, entry, sl, liqLiveRisk);
+               if(lots > 0.0)
+               {
+                  bool ok = sSw
+                     ? liqTrade.SellStop(lots, entry, sym, sl, tp, ORDER_TIME_GTC, 0, "LIQ60-EA-SELL")
+                     : liqTrade.BuyStop(lots, entry, sym, sl, tp, ORDER_TIME_GTC, 0, "LIQ60-EA-BUY");
+                  if(ok)
+                  {
+                     liqExpTime = r[1].time + 3600 * (InpLiqExpiryBars + 1);
+                     armStr = StringFormat("ARMED %s@%s", (sSw ? "S" : "B"), DoubleToString(entry, digits));
+                     Print("LIQ60 PLACED ", armStr, " lots=", lots, " SL=", sl, " TP=", tp);
+                     Alert("BTC Lab LIQ60: ", (sSw ? "SELL_STOP " : "BUY_STOP "), DoubleToString(lots, 2), " ", sym,
+                           " @ ", DoubleToString(entry, digits), " SL ", DoubleToString(sl, digits), " TP ", DoubleToString(tp, digits));
+                  }
+                  else
+                  {
+                     Print("LIQ60 ORDER FAILED retcode=", liqTrade.ResultRetcode(), " ", liqTrade.ResultRetcodeDescription(),
+                           " entry=", entry, " sl=", sl, " tp=", tp, " lots=", lots);
+                  }
+               }
+               else
+               {
+                  Print("LIQ60 SKIP: lots<=0 risk=", liqLiveRisk, " entry=", entry, " sl=", sl);
+               }
+            }
+            else
+            {
+               Print("LIQ60 SKIP: rpu=", rpu, " < minRiskPts=", minRiskPts);
+            }
+         }
+         else
+         {
+            Print("LIQ60 bar ", TimeToString(r[1].time), " no-sweep: H=", hh, " L=", ll, " C=", cc,
+                  " pH=", ph, " pL=", pl, " EMA50=", DoubleToString(ema50, digits));
+         }
+      }
+   }
+
+   string st = stoppedToday ? "STOP_DAY" : (manualPause ? "PAUSED" : (!liqLiveOn ? "OFF" : (isWeekend ? "WKND" : (dailyBlocked ? "CAP" : "ACTIVE"))));
+   string tail = (openStr != "") ? openStr : ((armStr != "") ? armStr : trendStr);
+   liqStatusText = StringFormat("%-6s | %d/%d W%d | R$%.0f | %s", st, entriesToday, InpLiqDailyMax, winsToday, liqLiveRisk, tail);
+   liqStateHud = st;
+   liqRiskHud = liqLiveRisk;
+   liqEntriesHud = entriesToday;
+   liqWinsHud = winsToday;
+   liqLossesHud = lossesToday;
+   liqOpenHud = openToday;
+   liqRealizedHud = realizedNet;
+   liqFloatHud = liqFloatPnl;
+   if(openStr != "") liqWaitHud = openStr;
+   else if(armStr != "") liqWaitHud = armStr;
+   else if(stoppedToday) liqWaitHud = "Paused Today";
+   else if(manualPause) liqWaitHud = "Manual Pause";
+   else if(!liqLiveOn) liqWaitHud = "Disabled";
+   else if(isWeekend) liqWaitHud = "Monday Open";
+   else if(dailyBlocked) liqWaitHud = (InpLiqStopAfterWin && winsToday > 0) ? "1W Cap Done" : "Daily Cap Done";
+   else liqWaitHud = StringFormat("H1 Sweep+EMA50 %s", trendStr);
+}
+
+int NyOffsetHoursUtc(datetime utcTime)
+{
+   MqlDateTime dt;
+   TimeToStruct(utcTime, dt);
+   if(dt.mon < 3 || dt.mon > 11) return -5;
+   if(dt.mon > 3 && dt.mon < 11) return -4;
+   MqlDateTime firstDt = dt;
+   firstDt.day = 1; firstDt.hour = 0; firstDt.min = 0; firstDt.sec = 0;
+   datetime firstSec = StructToTime(firstDt);
+   MqlDateTime fCheck; TimeToStruct(firstSec, fCheck);
+   int firstSun = 1 + ((7 - fCheck.day_of_week) % 7);
+   if(dt.mon == 3)
+   {
+      int secondSun = firstSun + 7;
+      MqlDateTime dst = dt; dst.day = secondSun; dst.hour = 7; dst.min = 0; dst.sec = 0;
+      return (utcTime >= StructToTime(dst)) ? -4 : -5;
+   }
+   MqlDateTime dst = dt; dst.day = firstSun; dst.hour = 6; dst.min = 0; dst.sec = 0;
+   return (utcTime >= StructToTime(dst)) ? -5 : -4;
+}
+
+void CancelOrbOrders(string sym)
+{
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+   {
+      ulong tk = OrderGetTicket(i);
+      if(tk == 0 || OrderGetString(ORDER_SYMBOL) != sym) continue;
+      if(!IsOrbTag((ulong)OrderGetInteger(ORDER_MAGIC), OrderGetString(ORDER_COMMENT))) continue;
+      orbTrade.OrderDelete(tk);
+   }
+}
+
+void CountTodayOrbStats(
+   string sym, datetime sessStartGmt,
+   int &outEntries, int &outWins, int &outLosses, int &outOpen, double &outRealized
+)
+{
+   outEntries = 0; outWins = 0; outLosses = 0; outOpen = 0; outRealized = 0.0;
+   if(!HistorySelect(sessStartGmt, TimeCurrent() + 60)) return;
+   ulong posIds[];
+   double posPnls[];
+   bool posClosed[];
+   int total = HistoryDealsTotal();
+   for(int i = 0; i < total; i++)
+   {
+      ulong deal = HistoryDealGetTicket(i);
+      if(deal == 0 || HistoryDealGetString(deal, DEAL_SYMBOL) != sym) continue;
+      ulong magic = (ulong)HistoryDealGetInteger(deal, DEAL_MAGIC);
+      string cmt = HistoryDealGetString(deal, DEAL_COMMENT);
+      long entryType = HistoryDealGetInteger(deal, DEAL_ENTRY);
+      ulong pid = (ulong)HistoryDealGetInteger(deal, DEAL_POSITION_ID);
+      if(entryType == DEAL_ENTRY_IN && IsOrbTag(magic, cmt))
+      {
+         outEntries++;
+         int sz = ArraySize(posIds);
+         ArrayResize(posIds, sz + 1); ArrayResize(posPnls, sz + 1); ArrayResize(posClosed, sz + 1);
+         posIds[sz] = pid;
+         posPnls[sz] = HistoryDealGetDouble(deal, DEAL_COMMISSION) + HistoryDealGetDouble(deal, DEAL_SWAP);
+         posClosed[sz] = false;
+      }
+      else if(entryType == DEAL_ENTRY_OUT)
+      {
+         for(int j = 0; j < ArraySize(posIds); j++)
+         {
+            if(posIds[j] == pid)
+            {
+               posPnls[j] += HistoryDealGetDouble(deal, DEAL_PROFIT) + HistoryDealGetDouble(deal, DEAL_COMMISSION) + HistoryDealGetDouble(deal, DEAL_SWAP);
+               posClosed[j] = true;
+               break;
+            }
+         }
+      }
+   }
+   for(int j = 0; j < ArraySize(posIds); j++)
+   {
+      if(posClosed[j])
+      {
+         outRealized += posPnls[j];
+         if(posPnls[j] > 0.01) outWins++;
+         else if(posPnls[j] < -0.01) outLosses++;
+      }
+      else outOpen++;
+   }
+}
+
+// Parallel Runner 3: NDX100 15m NY Open ORB Breakout (H1 EMA20, OPP SL, 3.0R, Lock +1.5R@2.0R)
+void RunNyOrb15mEa()
+{
+   string sym = InpOrbSymbol;
+   if(!SymbolSelect(sym, true)) return;
+   if(orbHtfEmaHandle == INVALID_HANDLE)
+      orbHtfEmaHandle = iMA(sym, PERIOD_H1, InpOrbHtfEmaLen, 0, MODE_EMA, PRICE_CLOSE);
+   if(orbHtfEmaHandle == INVALID_HANDLE) return;
+
+   datetime gmtNow = TimeGMT();
+   datetime istNow = gmtNow + 19800;
+   MqlDateTime istDt; TimeToStruct(istNow, istDt);
+   string todayIstStr = StringFormat("%04d-%02d-%02d", istDt.year, istDt.mon, istDt.day);
+
+   bool manualPause = false, stoppedToday = false;
+   bool e5 = false, l6 = false, orbLiveOn = InpOrbEaEnabled;
+   double r5 = 0.0, r6 = 0.0, orbLiveRisk = InpOrbRiskUsd;
+   ReadEaPauseFlags(todayIstStr, manualPause, stoppedToday, e5, r5, l6, r6, orbLiveOn, orbLiveRisk);
+   bool orbPaused = manualPause || stoppedToday || !orbLiveOn;
+
+   // Compute today's NY 09:30 Open in UTC and Broker Server time
+   int nyOff = NyOffsetHoursUtc(gmtNow);
+   datetime nyNow = gmtNow + nyOff * 3600;
+   MqlDateTime nyDt; TimeToStruct(nyNow, nyDt);
+   bool isWeekend = (nyDt.day_of_week == 0 || nyDt.day_of_week == 6);
+   MqlDateTime nyOpenDt = nyDt; nyOpenDt.hour = 9; nyOpenDt.min = 30; nyOpenDt.sec = 0;
+   datetime nyOpenGmt = StructToTime(nyOpenDt) - nyOff * 3600;
+   datetime orbEndGmt = nyOpenGmt + InpOrbRangeMin * 60;
+   datetime sessEndGmt = nyOpenGmt + 390 * 60; // 16:00 NY
+   int srvOffSec = (int)(TimeCurrent() - gmtNow);
+   datetime nyOpenSrv = nyOpenGmt + srvOffSec;
+   datetime orbEndSrv = orbEndGmt + srvOffSec;
+   datetime sessEndSrv = sessEndGmt + srvOffSec;
+
+   int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   double bidNow = SymbolInfoDouble(sym, SYMBOL_BID);
+   double askNow = SymbolInfoDouble(sym, SYMBOL_ASK);
+
+   // Manage open ORB15 positions: live-tick Profit-Lock +1.5R @ +2.0R (stays active even if paused/after 16:00)
+   bool hasOpen = false;
+   double orbFloatPnl = 0.0;
+   string openStr = "";
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong pt = PositionGetTicket(i);
+      if(pt == 0 || PositionGetString(POSITION_SYMBOL) != sym) continue;
+      if(!IsOrbTag((ulong)PositionGetInteger(POSITION_MAGIC), PositionGetString(POSITION_COMMENT))) continue;
+      hasOpen = true;
+      orbFloatPnl += PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
+      double ep = PositionGetDouble(POSITION_PRICE_OPEN);
+      double sl = PositionGetDouble(POSITION_SL);
+      double tp = PositionGetDouble(POSITION_TP);
+      long ptype = PositionGetInteger(POSITION_TYPE);
+      double initRisk = (ep > 0.0 && tp > 0.0 && InpOrbRewardRisk > 0.0) ? (MathAbs(tp - ep) / InpOrbRewardRisk) : MathAbs(ep - sl);
+      if(initRisk <= 0.0) continue;
+      double curPrice = (ptype == POSITION_TYPE_BUY) ? bidNow : askNow;
+      double favR = ((ptype == POSITION_TYPE_BUY) ? (curPrice - ep) : (ep - curPrice)) / initRisk;
+      openStr = StringFormat("OPEN %s %+.2fR", (ptype == POSITION_TYPE_BUY ? "B" : "S"), favR);
+      if(InpOrbProfitLockTrigR > 0.0 && favR >= InpOrbProfitLockTrigR)
+      {
+         double lockSl = NormalizeDouble((ptype == POSITION_TYPE_BUY) ? (ep + InpOrbProfitLockR * initRisk) : (ep - InpOrbProfitLockR * initRisk), digits);
+         if((ptype == POSITION_TYPE_BUY && sl < lockSl - _Point) || (ptype == POSITION_TYPE_SELL && (sl == 0.0 || sl > lockSl + _Point)))
+         {
+            if(orbTrade.PositionModify(pt, lockSl, tp))
+               Alert("BTC Lab ORB15: Profit-Lock +", DoubleToString(InpOrbProfitLockR, 2), "R on ", sym, " SL -> ", DoubleToString(lockSl, digits));
+         }
+      }
+   }
+   if(hasOpen) CancelOrbOrders(sym);
+
+   int entriesToday = 0, winsToday = 0, lossesToday = 0, openToday = 0;
+   double realizedNet = 0.0;
+   CountTodayOrbStats(sym, nyOpenGmt, entriesToday, winsToday, lossesToday, openToday, realizedNet);
+   bool dailyBlocked = (InpOrbDailyMax > 0 && entriesToday >= InpOrbDailyMax) || (InpOrbStopAfterWin && winsToday > 0);
+   bool inSession = (!isWeekend && gmtNow >= orbEndGmt && gmtNow < sessEndGmt);
+
+   // Cancel expired / out-of-session / paused pending ORB15 orders
+   string armStr = "";
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+   {
+      ulong tk = OrderGetTicket(i);
+      if(tk == 0 || OrderGetString(ORDER_SYMBOL) != sym) continue;
+      if(!IsOrbTag((ulong)OrderGetInteger(ORDER_MAGIC), OrderGetString(ORDER_COMMENT))) continue;
+      datetime setupT = (datetime)OrderGetInteger(ORDER_TIME_SETUP);
+      datetime expT = orbExpTime;
+      if(expT <= 0) expT = setupT + InpOrbSigTfMin * 60 * (InpOrbExpiryBars + 1);
+      if(hasOpen || !inSession || dailyBlocked || orbPaused || (expT > 0 && TimeCurrent() >= expT))
+         orbTrade.OrderDelete(tk);
+      else
+         armStr = StringFormat("ARMED %s@%s", (OrderGetInteger(ORDER_TYPE) == ORDER_TYPE_BUY_STOP ? "B" : "S"), DoubleToString(OrderGetDouble(ORDER_PRICE_OPEN), digits));
+   }
+
+   string tail = (openStr != "") ? openStr : armStr;
+   if(!hasOpen && inSession && !dailyBlocked && !orbPaused)
+   {
+      // Compute today's 15m ORB from M1 bars [nyOpenSrv .. orbEndSrv)
+      MqlRates m1Orb[];
+      int copied = CopyRates(sym, PERIOD_M1, nyOpenSrv, orbEndSrv - 1, m1Orb);
+      if(copied >= InpOrbRangeMin - 2)
+      {
+         double orbH = -1e18, orbL = 1e18;
+         for(int i = 0; i < copied; i++) { if(m1Orb[i].high > orbH) orbH = m1Orb[i].high; if(m1Orb[i].low < orbL) orbL = m1Orb[i].low; }
+         // Last closed H1 bar at or before orbEndSrv (e.g. 08:00-09:00 NY at 09:45 NY)
+         int h1Shift = iBarShift(sym, PERIOD_H1, orbEndSrv - 3600, false);
+         // Ensure closed H1 bar (at or before orbEndSrv)
+         MqlRates h1r[]; double h1e[];
+         int h1Trend = 0;
+         if(h1Shift >= 1 && CopyRates(sym, PERIOD_H1, h1Shift, 1, h1r) == 1 && CopyBuffer(orbHtfEmaHandle, 0, h1Shift, 1, h1e) == 1)
+            h1Trend = (h1r[0].close > h1e[0]) ? 1 : ((h1r[0].close < h1e[0]) ? -1 : 0);
+         if(tail == "") tail = (h1Trend > 0) ? "UP" : ((h1Trend < 0) ? "DN" : "WT");
+
+         MqlRates m15[];
+         if(orbH > orbL && h1Trend != 0 && CopyRates(sym, PERIOD_M15, 1, 1, m15) == 1)
+         {
+            if(m15[0].time >= orbEndSrv && m15[0].time != orbLastBar)
+            {
+               orbLastBar = m15[0].time;
+               int side = (m15[0].close > orbH) ? 1 : ((m15[0].close < orbL) ? -1 : 0);
+               if(side != 0 && side == h1Trend)
+               {
+                  bool buy = (side > 0);
+                  double entry = buy ? NormalizeDouble(m15[0].high + InpOrbSpreadPts, digits) : NormalizeDouble(m15[0].low, digits);
+                  double sl    = buy ? NormalizeDouble(orbL, digits) : NormalizeDouble(orbH + InpOrbSpreadPts, digits);
+                  double rpu   = buy ? (entry - sl) : (sl - entry);
+                  double minRiskPts = MathMax(InpOrbSpreadPts * 2.0, entry * 0.0003);
+                  if(rpu >= minRiskPts)
+                  {
+                     double tp = buy ? NormalizeDouble(entry + rpu * InpOrbRewardRisk, digits) : NormalizeDouble(entry - rpu * InpOrbRewardRisk, digits);
+                     double lots = EaLotsForRiskCustom(buy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL, sym, entry, sl, orbLiveRisk);
+                     if(lots > 0.0)
+                     {
+                        CancelOrbOrders(sym);
+                        bool ok = buy
+                           ? orbTrade.BuyStop(lots, entry, sym, sl, tp, ORDER_TIME_GTC, 0, "ORB15-EA-BUY")
+                           : orbTrade.SellStop(lots, entry, sym, sl, tp, ORDER_TIME_GTC, 0, "ORB15-EA-SELL");
+                        if(ok)
+                        {
+                           orbExpTime = MathMin(sessEndSrv, m15[0].time + InpOrbSigTfMin * 60 * (InpOrbExpiryBars + 1));
+                           tail = StringFormat("ARMED %s@%s", (buy ? "B" : "S"), DoubleToString(entry, digits));
+                           Alert("BTC Lab ORB15: ", (buy ? "BUY_STOP " : "SELL_STOP "), DoubleToString(lots, 2), " ", sym,
+                                 " @ ", DoubleToString(entry, digits), " SL ", DoubleToString(sl, digits), " TP ", DoubleToString(tp, digits));
+                        }
+                     }
+                  }
+               }
+            }
+         }
+      }
+   }
+   string st = stoppedToday ? "STOP_DAY" : (manualPause ? "PAUSED" : (!orbLiveOn ? "OFF" : (isWeekend ? "WKND" : (!inSession ? "WAIT_NY" : (dailyBlocked ? "CAP" : "ACTIVE")))));
+   if(tail == "") tail = "WT";
+   orbStatusText = StringFormat("%-6s | %d/%d W%d | R$%.1f | %s", st, entriesToday, InpOrbDailyMax, winsToday, orbLiveRisk, tail);
+   orbStateHud = st;
+   orbRiskHud = orbLiveRisk;
+   orbEntriesHud = entriesToday;
+   orbWinsHud = winsToday;
+   orbLossesHud = lossesToday;
+   orbOpenHud = openToday;
+   orbRealizedHud = realizedNet;
+   orbFloatHud = orbFloatPnl;
+   MqlDateTime nyIstDt; TimeToStruct(nyOpenGmt + 19800, nyIstDt);
+   if(openStr != "") orbWaitHud = openStr;
+   else if(armStr != "") orbWaitHud = armStr;
+   else if(stoppedToday) orbWaitHud = "Paused Today";
+   else if(manualPause) orbWaitHud = "Manual Pause";
+   else if(!orbLiveOn) orbWaitHud = "Disabled";
+   else if(isWeekend) orbWaitHud = "Monday NY Open";
+   else if(!inSession) orbWaitHud = StringFormat("NY 09:30 (%02d:%02d IST)", nyIstDt.hour, nyIstDt.min);
+   else if(dailyBlocked) orbWaitHud = (InpOrbStopAfterWin && winsToday > 0) ? "1W Cap Done" : "Daily Cap Done";
+   else orbWaitHud = "15m Brk+H1 EMA20";
+}
+
 int OnInit()
 {
    eaTrade.SetExpertMagicNumber(InpEaMagic);
+   liqTrade.SetExpertMagicNumber(InpLiqMagic);
+   orbTrade.SetExpertMagicNumber(InpOrbMagic);
+   Print("BtcLabMt5Bridge v3 INIT: EMA5=", InpFiveEmaEaEnabled, " R$", InpEaRiskUsd,
+         " | LIQ60=", InpLiqSweepEaEnabled, " R$", InpLiqRiskUsd,
+         " | ORB15=", InpOrbEaEnabled, " R$", InpOrbRiskUsd);
    EventSetMillisecondTimer(InpTimerMs);
+   RunLiqSweep60mEa();
+   RunNyOrb15mEa();
    RunFiveEmaEa();
    WriteStateJson();
    WriteFundingPipsM1Snapshots();
@@ -1008,6 +1759,8 @@ void OnDeinit(const int reason)
 
 void OnTimer()
 {
+   RunLiqSweep60mEa();
+   RunNyOrb15mEa();
    RunFiveEmaEa();
    ProcessCommandIfPresent();
    WriteStateJson();
@@ -1017,6 +1770,8 @@ void OnTimer()
 
 void OnTick()
 {
+   RunLiqSweep60mEa();
+   RunNyOrb15mEa();
    RunFiveEmaEa();
    WriteStateJson();
 }

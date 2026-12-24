@@ -3155,7 +3155,20 @@ fun MarketChartScreen(
                 }
             }
 
-            // 3b. LiveRulesHudOverlay removed for a clean unobstructed chart.
+            // 3b. Top-right collapsible 3-preset live status table (mirrors MT5 chart HUD)
+            if (state.mt5Snapshot.eaHud != null) {
+                ThreeStratLiveTableOverlay(
+                    hud = state.mt5Snapshot.eaHud,
+                    autoStatus = state.mt5AutoStatus,
+                    symbolLabel = state.activeSymbol.displayPair,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(
+                            top = if (state.isChartFullscreen) 46.dp else 6.dp,
+                            end = 56.dp
+                        )
+                )
+            }
 
             // 4. Left-Edge Collapsible Vela Drawing Toolbar + Slim Expand Handle
             if (!state.showDrawingToolbar) {
@@ -4678,6 +4691,239 @@ private fun computeWilderAtrSeries(candles: List<Candle>, len: Int): DoubleArray
         out[i] = prevAtr
     }
     return out
+}
+
+@Composable
+private fun ThreeStratLiveTableOverlay(
+    hud: com.btcusdt.lab.model.Mt5EaHudTelemetry,
+    autoStatus: com.btcusdt.lab.model.Mt5AutoStatus?,
+    symbolLabel: String,
+    modifier: Modifier = Modifier
+) {
+    val lab = LocalLabColors.current
+    var expanded by remember { mutableStateOf(true) }
+
+    // Parse "ACTIVE | 0/2 W0 | R$8 | UP" style strings emitted by MT5 EA
+    fun parseRunner(raw: String, fallbackState: String, fallbackMax: Int, fallbackWait: String): Array<String> {
+        val parts = raw.split("|").map { it.trim() }
+        if (parts.size < 4) return arrayOf(fallbackState, "0/$fallbackMax", "W0", "\$7.5", fallbackWait)
+        val st = parts[0].ifBlank { fallbackState }
+        val trd = parts[1].substringBefore(" ").ifBlank { "0/$fallbackMax" }
+        val wins = parts[1].substringAfter(" ", "W0").ifBlank { "W0" }
+        val risk = parts[2].removePrefix("R").ifBlank { "\$7.5" }
+        val tail = parts[3].ifBlank { fallbackWait }
+        return arrayOf(st, trd, wins, risk, tail)
+    }
+
+    val runners = autoStatus?.runners.orEmpty()
+    val ema5R = runners.firstOrNull { it.strategyType == "FIVE_EMA" || it.id == "master_nas_15_60_4r_lock15" }
+    val liqR = runners.firstOrNull { it.strategyType == "LIQ_SWEEP" || it.id == "master_nas_60m_liq_sweep" }
+    val orbR = runners.firstOrNull { it.strategyType == "NY_ORB" || it.id == "master_nas_ny_orb15" }
+
+    val ema5RiskVal = ema5R?.riskUsd ?: 7.5
+    val liqRiskVal = liqR?.riskUsd ?: 7.5
+    val orbRiskVal = orbR?.riskUsd ?: 7.5
+
+    val ema5State = when {
+        hud.eaStoppedToday -> "STOP"
+        hud.eaPaused -> "PAUSED"
+        ema5R?.enabled == false -> "OFF"
+        hud.windowState == "OUT_SESSION" -> "OUT_WIN"
+        else -> hud.windowState.take(7)
+    }
+    val sTimer = "%02d:%02d".format((hud.sSecsLeft / 60).coerceAtLeast(0), (hud.sSecsLeft % 60).coerceAtLeast(0))
+    val bTimer = "%02d:%02d".format((hud.bSecsLeft / 60).coerceAtLeast(0), (hud.bSecsLeft % 60).coerceAtLeast(0))
+    val ema5Wait = when {
+        hud.posSummary != "NONE" -> "OPEN ${"%+.2fR".format(hud.posFloatR)}"
+        hud.orderSummary != "NONE" -> hud.orderSummary.take(18)
+        ema5State == "PAUSED" -> "Paused"
+        ema5State == "STOP" -> "Stopped Today"
+        ema5State == "OFF" -> "Disabled"
+        ema5State == "OUT_WIN" -> "Wed-Fri 14:00 IST"
+        else -> "15m:$sTimer 60m:$bTimer"
+    }
+
+    val liqParsed = parseRunner(hud.liqStatus, if (liqR?.enabled == false) "OFF" else "WAIT", 2, "H1 Sweep+EMA50")
+    val liqState = liqParsed[0]
+    val liqTrd = liqParsed[1]
+    val liqCount = liqTrd.substringBefore("/").toIntOrNull() ?: 0
+    val liqWins = liqParsed[2].removePrefix("W").toIntOrNull() ?: 0
+    val liqTail = liqParsed[4]
+    val liqWait = when {
+        liqTail.startsWith("OPEN") || liqTail.startsWith("ARMED") -> liqTail
+        liqState == "OFF" -> "Disabled"
+        liqState == "PAUSED" -> "Paused"
+        liqState == "WKND" -> "Monday Open"
+        liqState == "CAP" -> if (liqWins > 0) "1W Cap Done" else "Daily Cap Done"
+        else -> "Sweep+EMA50 $liqTail"
+    }
+
+    val orbParsed = parseRunner(hud.orbStatus, if (orbR?.enabled == false) "OFF" else "WAIT_NY", 2, "NY 09:30 Open")
+    val orbState = orbParsed[0]
+    val orbTrd = orbParsed[1]
+    val orbCount = orbTrd.substringBefore("/").toIntOrNull() ?: 0
+    val orbWins = orbParsed[2].removePrefix("W").toIntOrNull() ?: 0
+    val orbTail = orbParsed[4]
+    val orbWait = when {
+        orbTail.startsWith("OPEN") || orbTail.startsWith("ARMED") -> orbTail
+        orbState == "OFF" -> "Disabled"
+        orbState == "PAUSED" -> "Paused"
+        orbState == "WKND" -> "Mon NY Open"
+        orbState == "WAIT_NY" -> "NY 09:30 Open"
+        orbState == "CAP" -> if (orbWins > 0) "1W Cap Done" else "Daily Cap Done"
+        else -> "15m Brk+EMA20"
+    }
+
+    val totalTrd = hud.entriesToday + liqCount + orbCount
+    val totalWins = hud.winsToday + liqWins + orbWins
+    val totalLosses = hud.lossesToday
+    val totalNet = hud.realizedNetToday + hud.floatPnlToday
+    val netColor = when {
+        totalNet > 0.01 -> lab.bullish
+        totalNet < -0.01 -> lab.bearish
+        else -> lab.textPrimary
+    }
+    val activeCount = listOf(ema5State, liqState, orbState).count { it != "OFF" && it != "PAUSED" && it != "STOP" }
+    fun stateColor(st: String): Color = when (st) {
+        "ACTIVE" -> lab.bullish
+        "OUT_WIN", "WAIT_NY", "WKND", "CAP", "WAIT" -> lab.warningAmber
+        else -> lab.bearish
+    }
+    fun fmtUsd(v: Double): String = "${if (v >= 0) "+" else "-"}\$${"%.2f".format(kotlin.math.abs(v))}"
+
+    val mono = androidx.compose.ui.text.TextStyle(
+        fontFamily = MonoFont,
+        fontSize = 8.sp,
+        lineHeight = 10.sp,
+        platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+    )
+
+    @Composable
+    fun PresetRow(name: String, st: String, trd: String, risk: Double, wait: String) {
+        val sc = stateColor(st)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(name, style = mono.copy(fontWeight = FontWeight.Bold), color = lab.textPrimary, modifier = Modifier.width(34.dp), maxLines = 1)
+            Text(st, style = mono.copy(fontWeight = FontWeight.SemiBold), color = sc, modifier = Modifier.width(42.dp), maxLines = 1)
+            Text(trd, style = mono, color = lab.textPrimary, modifier = Modifier.width(20.dp), maxLines = 1)
+            Text("\$${"%.1f".format(risk)}", style = mono, color = lab.textSecondary, modifier = Modifier.width(26.dp), maxLines = 1)
+            Text(wait, style = mono, color = if (wait.startsWith("OPEN") || wait.startsWith("ARMED")) lab.warningAmber else lab.textSecondary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(7.dp),
+        color = lab.panelBg.copy(alpha = 0.93f),
+        border = BorderStroke(1.dp, lab.cardBorderSubtle),
+        modifier = modifier
+            .widthIn(min = 112.dp, max = 256.dp)
+            .clickable { expanded = !expanded }
+            .testTag("chart_three_strat_table")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(if (activeCount == 3 && !hud.eaPaused) lab.bullish else lab.warningAmber)
+                )
+                Text(
+                    text = if (expanded) "$symbolLabel · 3-STRAT ($activeCount/3 ON)"
+                    else "$activeCount/3 · ${totalTrd}T · ${fmtUsd(totalNet)}",
+                    style = mono.copy(fontSize = 8.4.sp, fontWeight = FontWeight.Bold),
+                    color = if (expanded) lab.textPrimary else netColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (expanded) {
+                    Text(
+                        text = "Sprd ${"%.1f".format(hud.liveSpreadPts)}",
+                        style = mono.copy(fontSize = 7.5.sp),
+                        color = lab.textSecondary,
+                        maxLines = 1
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                    contentDescription = "Toggle 3-Strategy Table",
+                    tint = lab.textSecondary,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+
+            if (expanded) {
+                // Combined Today Summary
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(lab.panelElevated.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 5.dp, vertical = 3.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "TODAY: ${totalTrd}T (${totalWins}W/${totalLosses}L/${hud.beToday}B)",
+                        style = mono.copy(fontWeight = FontWeight.SemiBold),
+                        color = lab.textPrimary,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = fmtUsd(totalNet),
+                        style = mono.copy(fontWeight = FontWeight.Bold),
+                        color = netColor,
+                        maxLines = 1
+                    )
+                }
+
+                // Header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text("PLAN", style = mono.copy(fontSize = 7.sp), color = lab.textSecondary, modifier = Modifier.width(34.dp))
+                    Text("STATE", style = mono.copy(fontSize = 7.sp), color = lab.textSecondary, modifier = Modifier.width(42.dp))
+                    Text("TRD", style = mono.copy(fontSize = 7.sp), color = lab.textSecondary, modifier = Modifier.width(20.dp))
+                    Text("RISK", style = mono.copy(fontSize = 7.sp), color = lab.textSecondary, modifier = Modifier.width(26.dp))
+                    Text("WAITING FOR", style = mono.copy(fontSize = 7.sp), color = lab.textSecondary, modifier = Modifier.weight(1f))
+                }
+
+                HorizontalDivider(color = lab.cardBorderSubtle, thickness = 0.5.dp)
+                PresetRow("EMA5", ema5State, "${hud.entriesToday}/${hud.maxEntries}", ema5RiskVal, ema5Wait)
+                PresetRow("LIQ60", liqState, liqTrd, liqRiskVal, liqWait)
+                PresetRow("ORB15", orbState, orbTrd, orbRiskVal, orbWait)
+                HorizontalDivider(color = lab.cardBorderSubtle, thickness = 0.5.dp)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "EMA ${"%.0f".format(hud.sEmaVal)}/${"%.0f".format(hud.bEmaVal)} · Gap ${"%+.0f".format(hud.sGapPts)}/${"%+.0f".format(hud.bGapPts)}",
+                        style = mono.copy(fontSize = 7.2.sp),
+                        color = lab.textSecondary,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "Max \$${"%.1f".format(ema5RiskVal + liqRiskVal + orbRiskVal)}",
+                        style = mono.copy(fontSize = 7.2.sp),
+                        color = lab.textPrimary,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

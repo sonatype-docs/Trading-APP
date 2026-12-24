@@ -886,6 +886,175 @@ private fun NativePresetsTab(
 }
 
 @OptIn(ExperimentalLayoutApi::class)
+private data class CombinedSizingStats(
+    val label: String, val net: String, val dd: String, val rf: String, val longestDd: String,
+    val sharpe: String, val sortino: String, val calmar: String, val ulcer: String, val sqn: String,
+    val grMo: String, val grQtr: String, val worstDay: String, val bestMo: String, val worstMo: String,
+    val mc500: String, val mcP50: String, val mcP95: String, val mcP99: String
+)
+
+@Composable
+private fun CombinedLivePortfolioCard() {
+    val lab = LocalLabColors.current
+    var sizingIdx by rememberSaveable { mutableIntStateOf(0) } // 0=3-Strat $7.5 (LIVE), 1=3-Strat $10, 2=3-Strat $12.5
+    var showCorr by rememberSaveable { mutableStateOf(true) }
+    var showYoy by rememberSaveable { mutableStateOf(false) }
+    var showRules by rememberSaveable { mutableStateOf(false) }
+
+    val s = when (sizingIdx) {
+        1 -> CombinedSizingStats("\$10×3", "+\$4,981", "\$267", "18.68", "186d", "2.15", "4.10", "3.74", "1.45%", "5.61", "47/61 (77%)", "19/21 (91%)", "-\$52", "+\$330", "-\$160", "9.36%", "\$340", "\$560", "\$710")
+        2 -> CombinedSizingStats("\$12.5×3", "+\$6,227", "\$333", "18.68", "186d", "2.15", "4.10", "3.74", "1.81%", "5.61", "47/61 (77%)", "19/21 (91%)", "-\$65", "+\$412", "-\$200", "21.5%", "\$425", "\$700", "\$887")
+        else -> CombinedSizingStats("\$7.5×3", "+\$3,736", "\$200", "18.68", "186d", "2.15", "4.10", "3.74", "1.09%", "5.61", "47/61 (77%)", "19/21 (91%)", "-\$39", "+\$248", "-\$120", "1.07%", "\$255", "\$420", "\$532")
+    }
+
+    Card(
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = lab.panelElevated),
+        border = BorderStroke(1.dp, lab.bullish.copy(alpha = 0.55f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "LIVE 3-STRAT • NDX100 (EMA5 + LIQ60 + ORB15)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = lab.bullish,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "2,970 trd (48.7/mo) • 38.0% WR • PF 1.27 • 5/5 yrs green • 0.5pt slip",
+                        fontFamily = MonoFont,
+                        fontSize = 10.sp,
+                        color = lab.textSecondary
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = lab.bullish.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, lab.bullish.copy(alpha = 0.5f))
+                ) {
+                    Text(
+                        "LIVE ${s.label}",
+                        fontFamily = MonoFont,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = lab.bullish,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            // Sizing selector
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("\$7.5×3 Live", "\$10×3 Growth", "\$12.5×3 Full").forEachIndexed { idx, txt ->
+                    val sel = sizingIdx == idx
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (sel) lab.accentCyan.copy(alpha = 0.2f) else lab.panelBg,
+                        border = BorderStroke(1.dp, if (sel) lab.accentCyan else lab.subtleBorder),
+                        modifier = Modifier.weight(1f).clickable { sizingIdx = idx }
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 6.dp)) {
+                            Text(
+                                txt,
+                                fontFamily = MonoFont,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (sel) lab.accentCyan else lab.textSecondary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Core KPI Grid (2 rows x 4)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                KpiMiniBox("NET 5Y", s.net, lab.bullish, Modifier.weight(1f))
+                KpiMiniBox("MAX DD", s.dd, lab.warningAmber, Modifier.weight(1f))
+                KpiMiniBox("RF", s.rf, lab.accentCyan, Modifier.weight(1f))
+                KpiMiniBox("SQN", s.sqn, lab.bullish, Modifier.weight(1f))
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                KpiMiniBox("SHARPE", s.sharpe, lab.textPrimary, Modifier.weight(1f))
+                KpiMiniBox("GREEN MO", s.grMo.substringBefore(" "), lab.bullish, Modifier.weight(1f))
+                KpiMiniBox("GREEN QTR", s.grQtr.substringBefore(" "), lab.bullish, Modifier.weight(1f))
+                KpiMiniBox("MC \$500", s.mc500, if (sizingIdx == 2) lab.warningAmber else lab.bullish, Modifier.weight(1f))
+            }
+
+            AnimatedVisibility(visible = showCorr) {
+                Surface(shape = RoundedCornerShape(8.dp), color = lab.panelBg, border = BorderStroke(1.dp, lab.subtleBorder), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("CORRELATION & SOLO BREAKDOWN", fontFamily = MonoFont, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = lab.accentCyan)
+                        Text("Daily r: EMA5 vs LIQ60 = +0.029 • ORB15 vs EMA5 = +0.011 • ORB15 vs LIQ60 = +0.210", fontFamily = MonoFont, fontSize = 10.sp, color = lab.textPrimary)
+                        Text("Solo @\$7.5R → EMA5 +\$910 • LIQ60 +\$1,646 • NY ORB15 +\$1,181 (Spr/R 1.62%)", fontFamily = MonoFont, fontSize = 10.sp, color = lab.textSecondary)
+                        Text("Fleet 3M Projection (1x/1.5x/15x/8x): +\$4,782 normal (95–97.5% pass, 0% daily breach)", fontFamily = MonoFont, fontSize = 10.sp, color = lab.bullish)
+                    }
+                }
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SelectablePill(label = if (showCorr) "Corr/3M ▲" else "Corr/3M ▾", selected = showCorr, onClick = { showCorr = !showCorr }, accentColor = lab.accentCyan)
+                SelectablePill(label = if (showYoy) "YoY ▲" else "YoY ▾", selected = showYoy, onClick = { showYoy = !showYoy }, accentColor = lab.accentCyan)
+                SelectablePill(label = if (showRules) "Rules ▲" else "Rules ▾", selected = showRules, onClick = { showRules = !showRules }, accentColor = lab.bullish)
+            }
+
+            AnimatedVisibility(visible = showYoy) {
+                Surface(shape = RoundedCornerShape(8.dp), color = lab.panelBg, border = BorderStroke(1.dp, lab.subtleBorder), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("NY ORB 15m YOY (@\$15R) — 5/5 FULL YEARS GREEN", fontFamily = MonoFont, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = lab.accentCyan)
+                        listOf(
+                            "2021 (Dec): +\$178  | 2022: +\$582 (Bear winner)",
+                            "2023      : +\$394  | 2024: +\$769",
+                            "2025      : +\$317  | 2026: +\$122"
+                        ).forEach { line ->
+                            Text(line, fontFamily = MonoFont, fontSize = 10.sp, color = lab.textPrimary)
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = showRules) {
+                Surface(shape = RoundedCornerShape(8.dp), color = lab.panelBg, border = BorderStroke(1.dp, lab.subtleBorder), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("1 • 5 EMA (Magic 51560 • \$7.5R)", fontFamily = MonoFont, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = lab.bullish)
+                        Text("15m S / 60m L • exp2 • 1:4.0R • Lock +1.5@2.0 • 1/day • Wed–Fri 14–22 IST", fontFamily = MonoFont, fontSize = 10.sp, color = lab.textSecondary)
+                        HorizontalDivider(color = lab.subtleBorder)
+                        Text("2 • LIQ60 SWEEP (Magic 60501 • \$7.5R)", fontFamily = MonoFont, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = lab.accentCyan)
+                        Text("60m sweep inside prev bar • H1 EMA50 • exp1 • 1:5.0R • Lock +1.5@2.0 • 2/d (1W) • Mon–Fri 24h", fontFamily = MonoFont, fontSize = 10.sp, color = lab.textSecondary)
+                        HorizontalDivider(color = lab.subtleBorder)
+                        Text("3 • NY ORB 15m (Magic 60502 • \$7.5R)", fontFamily = MonoFont, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = lab.bullish)
+                        Text("09:30–09:45 NY ORB (DST) • 15m breakout • H1 EMA20 • OPP SL • 1:3.0R • Lock +1.5@2.0 • exp1 • 2/d (1W) • Hold", fontFamily = MonoFont, fontSize = 10.sp, color = lab.textSecondary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KpiMiniBox(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
+    val lab = LocalLabColors.current
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = lab.panelBg,
+        border = BorderStroke(1.dp, lab.subtleBorder),
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(label, fontFamily = MonoFont, fontSize = 9.sp, color = lab.textMuted, maxLines = 1)
+            Text(value, fontFamily = MonoFont, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
+        }
+    }
+}
+
 @Composable
 private fun OverviewTab(
     state: LabUiState,
@@ -947,6 +1116,9 @@ private fun OverviewTab(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxSize()
     ) {
+        item {
+            CombinedLivePortfolioCard()
+        }
         val nativeRun = state.chartScripts.lastOrNull {
             it.visible && (it.id.startsWith("silver_chart_") || it.id.startsWith("st_chart_"))
         }?.stats

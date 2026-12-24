@@ -566,7 +566,9 @@ data class Mt5EaHudTelemetry(
     val dayAvgPnl: Double = 0.0,
     val dayStreak: Int = 0,
     val eaPaused: Boolean = false,
-    val eaStoppedToday: Boolean = false
+    val eaStoppedToday: Boolean = false,
+    val liqStatus: String = "",
+    val orbStatus: String = ""
 )
 
 @Immutable

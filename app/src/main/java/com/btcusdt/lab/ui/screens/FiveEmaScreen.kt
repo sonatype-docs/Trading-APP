@@ -270,7 +270,7 @@ fun FiveEmaScreen(
                     pendingExpiry = 2,
                     dailyMaxEntries = 1,
                     dailyMaxLosses = 1,
-                    riskPerTrade = 20.0,
+                    riskPerTrade = 10.0,
                     quantityStep = 0.01,
                     spreadPoints = 1.5,
                     weekdaysOnly = true,
@@ -296,19 +296,19 @@ fun FiveEmaScreen(
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            "LIVE MASTER • NDX100 (NAS100) • 5 EMA",
+                            "LIVE MASTER • NDX100 • 5 EMA (+ LIQ60 PARALLEL)",
                             style = MaterialTheme.typography.titleSmall,
                             color = lab.bullish,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            "15m Short / 60m Long • exp2 • 1:4.0 RR • Lock +1.5R @ +2.0R • 1/day • 14:00–22:00 IST • Wed–Fri • \$20R • spread 1.5",
+                            "EMA5: 15m S / 60m L • exp2 • 1:4.0R • Lock +1.5@2.0 • 1/d • 14–22 IST • Wed–Fri • \$10R\nLIQ60: 60m Sweep • EMA50 • exp1 • 1:5.0R • Lock +1.5@2.0 • 2/d (1W) • 00–24 IST • Mon–Fri • \$10R",
                             fontFamily = MonoFont,
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             color = lab.textPrimary
                         )
                         Text(
-                            "5Y Verified (0.5pt slip): 741 trd • 38.3% WR • PF 1.26 (Val 1.32 / Hold 1.38) • +\$2,426 (\$20R) • DD \$259 • 10L/5W • 5/5 yrs green",
+                            "Combined 5Y (\$10+\$10, 0.5pt slip): 2,095 trd • 37.8% WR • PF 1.26 • +\$3,407 • DD \$205 • RF 16.63 • SQN 4.44 • r=+0.029",
                             fontFamily = MonoFont,
                             fontSize = 10.sp,
                             color = lab.accentCyan

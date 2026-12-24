@@ -6293,13 +6293,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun toggleAutoRunner(id: String, enabled: Boolean? = null, dryRun: Boolean? = null, remove: Boolean = false) {
+    fun toggleAutoRunner(id: String, enabled: Boolean? = null, dryRun: Boolean? = null, remove: Boolean = false, riskUsd: Double? = null) {
         val cfg = _uiState.value.mt5Config
         viewModelScope.launch {
             val toggleObj = if (!remove) org.json.JSONObject().apply {
                 put("id", id)
                 if (enabled != null) put("enabled", enabled)
                 if (dryRun != null) put("dryRun", dryRun)
+                if (riskUsd != null) put("riskUsd", riskUsd)
             } else null
             val res = metaApiClient.updateAutoConfig(
                 cfg = cfg,

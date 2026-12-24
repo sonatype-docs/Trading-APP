@@ -198,7 +198,9 @@ class MetaApiClient {
                     dayAvgPnl = h.optDouble("dayAvgPnl", 0.0),
                     dayStreak = h.optInt("dayStreak", 0),
                     eaPaused = h.optBoolean("eaPaused", false),
-                    eaStoppedToday = h.optBoolean("eaStoppedToday", false)
+                    eaStoppedToday = h.optBoolean("eaStoppedToday", false),
+                    liqStatus = h.optString("liqStatus", ""),
+                    orbStatus = h.optString("orbStatus", "")
                 )
             }
             return@withContext Mt5Snapshot(

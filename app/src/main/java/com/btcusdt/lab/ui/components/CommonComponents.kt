@@ -512,7 +512,8 @@ private fun LegendDot(label: String, color: Color) {
 
 private data class NoTradeWindowInfo(
     val title: String,
-    val endsAtMs: Long
+    val endsAtMs: Long,
+    val partialActive: Boolean = false
 )
 
 private fun resolveActiveNoTradeWindow(
@@ -525,12 +526,77 @@ private fun resolveActiveNoTradeWindow(
     val ist = ZoneId.of("Asia/Kolkata")
     val enabledRunners = autoStatus?.runners?.filter { it.enabled }.orEmpty()
     if (enabledRunners.isEmpty()) return null
-    val exclHours = enabledRunners.flatMap { it.excludedHours }.toSet()
-    val exclDays = enabledRunners.flatMap { it.excludedWeekdays }
-        .map { it.take(3).lowercase() }
-        .toSet()
-
     val zdt = Instant.ofEpochMilli(nowMs).atZone(ist)
+    fun dayShort(dow: DayOfWeek): String = when (dow) {
+        DayOfWeek.MONDAY -> "mon"
+        DayOfWeek.TUESDAY -> "tue"
+        DayOfWeek.WEDNESDAY -> "wed"
+        DayOfWeek.THURSDAY -> "thu"
+        DayOfWeek.FRIDAY -> "fri"
+        DayOfWeek.SATURDAY -> "sat"
+        DayOfWeek.SUNDAY -> "sun"
+    }
+    val curDay = dayShort(zdt.dayOfWeek)
+    val curH = zdt.hour
+    val todayIstStr = zdt.toLocalDate().toString()
+    if (autoStatus?.pauseUntilIstDate == todayIstStr) {
+        val nextMidnightMs = zdt.toLocalDate().plusDays(1).atStartOfDay(ist).toInstant().toEpochMilli()
+        val nextRunner = enabledRunners.firstOrNull { r ->
+            val dEx = r.excludedWeekdays.map { it.take(3).lowercase() }.toSet()
+            dayShort(zdt.toLocalDate().plusDays(1).dayOfWeek) !in dEx && (0 !in r.excludedHours)
+        }
+        val resumeTxt = if (nextRunner != null) "LIQ60 resets 00:00 IST in" else "Resumes tomorrow in"
+        return NoTradeWindowInfo(
+            title = "⏸ DONE FOR TODAY ($todayIstStr) • $resumeTxt",
+            endsAtMs = nextMidnightMs,
+            partialActive = false
+        )
+    }
+
+    fun runnerActiveNow(r: com.btcusdt.lab.model.Mt5AutoRunner): Boolean {
+        val dEx = r.excludedWeekdays.map { it.take(3).lowercase() }.toSet()
+        return (curDay !in dEx) && (curH !in r.excludedHours)
+    }
+
+    // Intersection: only show full NO-TRADE banner when EVERY enabled runner is blocked
+    val exclHours = enabledRunners.map { it.excludedHours.toSet() }.reduce { a, b -> a intersect b }
+    val exclDays = enabledRunners.map { r -> r.excludedWeekdays.map { it.take(3).lowercase() }.toSet() }.reduce { a, b -> a intersect b }
+
+    val activeNow = enabledRunners.filter { runnerActiveNow(it) }
+    val pausedNow = enabledRunners.filter { !runnerActiveNow(it) }
+    if (activeNow.isNotEmpty() && pausedNow.isNotEmpty()) {
+        val p = pausedNow.first()
+        val pExclH = p.excludedHours.toSet()
+        val pExclD = p.excludedWeekdays.map { it.take(3).lowercase() }.toSet()
+        var nextZdt = zdt.withMinute(0).withSecond(0).withNano(0)
+        var step = 0
+        while (step < 168) {
+            nextZdt = nextZdt.plusHours(1)
+            step++
+            if (dayShort(nextZdt.dayOfWeek) !in pExclD && nextZdt.hour !in pExclH) break
+        }
+        val aLabel = activeNow.joinToString("+") { r ->
+            when {
+                r.strategyType == "LIQ_SWEEP" || r.id.contains("liq") -> "LIQ60: 24h"
+                r.strategyType == "FIVE_EMA" || r.id.contains("15_60") -> "EMA5"
+                r.strategyType == "NY_ORB" || r.id.contains("orb") -> "ORB15"
+                else -> r.name.take(8)
+            }
+        }
+        val pLabel = when {
+            p.strategyType == "FIVE_EMA" || p.id.contains("15_60") -> "EMA5"
+            p.strategyType == "LIQ_SWEEP" || p.id.contains("liq") -> "LIQ60"
+            p.strategyType == "NY_ORB" || p.id.contains("orb") -> "ORB15"
+            else -> p.name.take(8)
+        }
+        return NoTradeWindowInfo(
+            title = "● $aLabel ACTIVE • $pLabel opens in",
+            endsAtMs = nextZdt.toInstant().toEpochMilli(),
+            partialActive = true
+        )
+    }
+    if (activeNow.isNotEmpty()) return null
+
     val primaryRunner = enabledRunners.first()
     val sessFilter = primaryRunner.sessionFilter.uppercase()
     val isFourZone = primaryRunner.strategyType == "FOUR_ZONE"
@@ -547,15 +613,6 @@ private fun resolveActiveNoTradeWindow(
         if (zdt.hour > 12 || (zdt.hour == 12 && zdt.minute >= 30)) zdt.toLocalDate() else zdt.toLocalDate().minusDays(1)
     } else {
         zdt.toLocalDate()
-    }
-    fun dayShort(dow: DayOfWeek): String = when (dow) {
-        DayOfWeek.MONDAY -> "mon"
-        DayOfWeek.TUESDAY -> "tue"
-        DayOfWeek.WEDNESDAY -> "wed"
-        DayOfWeek.THURSDAY -> "thu"
-        DayOfWeek.FRIDAY -> "fri"
-        DayOfWeek.SATURDAY -> "sat"
-        DayOfWeek.SUNDAY -> "sun"
     }
     val sessDayKey = dayShort(sessZdt.dayOfWeek)
     if (sessDayKey in exclDays) {
@@ -605,7 +662,6 @@ private fun resolveActiveNoTradeWindow(
         }
     }
 
-    val curH = zdt.hour
     if (curH in exclHours && exclHours.size < 24) {
         var startH = curH
         while (((startH - 1 + 24) % 24) in exclHours) {
@@ -673,7 +729,7 @@ fun NoTradeWindowBanner(
             "${mins}m ${"%02d".format(secs)}s"
         }
         Surface(
-            color = lab.tokyoPurple.copy(alpha = 0.16f),
+            color = if (visibleInfo.partialActive) lab.bullish.copy(alpha = 0.14f) else lab.tokyoPurple.copy(alpha = 0.16f),
             modifier = Modifier
                 .fillMaxWidth()
                 .let { if (onClick != null) it.clickable { onClick() } else it }
@@ -690,7 +746,7 @@ fun NoTradeWindowBanner(
                     fontFamily = MonoFont,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = lab.tokyoPurple,
+                    color = Color.White,
                     maxLines = 1,
                     modifier = Modifier
                         .weight(1f)
@@ -705,7 +761,7 @@ fun NoTradeWindowBanner(
                     fontFamily = MonoFont,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = lab.tokyoPurple,
+                    color = Color.White,
                     maxLines = 1
                 )
             }
